@@ -2141,10 +2141,11 @@ export component LauncherWindow inherits Window {
                     font-size: 12px;
                     vertical-alignment: center;
                 }
-                // (tips for the stereo port's author, not for Longshot's team: the words say which)
+                // (the stereo port's author's GitHub, with the author's other 3D ports; no tip link in the launcher of a
+                // port of Nintendo's game, the user's choice)
                 FootLink {
-                    text: Words.es ? "Apoya el port 3D en Ko-fi" : "Support the 3D port on Ko-fi";
-                    clicked => { root.open-url("https://ko-fi.com/agrofubris"); }
+                    text: Words.es ? "Más ports 3D en GitHub" : "More 3D ports on GitHub";
+                    clicked => { root.open-url("https://github.com/agrofubris"); }
                 }
             }
         }

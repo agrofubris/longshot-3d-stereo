@@ -1207,7 +1207,7 @@ fn choose(p: &SetupWindow, path: PathBuf) {
     p.set_checking(false);
 }
 
-/// A web page (a licence's, the stereo port's Ko-fi) opened in the system's browser; nothing said when it can't be.
+/// A web page (a licence's, the stereo port's GitHub) opened in the system's browser; nothing said when it can't be.
 fn open_url(url: &str) {
     if url.starts_with("https://") {
         let _ = crash::desk::open(url);
