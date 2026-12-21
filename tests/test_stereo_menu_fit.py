@@ -75,9 +75,12 @@ int window_start_pixels(uint32_t w) { return (int)std::lround((double)start * w 
 float hud_percent() { return -1.0f; }
 float text_float_floor() { return -4.5f; }
 float line_float_floor() { return -8.5f; }
+float panel_float_floor() { return -15.0f; }
+uint64_t dialogue_seen_frame = 0;
 float last_frame_s = 1.0f / 60.0f;
 bool text_hold_on() { return true; }
 float text_live_pct(const StereoBox&) { return 0.0f; }
+float text_panel_pct(const StereoBox&) { return 0.0f; }
 bool text_ready = true;
 uint64_t text_cuts = 0;
 float eye_k() { return k_now; }

@@ -416,6 +416,126 @@ int main() {
         while (e.gain == 0.0f && waited < 100) e.step(k, dt), waited++;
         assert(waited == StereoConv::kWaitMax + 2);
     }
+    // a cutscene's cut (nobody to follow, the grid's): the separation back at once, at the new shot's depth, and the screen
+    // where it stays from its first frame: the clearance cap, dx P00 / 2k, was reckoned with the fading separation and pulled
+    // the screen from 41 to 33 m in the fade's last 3 frames (the Deku Tree's intro, the user's capture, 2026-12-21). Play's
+    // cuts, the first person's grid and the switch off keep the fade
+    {
+        const float kn = 0.065f, p00 = 1.4486f;
+        auto scene = [&](bool nobody, bool on, const std::vector<float>& first, int* flat, std::vector<float>* planes) {
+            StereoConv c;
+            c.instant_on = on, c.nobody = nobody;
+            settle(c, 20.0f, 300);
+            c.nobody = nobody, c.cut(), c.see_subject(0.0f), c.step(kn, dt);
+            *flat = 0;
+            const std::vector<float> far(216, 41.07f);
+            for (int i = 0; i < 40; i++) {
+                c.measure(i == 0 ? first.data() : far.data(), 216, n), c.see_subject(0.0f), c.step(kn, dt);
+                if (c.gain == 0.0f) ++*flat;
+                else if (planes) planes->push_back(std::min(c.conv, 2.0f * p00 / (2.0f * kn * c.gain)));   // (vk_stereo_eyes: conv_frame)
+            }
+            return c;
+        };
+        const std::vector<float> far(216, 41.07f);
+        std::vector<float> few(216, 0.0f);
+        few[3] = few[90] = few[200] = 30.0f;   // (three samples: a fade's black, the sky)
+        int flat = 0;
+        std::vector<float> planes;
+        StereoConv c = scene(true, true, far, &flat, &planes);
+        assert(flat == 0 && c.gain == 1.0f && c.instant && near_eq(c.conv, 41.07f, 1e-3f));
+        float most = 0.0f;
+        for (size_t i = 1; i < planes.size(); i++) most = std::max(most, std::fabs(planes[i] / planes[0] - 1.0f));
+        assert(most < 1e-5f);   // (no step: the screen where it lands, from the first frame with depth)
+        // too few samples first: flat for that frame, then the next grid's at once
+        planes.clear(), c = scene(true, true, few, &flat, &planes);
+        assert(flat == 1 && c.gain == 1.0f && near_eq(c.conv, 41.07f, 1e-3f));
+        // play's (Link there; first person: nobody false), and the switch off: the 15 frames' fade, as before
+        for (const bool nobody : {false, true}) {
+            c = scene(nobody, !nobody, far, &flat, nullptr);
+            StereoConv d;
+            d.nobody = nobody, d.instant_on = !nobody, d.cut(), d.see_subject(0.0f), d.step(kn, dt);
+            d.measure(far.data(), 216, n), d.step(kn, dt);
+            assert(!d.instant && d.gain > 0.0f && d.gain < 0.1f);
+            int ramp = 1;
+            while (d.gain < 1.0f) d.step(kn, dt), ramp++;
+            assert(ramp == StereoConv::kRampFrames);
+        }
+        StereoConv p;   // (Link at a cut: his depth, the fade)
+        p.nobody = false, p.cut(), p.see_subject(4.0f), p.step(kn, dt);
+        assert(!p.instant && p.gain > 0.0f && p.gain < 0.1f);
+    }
+    // the near-wall clearance. In play: the largest of the last 12 readings and the old steps, exactly (a reading at a time,
+    // as it was before 2026-12-21). In a talk: Link close to the camera on the right, coming and going from its samples as he
+    // moves (the user's capture at his house: the scene's depth glided out and snapped back 3 times in 75 frames), holds; a
+    // fly-by does not close it in; it opens once nothing has been near for 1.5 s, gently
+    {
+        uint32_t seed = 7;
+        auto rnd = [&] { seed = seed * 1664525u + 1013904223u; return (float)(seed >> 8) / 16777216.0f; };
+        StereoClearance c;
+        float old_ring[12];
+        for (float& v : old_ring) v = 1e9f;
+        int old_at = 0;
+        float dx = 2.0f, old_dx = 2.0f;
+        for (int i = 0; i < 5000; i++) {
+            if (i % 700 == 0) {   // (a cut)
+                c.forget();
+                for (float& v : old_ring) v = 1e9f;
+            }
+            const float z = rnd() < 0.5f ? 0.3f + 2.0f * rnd() : 4.0f + 30.0f * rnd();
+            old_ring[old_at] = z, old_at = (old_at + 1) % 12;
+            const float want = *std::max_element(old_ring, old_ring + 12), got = c.note(z, false);
+            assert(got == want);
+            const float t = std::clamp(got * 0.25f, 0.06f, 2.0f);
+            const float lc = std::log(old_dx), lt = std::log(t);
+            old_dx = std::exp(lc + (lt < lc ? std::max(0.30f * (lt - lc), -0.16f) : std::min(0.03f, 0.08f * (lt - lc))));
+            dx = stereo_clearance_step(dx, t, false);
+            assert(dx == old_dx);
+        }
+        // a talk: Link at 1.2 m for 20 readings, out of the samples for 4 (the house behind, 9 m), again and again
+        StereoClearance t;
+        float most = 0.0f, near_z = 0.0f, cap = 2.0f, fastest = 0.0f;
+        for (int i = 0; i < 596; i++) {   // (ending on his last near reading)
+            const float z = (i % 24) < 20 ? 1.2f : 9.0f;
+            const float got = t.note(z, true);
+            if (i >= 40) near_z = std::max(near_z, got);
+            const float next = stereo_clearance_step(cap, std::clamp(got * 0.25f, 0.06f, 2.0f), true);
+            fastest = std::max(fastest, std::fabs(std::log(next / cap))), cap = next;
+        }
+        assert(near_z == 1.2f);   // (held: never opened while he comes and goes)
+        assert(fastest <= 0.03f + 1e-6f);
+        // the same in play: opened at each of his steps out (what the user saw)
+        StereoClearance q;
+        for (int i = 0; i < 600; i++) most = std::max(most, i >= 40 ? q.note((i % 24) < 20 ? 1.2f : 9.0f, false) : (q.note((i % 24) < 20 ? 1.2f : 9.0f, false), 0.0f));
+        assert(most == 9.0f);
+        // his distance wobbling over seconds, 1.0 to 1.6 m (the next capture: the cap opened whenever his nearest moment left a
+        // 1.5 s window, out over 12 frames, back over 50): never opened while the talk lasts, closed in only once, to his nearest
+        {
+            StereoClearance w;
+            float last = 1e9f, ring[12], nearest = 1e9f;   // (nearest: the nearest 12 readings in a row, all of them)
+            bool opened = false;
+            for (int i = 0; i < 1200; i++) {
+                const float z = 1.3f + 0.3f * std::sin(0.013f * (float)i) * std::sin(0.0047f * (float)i + 1.0f);
+                ring[i % 12] = z;
+                if (i >= 11) nearest = std::min(nearest, *std::max_element(ring, ring + 12));
+                const float got = w.note(z, true);
+                opened = opened || got > last, last = got;
+            }
+            assert(!opened && last == nearest && nearest < 1.2f);
+        }
+        // he leaves: held while the talk lasts; play's rule opens it after
+        for (int i = 0; i < 600; i++) assert(t.note(9.0f, true) == 1.2f);
+        int opened = -1;
+        for (int i = 0; i < 200 && opened < 0; i++)
+            if (t.note(9.0f, false) == 9.0f) opened = i + 1;
+        assert(opened == 1);
+        // a fly-by (5 readings at 0.5 m) closes in neither in play nor in a talk
+        for (const bool talk : {false, true}) {
+            StereoClearance f;
+            float least = 1e9f;
+            for (int i = 0; i < 120; i++) least = std::min(least, f.note(i >= 50 && i < 55 ? 0.5f : 9.0f, talk));
+            assert(least == 9.0f);
+        }
+    }
     // the grid: inside the image, over the middle
     {
         uint32_t x, y;
@@ -531,8 +651,14 @@ def source_checks():
     assert "const float k = stereo_packed_k(eye_k_base(), !camera_in_projection());" in eyes
     assert "const float geom_pct = 100.0f * k * (1.0f - conv_frame / z);" in eyes
     assert "eff_hud = std::max(stereo_card_percent(&card, std::min(eff_hud, sub_hud_pct)), std::min(text_float_floor(), eff_hud));" in eyes
-    assert "const float live_pct = std::min(hud, sub_hud_pct);" in eyes and "            eff_hud = panel_percent(eff_hud);\n" in eyes
-    assert "const float pct = std::max(stereo_panel_percent(&panel, live_pct), std::min(text_float_floor(), hud));" in eyes
+    # (a dialogue box: the scene under its own panes, a subtitle's samples and spring, one stray sample, the subtitle's limit)
+    assert "panel_live = text_panel_pct(panel.cluster.u1 > panel.cluster.u0 ? panel.cluster : panel.panel);" in eyes and "            eff_hud = panel_percent(eff_hud);\n" in eyes
+    assert "stereo_panel_clear(&text_depth, b, k, stereo_packed_k(eye_k_base(), !camera_in_projection()), conv_frame, hud_percent(), panel_float_floor());" in eyes
+    # (a box's own reach, 15 %: the scene holds still in a talk, the box clears it; subtitles keep 8.5)
+    assert 'r_env && *r_env ? (float)atof(r_env) : 15.0f);' in eyes and 'getenv("HOS_STEREO_BOX_REACH")' in eyes
+    assert "r_env && *r_env ? (float)atof(r_env) : 8.5f);" in eyes
+    assert "stereo_line_percent(&panel_line, cur_frame, std::min(hud, panel_live), text_ready, text_cuts, last_frame_s)" in eyes
+    assert "panel_near_frames" not in eyes and "std::min(hud, sub_hud_pct)" not in eyes
     assert "-4.5f, base_hud)" not in eyes
     draw = (ROOT / "gpu/vk/vk_draw.cpp").read_text(encoding="utf-8")
     # (the convergence and the separation's gain fixed for a frame: a change mid-frame gave Star Fox's prepass and colour pass
@@ -557,7 +683,8 @@ def source_checks():
     # (the close one at a cut: only with no Link to follow, a frame with no view changing nothing; its switch)
     assert "bool nobody = conv_state.nobody;" in eyes and "if (conv_have_vp) nobody = false;" in eyes
     assert "st_subject_nopos++, nobody = true;" in eyes
-    assert "conv_state.near_on = near_env, conv_state.nobody = nobody;" in eyes and 'getenv("HOS_STEREO_CONV_NEAR")' in eyes
+    assert "conv_state.near_on = near_env, conv_state.nobody = nobody, conv_state.instant_on = instant_env;" in eyes and 'getenv("HOS_STEREO_CONV_NEAR")' in eyes
+    assert 'getenv("HOS_STEREO_CONV_INSTANT")' in eyes   # (a cutscene's cut: the separation back at once; 0, the fade)
     assert "SW(HOS_STEREO_CONV_NEAR, kill, bool," in (ROOT / "gpu/vk/switches.def").read_text(encoding="utf-8")
     # (someone small: the whole grid's nearest sample, before the middle's measurement)
     assert eyes.index("conv_state.see_lone(dist, kConvGX * kConvGY);") < eyes.index("conv_state.measure(center_dist, cn, near_plane)")
@@ -575,11 +702,13 @@ def source_checks():
     # right-edge strip, held for kNearHeld readings, nothing near before the first, forgotten at a cut; down at most 0.16 in
     # log a frame)
     assert "for (int i = kConvGX / 2; i < kConvGX; i++) {" in eyes
-    assert "near_held[near_held_at] = valid[std::min(valid.size() - 1, (size_t)(0.10f * (float)valid.size()))];" in eyes
-    assert "constexpr int kNearHeld = 12;" in eyes
-    assert "const float z_near = *std::max_element(near_held, near_held + kNearHeld);" in eyes
+    # (its readings and steps: StereoClearance and stereo_clearance_step, play's as before, checked above; a talk while a
+    # dialogue box is up and a second after)
+    assert "const float z_near = clearance.note(valid[std::min(valid.size() - 1, (size_t)(0.10f * (float)valid.size()))], in_talk());" in eyes
+    assert "near_cap_dx = stereo_clearance_step(near_cap_dx, near_cap_target, in_talk());" in eyes
+    assert "bool in_talk() { return dialogue_seen_frame && cur_frame - dialogue_seen_frame <= 60; }" in eyes
+    assert "if (panel_on) dialogue_seen_frame = cur_frame;" in eyes
     assert "static const bool held_ready = (near_held_forget(), true);" in eyes and "near_held_forget();" in eyes
-    assert "std::max(0.30f * (lt - lc), -0.16f)" in eyes
     assert "near_cap_dx = near_cap_target = 2.0f, near_cap_have = false;" in eyes   # (a cut: nothing near, no dip)
     # (the previous frame's matrices with the previous frame's offset; the culling distance the game reads never short)
     assert "kc_prev = eye_k() * conv_frame;" in eyes

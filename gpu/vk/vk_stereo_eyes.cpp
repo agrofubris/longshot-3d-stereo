@@ -366,12 +366,10 @@ constexpr int kConvGX = 24, kConvGY = 16, kConvEdge = 16, kConvSub = 24, kConvAi
 StereoConv conv_state;
 float near_cap_dx = 2.0f, near_cap_target = 2.0f;   // (right-eye near-wall clearance cap in world metres: keeps right eye inside walls/props; 2: nothing near)
 bool near_cap_have = false;
-constexpr int kNearHeld = 12;   // (the clearance's last readings, about 0.2 s: held while all are near; a cut forgets them)
-float near_held[kNearHeld];
-int near_held_at = 0;
-void near_held_forget() {
-    for (float& v : near_held) v = 1e9f;
-}
+StereoClearance clearance;   // (the clearance's readings: held while all are near; in a talk, opened only as far as 1.5 s of them allow; a cut forgets them)
+uint64_t dialogue_seen_frame = 0;   // (the last frame a dialogue box was drawn: a talk while it is up, and a second after)
+bool in_talk() { return dialogue_seen_frame && cur_frame - dialogue_seen_frame <= 60; }
+void near_held_forget() { clearance.forget(); }
 float sub_hud_pct = 0.0f, sub_hud_target = 0.0f;      // (depth-aware HUD/subtitle auto-float in % of width, <= hud_percent())
 bool sub_hud_cut_wait = false;                        // (waiting for the first post-cut depth readback before locking a dialogue panel)
 float sub_z = 0.0f;                                   // (the band's depth at the last reading, metres; 0: nothing in front)
@@ -445,6 +443,16 @@ float line_float_floor() {
     static const char* const t_env = getenv("HOS_STEREO_TEXT_FLOAT");
     return stereo_line_floor(hud_percent(), t_env && *t_env ? (float)atof(t_env) : (float)settings_now().stereo_text_float / 10.0f,
                              r_env && *r_env ? (float)atof(r_env) : 8.5f);
+}
+// (a dialogue box's: as a subtitle's, but 15 % (HOS_STEREO_BOX_REACH over it). The scene holds still while a box is read, so the
+// box clears what comes out under it: Link close to the camera at his house came out 8.7 to more than 13 %, in front of a box
+// held at 8.5 (the user's capture, 2026-12-21: "the dialog box moving freely but smoothly"). It moves as a subtitle does: a
+// glide, never back)
+float panel_float_floor() {
+    static const char* const r_env = getenv("HOS_STEREO_BOX_REACH");
+    static const char* const t_env = getenv("HOS_STEREO_TEXT_FLOAT");
+    return stereo_line_floor(hud_percent(), t_env && *t_env ? (float)atof(t_env) : (float)settings_now().stereo_text_float / 10.0f,
+                             r_env && *r_env ? (float)atof(r_env) : 15.0f);
 }
 // (HOS_STEREO_CAMERA=projection: the first version's right eye, the pair's terms all in P and nothing moved at the packing;
 // kept to compare. Unset: the eye moved in the view, the turn at the packing: stereo_math.h stereo_block_patch)
@@ -542,6 +550,11 @@ static float text_live_pct(const StereoBox& b) {
     const float k = camera_in_projection() ? 0.0f : std::clamp(eye_k_base(), 0.0f, 0.5f);
     return stereo_text_clear(&text_depth, b, k, stereo_packed_k(eye_k_base(), !camera_in_projection()), conv_frame, hud_percent(), line_float_floor());
 }
+// What a dialogue box in b (its panel, name tab and choices) floats at to clear the scene it covers: a subtitle's, one stray sample
+static float text_panel_pct(const StereoBox& b) {
+    const float k = camera_in_projection() ? 0.0f : std::clamp(eye_k_base(), 0.0f, 0.5f);
+    return stereo_panel_clear(&text_depth, b, k, stereo_packed_k(eye_k_base(), !camera_in_projection()), conv_frame, hud_percent(), panel_float_floor());
+}
 // The bottom band's float, at the frame's end. Not in conv_read: conv_frame is still the last frame's there, and after a cut the
 // last shot's, so the first depth of a new shot was reckoned from the old one's plane (and a panel held it)
 static void sub_float() {
@@ -621,9 +634,7 @@ void conv_read(Readback& r) {
         std::sort(valid.begin(), valid.end());
         static const bool held_ready = (near_held_forget(), true);   // (nothing near before the first readings)
         (void)held_ready;
-        near_held[near_held_at] = valid[std::min(valid.size() - 1, (size_t)(0.10f * (float)valid.size()))];
-        near_held_at = (near_held_at + 1) % kNearHeld;
-        const float z_near = *std::max_element(near_held, near_held + kNearHeld);
+        const float z_near = clearance.note(valid[std::min(valid.size() - 1, (size_t)(0.10f * (float)valid.size()))], in_talk());
         const float np = near_plane > 0.01f ? near_plane : 0.10f;
         near_cap_target = std::clamp(z_near * 0.25f, std::max(0.06f, np * 0.8f), 2.0f);
         near_cap_have = true;
@@ -3869,7 +3880,11 @@ void stereo_eyes_frame_end(VkCommandBuffer cmd, uint64_t frame) {
                     const char* e = getenv("HOS_STEREO_CONV_PASS");
                     return e && *e && atoi(e) != 0;
                 }();
-                conv_state.near_on = near_env, conv_state.nobody = nobody;
+                static const bool instant_env = [] {   // (HOS_STEREO_CONV_INSTANT=0: a cutscene's cut fades in over 15 frames, as play's)
+                    const char* e = getenv("HOS_STEREO_CONV_INSTANT");
+                    return !(e && *e && atoi(e) == 0);
+                }();
+                conv_state.near_on = near_env, conv_state.nobody = nobody, conv_state.instant_on = instant_env;
                 conv_state.pass_on = pass_env;
                 conv_state.see_subject(subject_z);
                 if (subject_z > 0.0f) st_subject_frames++, st_subject_sum += subject_z;
@@ -3878,9 +3893,7 @@ void stereo_eyes_frame_end(VkCommandBuffer cmd, uint64_t frame) {
             }
         }
         if (near_cap_have) {
-            const float lc = std::log(near_cap_dx), lt = std::log(near_cap_target);
-            const float step = lt < lc ? std::max(0.30f * (lt - lc), -0.16f) : std::min(0.03f, 0.08f * (lt - lc));
-            near_cap_dx = std::exp(lc + step);
+            near_cap_dx = stereo_clearance_step(near_cap_dx, near_cap_target, in_talk());
         }
         if (last_frame_at.time_since_epoch().count()) last_frame_s = std::chrono::duration<float>(now - last_frame_at).count();
         last_frame_at = now;
@@ -4197,10 +4210,14 @@ StereoHudXform stereo_eyes_hud_xform(const Texture* color0, uint32_t width, uint
     static StereoPromptRows prompts{};   // (a button prompt's icon, word and plate: no line, stereo_bubbles.h)
     static StereoPanelLock panel{};
     static StereoReticleCluster reticle{};
-    static uint64_t panel_seed_frame = 0, panel_ratchet_frame = 0;
-    static int panel_seed_n = -1, panel_near_frames = 0;
-    static uint64_t line_live_frame = 0;
-    static float line_live = 0.0f;
+    static uint64_t panel_seed_frame = 0;
+    static int panel_seed_n = -1;
+    static uint64_t line_live_frame = 0, panel_live_frame = 0;
+    static float line_live = 0.0f, panel_live = 0.0f;
+    // (a dialogue box's depth moves as a subtitle's does, the same spring: stereo_line_percent. Until 2026-12-21 it was chosen
+    // from the bottom band's 24 samples less their nearest fifth, and came nearer only after 12 frames, by a third of the gap a
+    // frame: the ferns on a box's edge, and Link, stood in front of it (the user's reports))
+    static StereoLineLock panel_line{};
     static struct {
         uint64_t frame = 0;
         int n = 0;
@@ -4225,7 +4242,7 @@ StereoHudXform stereo_eyes_hud_xform(const Texture* color0, uint32_t width, uint
             // (gone, with no pane drawn since to note it: the next one chooses again)
             if (panel.seen == 0 || cur_frame - panel.seen > STEREO_CARD_HOLD) panel.held = 0;
             if (line.seen == 0 || cur_frame - line.seen > STEREO_CARD_HOLD) line.held = 0;
-            if (line.held && !panel.held) panel.pct = line.pct;
+            if (line.held && !panel.held) panel.pct = line.pct, panel_line = line;   // (and how it moves: no jump as it grows into a box)
             const bool was_line = line.held != 0;
             stereo_prompt_seed(&prompts, cur_frame, bubbles.boxes, n);
             line_on = text_hold_on() && stereo_line_seed_of(&line, cur_frame, bubbles.boxes, n, &prompts) != 0;
@@ -4236,17 +4253,15 @@ StereoHudXform stereo_eyes_hud_xform(const Texture* color0, uint32_t width, uint
         return reticle_on;
     };
     const auto panel_percent = [&](float hud) {   // (the same whichever eye asks, however often, within a frame)
-        const float live_pct = std::min(hud, sub_hud_pct);
-        if (panel.held && panel_ratchet_frame != cur_frame) {
-            panel_ratchet_frame = cur_frame;
-            if (live_pct < panel.pct - 0.35f) {
-                if (++panel_near_frames >= 12) panel.pct += 0.35f * (live_pct - panel.pct);
-            } else {
-                panel_near_frames = 0;
-            }
+        if (panel_live_frame != cur_frame) {   // (the scene under the whole box: its panel, name tab and choices)
+            panel_live_frame = cur_frame;
+            panel_live = text_panel_pct(panel.cluster.u1 > panel.cluster.u0 ? panel.cluster : panel.panel);
         }
         const bool chosen = panel.held != 0;
-        const float pct = std::max(stereo_panel_percent(&panel, live_pct), std::min(text_float_floor(), hud));
+        if (!chosen) panel.held = 1, panel_line.held = 0;   // (a new box: it opens where it clears the scene)
+        panel.pct = std::max(stereo_line_percent(&panel_line, cur_frame, std::min(hud, panel_live), text_ready, text_cuts, last_frame_s),
+                             std::min(panel_float_floor(), hud));
+        const float pct = panel.pct;
         if (sub_hud_cut_wait) panel.held = 0;   // (don't freeze pre-readback depth on a cut frame)
         static int told_panel = 0;
         if (!chosen && !sub_hud_cut_wait && told_panel < 12) {
@@ -4277,7 +4292,7 @@ StereoHudXform stereo_eyes_hud_xform(const Texture* color0, uint32_t width, uint
         const bool card_on = stereo_card_note(&card, cur_frame, hud_pane) != 0;
         const bool reticle_on = seed();
         const bool panel_on = stereo_panel_note(&panel, cur_frame, hud_pane) != 0;
-        if (!panel_on) panel_near_frames = 0;
+        if (panel_on) dialogue_seen_frame = cur_frame;   // (a talk: in_talk)
         if (hud_late) {
             // (the menu, the map screen, a loading screen: at the screen, as Longshot's own menu over it; not the HUD's depth
             // (the setting's, -1 %), which put the game's menu 19 px in front of Longshot's at 1920 (the user's capture,
@@ -4295,7 +4310,7 @@ StereoHudXform stereo_eyes_hud_xform(const Texture* color0, uint32_t width, uint
             bubble_kind = 'S', bubble_z = line_live;   // (the trace: S, and what the scene asks, %)
         } else if (panel_on && (!ui_uv || stereo_panel_member(&panel, pane_box))) {
             eff_hud = panel_percent(eff_hud);
-            bubble_kind = 'D';
+            bubble_kind = 'D', bubble_z = panel_live;   // (the trace: D, and what the scene under the box asks, %)
         } else if (ui_uv && reticle_on && aim_depth_have && stereo_reticle_member(&reticle, pane_box)) {
             eff_hud = stereo_reticle_percent(eye_k(), conv_frame, aim_depth_z, !camera_in_projection());
             group = reticle.box;

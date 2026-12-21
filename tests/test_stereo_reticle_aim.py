@@ -68,10 +68,14 @@ int window_start_pixels(uint32_t) { return start; }
 float hud_percent() { return -1.0f; }
 float text_float_floor() { return -4.5f; }
 float line_float_floor() { return -8.5f; }
+float panel_float_floor() { return -15.0f; }
+uint64_t dialogue_seen_frame = 0;
 float last_frame_s = 1.0f / 60.0f;
 bool text_hold_on() { return true; }
 float live_now = 0.0f;   // (what the scene asks of a subtitle)
 float text_live_pct(const StereoBox&) { return live_now; }
+float panel_now = 0.0f;   // (what the scene under a dialogue box asks of it)
+float text_panel_pct(const StereoBox&) { return panel_now; }
 bool text_ready = true;
 uint64_t text_cuts = 0;
 float eye_k() { return k_now; }
@@ -207,7 +211,7 @@ int main(int argc, char** argv) {
             {0.776f, 0.783f, 0.984f, 0.876f}, {0.801f, 0.819f, 0.829f, 0.848f}, {0.954f, 0.830f, 0.979f, 0.874f}, {0.958f, 0.835f, 0.976f, 0.868f}};
         for (const bool first : {false, true})
         for (const float depth : {-1.0f, -2.3f, -4.5f}) {
-            cur_frame += 9, sub_hud_pct = depth;
+            cur_frame += 9, panel_now = depth, sub_hud_pct = 0.0f;   // (the scene under the box, not the band's float)
             std::vector<StereoBox> panes = {heart, apart};   // (0 and 1: not the box's)
             if (first) panes.push_back(box), panes.push_back(lines[0][1]);
             panes.insert(panes.end(), guard.begin(), guard.end()), panes.push_back(tab);
@@ -232,14 +236,45 @@ int main(int argc, char** argv) {
             bubbles.held[0].frame = 0, bubble_z_now = 0.0f;
         }
         // a subtitle, then a box at once: centred all the way, and the box on at the line's depth
-        cur_frame += 9, sub_hud_pct = -1.0f, live_now = -4.0f;
+        cur_frame += 9, sub_hud_pct = -1.0f, panel_now = -1.0f, live_now = -4.0f;   // (the scene under the box: behind the line's)
         for (int f = 0; f < 60; f++, cur_frame++) {
             const StereoBox now = f < 30 ? lines[0][0] : box;
             const StereoHudXform le = draw(now, false), tl = draw(lines[0][1], false), ri = draw(now, true), tr = draw(lines[0][1], true);
             CHECK(std::fabs((le.ox - c) + (ri.ox - from)) <= 1.01 && le.ox == tl.ox && ri.ox == tr.ox);
             CHECK(std::fabs(((ri.ox - from) - (le.ox - c)) * W / (W - c) - stereo_hud_pixels(-4.0f, W)) < 0.01);
         }
-        sub_hud_pct = 0.0f;
+        // the scene under a showing box comes nearer: the box glides out ahead of it, a subtitle's spring, no step of more than
+        // its glide in a frame, never back; and there in under three seconds
+        cur_frame += 9, live_now = 0.0f, panel_now = -1.0f;
+        {
+            double last = 0.0, most = 0.0;
+            bool back = false;
+            for (int f = 0; f < 240; f++, cur_frame++) {
+                if (f == 30) panel_now = -4.0f;
+                const StereoHudXform le = draw(box, false), ri = draw(box, true);
+                const double pct = ((ri.ox - from) - (le.ox - c)) * W / (W - c) / W * 100.0;
+                if (f > 0) most = std::max(most, std::fabs(pct - last)), back = back || pct > last + 1e-4;
+                if (f == 29) CHECK(std::fabs(pct + 1.0) < 0.03);   // (to the pixel)
+                last = pct;
+            }
+            CHECK(!back);
+            CHECK(most <= 100.0 / W + 0.002);   // (a pixel at most: the glide, 1.5 % a second, is under one a frame at 60)
+            CHECK(last < -3.8);
+            // further, past a subtitle's 8.5 %: Link close to the camera at his house, 11 % out under the box (the user's
+            // capture, 2026-12-21). The box's own reach (panel_float_floor), the same glide; and the box marks a talk
+            CHECK(dialogue_seen_frame + 1 == cur_frame);
+            panel_now = -11.0f;
+            for (int f = 0; f < 480; f++, cur_frame++) {
+                const StereoHudXform le = draw(box, false), ri = draw(box, true);
+                const double pct = ((ri.ox - from) - (le.ox - c)) * W / (W - c) / W * 100.0;
+                most = std::max(most, std::fabs(pct - last)), back = back || pct > last + 1e-4;
+                last = pct;
+            }
+            CHECK(!back);
+            CHECK(most <= 100.0 / W + 0.002);
+            CHECK(last < -10.8);
+        }
+        panel_now = 0.0f, sub_hud_pct = 0.0f;
     }
     CHECK(moved > 1000);
     if (!failures) std::printf("ok\n");

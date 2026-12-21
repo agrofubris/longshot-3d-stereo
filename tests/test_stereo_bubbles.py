@@ -71,8 +71,11 @@ def check_source():
                  "const bool of_line = line_on && stereo_line_pane(box) && !stereo_prompt_member(&prompts, box);",
                  "return std::max(stereo_line_percent(&line, cur_frame, std::min(hud, line_live), text_ready, text_cuts, last_frame_s), std::min(line_float_floor(), hud));",
                  "line_live = text_live_pct(line.box);", "            eff_hud = line_percent(eff_hud);\n",
-                 "const float live_pct = std::min(hud, sub_hud_pct);",
-                 "const float pct = std::max(stereo_panel_percent(&panel, live_pct), std::min(text_float_floor(), hud));", "            eff_hud = panel_percent(eff_hud);\n"):
+                 "panel_live = text_panel_pct(panel.cluster.u1 > panel.cluster.u0 ? panel.cluster : panel.panel);",
+                 "panel.pct = std::max(stereo_line_percent(&panel_line, cur_frame, std::min(hud, panel_live), text_ready, text_cuts, last_frame_s),\n                             std::min(panel_float_floor(), hud));",
+                 "if (panel_on) dialogue_seen_frame = cur_frame;",
+                 "if (line.held && !panel.held) panel.pct = line.pct, panel_line = line;",
+                 "const float pct = panel.pct;", "            eff_hud = panel_percent(eff_hud);\n"):
         if need not in xform:
             raise SystemExit("stereo_eyes_hud_xform lacks: " + need)
     if xform.index("} else if (line_on && ui_uv") > xform.index("} else if (panel_on && (!ui_uv"):
@@ -589,7 +592,7 @@ int main() {
         // (the samples reach under every subtitle's box, at no separation and at the most)
         const float crops[2] = {0.0f, 0.1f};
         for (const float c : crops) {
-            CHECK((stereo_text_v(0) - 0.5f * c) / (1.0f - c) <= 0.80f && (stereo_text_v(STEREO_TEXT_ROWS - 1) - 0.5f * c) / (1.0f - c) >= 0.90f, "rows short of the text at %g", c);
+            CHECK((stereo_text_v(0) - 0.5f * c) / (1.0f - c) <= 0.80f && (stereo_text_v(STEREO_TEXT_LOW_ROWS - 1) - 0.5f * c) / (1.0f - c) >= 0.90f, "rows short of the text at %g", c);
             CHECK((stereo_text_u(0) - c) / (1.0f - c) <= 0.25f && (stereo_text_u(STEREO_TEXT_COLS - 1) - c) / (1.0f - c) >= 0.75f + 0.085f, "columns short of the text at %g", c);
         }
         fill(50.0f), read(STEREO_TEXT_KEPT);
@@ -627,6 +630,36 @@ int main() {
         CHECK(ask(two) < -7.5f, "what stays there does not: %f", ask(two));
         fill(0.0f), read(STEREO_TEXT_KEPT);
         CHECK(ask(two) == -1.0f, "the sky has a depth: %f", ask(two));
+        // (a dialogue box, as the Deku Tree's: [0.24..0.80, 0.70..0.92] with its name tab. 2026-12-21, the user's capture: ferns on
+        // its bottom edge stood in front of it. What a box clears: the subtitle's rule, one stray sample whatever its size)
+        {
+            const StereoBox dlg = {0.24f, 0.70f, 0.80f, 0.92f};
+            auto askp = [&](const StereoBox &b, float floor = -8.5f) { return stereo_panel_clear(&t, b, crop, k, conv, -1.0f, floor); };
+            // (the rows: a line's eight where they were, the four more above any line, up the box)
+            for (int j = 0; j < STEREO_TEXT_LOW_ROWS; j++)
+                CHECK(fabsf(stereo_text_v(j) - (0.75f + 0.20f * ((float)j + 0.5f) / 8.0f)) < 1e-6f, "a line's row %d moved: %f", j, stereo_text_v(j));
+            for (int j = STEREO_TEXT_LOW_ROWS; j < STEREO_TEXT_ROWS; j++)
+                CHECK(stereo_text_v(j) > 0.64f && stereo_text_v(j) < 0.75f, "a box's row %d: %f", j, stereo_text_v(j));
+            fill(50.0f), read(STEREO_TEXT_KEPT);
+            CHECK(askp(dlg) == -1.0f, "a box moved for nothing near: %f", askp(dlg));
+            // (ferns on its bottom edge: a few samples, under the share a subtitle's rule lets stand in front of a box this big)
+            put(0.60f, 0.70f, 0.90f, 1.0f, -5.0f), read(STEREO_TEXT_KEPT);
+            CHECK(ask(dlg) == -1.0f, "the test's ferns are no test: a subtitle's rule clears them too: %f", ask(dlg));
+            CHECK(in(askp(dlg), -5.6f, -5.45f), "the ferns on the box's edge stand in front of it: %f", askp(dlg));
+            // (Link's head across its top: only the rows above a line's see it)
+            fill(50.0f), put(0.30f, 0.42f, 0.69f, 0.735f, -4.0f), read(STEREO_TEXT_KEPT);
+            CHECK(in(askp(dlg), -4.6f, -4.45f), "what covers the box's top stands in front of it: %f", askp(dlg));
+            CHECK(ask(two) == -1.0f, "a subtitle moved for what is above it: %f", ask(two));
+            // (as a subtitle: one blade, something flying by, its floor, and the sky)
+            fill(50.0f), g[4 * STEREO_TEXT_COLS + 16] = near_at(-8.0f), read(STEREO_TEXT_KEPT);
+            CHECK(askp(dlg) == -1.0f, "one blade moved a box: %f", askp(dlg));
+            fill(50.0f), read(STEREO_TEXT_KEPT), put(0.4f, 0.6f, 0.0f, 1.0f, -8.0f), read(STEREO_TEXT_KEPT / 2 - 1);
+            CHECK(askp(dlg) == -1.0f, "Navi flying by moved a box: %f", askp(dlg));
+            read(3);
+            CHECK(askp(dlg) < -7.5f && askp(dlg, -4.5f) == -4.5f, "what stays there, or the floor: %f", askp(dlg));
+            fill(0.0f), read(STEREO_TEXT_KEPT);
+            CHECK(askp(dlg) == -1.0f, "the sky has a depth: %f", askp(dlg));
+        }
         // (its limit: its own, the row's below the row's most)
         CHECK(stereo_line_floor(-1.0f, 4.5f, 8.5f) == -8.5f && stereo_line_floor(-1.0f, 2.0f, 8.5f) == -3.0f && stereo_line_floor(-1.0f, 0.0f, 8.5f) == -1.0f &&
               stereo_line_floor(-1.0f, 4.4f, 4.5f) == -4.5f && stereo_line_floor(-1.0f, 4.5f, 4.5f) == -4.5f && stereo_line_floor(-1.0f, NAN, 8.5f) == -8.5f, "a subtitle's limit");

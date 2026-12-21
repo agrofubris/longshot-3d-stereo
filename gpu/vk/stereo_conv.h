@@ -14,7 +14,11 @@
 //     second (0.8 %), more while Link's error is large (a camera pushed in on him; never on the grid's), its acceleration
 //     capped and braking so as never to overshoot; it stops once within kRelease of the band;
 //   - a camera cut: the separation drops to 0 (gain) until the new shot's first subject or measurement (45 frames at most),
-//     which the convergence takes at once; then the gain comes back over 15 frames;
+//     which the convergence takes at once; then the gain comes back over 15 frames. In a cutscene (nobody to follow, the
+//     grid's measurement taken) it comes back at once, and a measurement with too few samples is not taken: the user saw the
+//     right eye's picture slide after every cutscene cut, the fade, then the screen pulled 41 to 33 m in its last 3 frames by
+//     the clearance cap as the separation grew (the Deku Tree's intro, 2026-12-21; "gameplay must stay as it is": play's
+//     cuts keep the fade). HOS_STEREO_CONV_INSTANT=0: the fade there too, as before;
 //   - someone small close to the camera as the shot opens (a cutscene's: no Link to follow). The grid's 10th percentile is
 //     the scenery behind: in the Deku Tree's intro it was 23 m with Navi at 1.6 m on 5 to 11 of the 216 samples, and as the
 //     separation came back she slid 87 % of the width out of the right eye's picture (2026-12-19). When the 4th nearest
@@ -24,7 +28,7 @@
 //   - someone too small for that (as the same intro's next shot opens, Navi at 4 m on one sample of the whole grid's 384, the
 //     rest from 24 m on: the screen went to 35 m, she came out by half the width, and it swung to 8 m in 2 s): the nearest
 //     sample alone, if the grid's distance is kLoneTimes its own, taken the same way while the separation is still small
-//     after the cut (kLoneGain), where a jump does not show, and followed the same way;
+//     after the cut (kLoneGain; an instant cut's first kLoneFrames frames), and followed the same way;
 //   - a close pass within a shot (nobody to follow), off unless HOS_STEREO_CONV_PASS=1: the background's depth jumped with it,
 //     6.5 to 1.6 % in 12 frames at Link's house, seen as a switch of the convergence (the user, 2026-12-19), and a share slow
 //     enough not to show comes too late for her. The convergence stays calm, the separation gives way (ease). Navi flying
@@ -81,6 +85,7 @@ struct StereoConv {
     static constexpr float kNearLost = 0.5f;      // (seconds without it before the grid is followed again)
     static constexpr float kNearOut = 1.45f;      // (...the screen this many times as far as they are: out by 0.45 of the separation)
     static constexpr float kLoneTimes = 5.0f, kLoneGain = 0.5f;   // (one sample alone: the grid's distance at least this many times its own; until the gain is this)
+    static constexpr int kLoneFrames = 8;   // (...or, after an instant cut, for this many frames: the fade's kLoneGain)
     static constexpr float kPassPop = 0.25f;      // (a close pass: nothing comes out by more than this, of the width)
     static constexpr float kPassEdge = 0.04f;     // (...nor, from kPassInside of the left eye's picture on, nearer than this to the right one's left side)
     static constexpr float kPassInside = 0.12f;
@@ -114,18 +119,21 @@ struct StereoConv {
     bool moving = false;
     bool after_cut = false;     // (waiting for the new shot's first subject or measurement)
     int waited = 0;
+    bool instant_on = true;     // (HOS_STEREO_CONV_INSTANT: 0, a cutscene's cut fades in as play's does)
+    bool instant = false;       // (this shot was taken at a cutscene's cut: its separation back at once)
+    int opened = 0;             // (frames since the shot was taken)
     uint64_t measurements = 0, cuts = 0, subject_frames = 0;
     float last_measure = 0.0f;  // (for the log: the latest raw measurement, 0 for none)
 
     /// A cut: the separation off until the new shot is seen
     void cut() {
-        gain = 0.0f, after_cut = true, waited = 0, cuts++;
+        gain = 0.0f, after_cut = true, waited = 0, cuts++, instant = false;
         targets.clear(), bulk_targets.clear(), vel = 0.0f, outside = 0.0f, side = 0, moving = false;
         nears.clear(), near_gone = 0.0f;
         ease = pass_want = 1.0f, pass_hold = side_for = 0.0f, side_asks = false;
     }
     void take(float t) {   // (a cut's first sight: at once)
-        conv = t, plane = 0.0f, after_cut = false, vel = 0.0f, outside = 0.0f, side = 0, moving = false;
+        conv = t, plane = 0.0f, after_cut = false, vel = 0.0f, outside = 0.0f, side = 0, moving = false, opened = 0;
     }
     /// The whole grid, its edges too, before the measurement of its middle: the nearest sample
     void see_lone(const float* dist, int n) {
@@ -161,11 +169,15 @@ struct StereoConv {
         auto comes_out = [&](float z) { return near_on && nobody && z > 0.0f && sep * (t / std::clamp(z, lo, kMax) - 1.0f) > kNearPop; };
         bool close = comes_out(tn);
         if (!close && tn > 0.0f && comes_out(lone * pop_out) && t > kLoneTimes * lone * pop_out) close = true, tn = lone * pop_out;
-        const bool opening = after_cut || (close && nears.empty() && gain < kLoneGain);   // (the shot's first frames: what comes close is taken at once)
+        const bool opening = after_cut || (close && nears.empty() && (instant ? opened < kLoneFrames : gain < kLoneGain));   // (the shot's first frames: what comes close is taken at once)
+        // (a cutscene's cut: a grid with too few samples (black, the sky, a fade) is not the shot; flat until one is)
+        const bool scene_cut = after_cut && instant_on && nobody && !(subject > 0.0f);
+        if (scene_cut && (int)d.size() < kMinSamples) return;
         lone = 0.0f;
         tn = std::min(std::clamp(tn * kNearOut, lo, kMax), t);
         if (opening && !(subject > 0.0f)) {
             take(close ? tn : t), targets.assign(1, t), bulk_targets.assign(1, tb);
+            if (scene_cut) instant = true;
             if (close) nears.assign(1, tn), near_gone = 0.0f, near_cuts++;
         } else if (close && !nears.empty()) {
             nears.push_back(tn), near_gone = 0.0f;
@@ -227,8 +239,9 @@ struct StereoConv {
         if (!nears.empty() && (!nobody || subject > 0.0f || (near_gone += std::clamp(dt, 0.0f, 0.1f)) > kNearLost)) nears.clear();
         if (after_cut) {
             if (++waited > kWaitMax) after_cut = false;   // (nothing came: the convergence as it was)
-        } else if (gain < 1.0f) {
-            gain = std::min(1.0f, gain + 1.0f / (float)kRampFrames);
+        } else {
+            if (gain < 1.0f) gain = instant ? 1.0f : std::min(1.0f, gain + 1.0f / (float)kRampFrames);
+            if (opened < kLoneFrames) opened++;
         }
         dt = std::clamp(dt, 1.0f / 480.0f, 0.1f);
         if (!pass_on || !nobody || subject > 0.0f) pass_want = 1.0f, side_asks = false;
@@ -287,6 +300,44 @@ struct StereoConv {
         conv = std::clamp(std::exp(std::log(conv) + vel * dt), lo, kMax);
     }
 };
+
+/// The near-wall clearance's readings (vk_stereo_eyes.cpp conv_read: the 10th percentile of the grid's right half and the right
+/// edge, metres): what the cap keeps clear of. In play, the largest of the last kHeld (0.2 s): the cap closes in only while
+/// all of them are near, and opens as soon as one is not. In a talk (a dialogue box up, or a second since one was) it closes in
+/// the same way and never opens: Link standing close to the camera on the right, at Link's house, came and went from those
+/// samples as he moved, and the cap closed in and opened 3 times in 75 frames, the scene's depth gliding out and snapping back
+/// (the user's capture, 2026-12-21: "a stable scene"). Opened only as far as 1.5 s of readings allowed, it still stepped out
+/// whenever his nearest moment left that window (the next capture: out over 12 frames, back over 50). Once the talk is over,
+/// play's rule opens it
+struct StereoClearance {
+    static constexpr int kHeld = 12;
+    float held[kHeld];
+    int at = 0;
+    float z = 1e9f;   // (what it keeps clear of now)
+    StereoClearance() { forget(); }
+    void forget() {
+        for (float& v : held) v = 1e9f;
+        z = 1e9f;
+    }
+    float note(float reading, bool talk) {
+        held[at] = reading, at = (at + 1) % kHeld;
+        const float most = *std::max_element(held, held + kHeld);
+        z = talk ? std::min(z, most) : most;
+        return z;
+    }
+};
+/// The clearance's cap (dx, metres) a frame's step toward its target: in play nearer by 30 % of the way (at most 0.16 in log), back by
+/// 8 % (0.03); in a talk 6 % (0.03) and 3 % (0.01) both ways: no snap of the scene's depth while a box is read
+inline float stereo_clearance_step(float dx, float target, bool talk) {
+    constexpr float kPlayIn = 0.30f, kPlayInMost = 0.16f, kPlayOut = 0.08f;   // (share of the way a frame; its most, in log)
+    constexpr float kPlayOutMost = 0.03f;
+    constexpr float kTalkIn = 0.06f, kTalkInMost = 0.03f;
+    constexpr float kTalkOut = 0.03f, kTalkOutMost = 0.01f;
+    const float lc = std::log(dx), lt = std::log(target);
+    const float step = talk ? (lt < lc ? std::max(kTalkIn * (lt - lc), -kTalkInMost) : std::min(kTalkOutMost, kTalkOut * (lt - lc)))
+                            : (lt < lc ? std::max(kPlayIn * (lt - lc), -kPlayInMost) : std::min(kPlayOutMost, kPlayOut * (lt - lc)));
+    return std::exp(lc + step);
+}
 
 /// The grid's place in a w x h depth image: gx x gy samples over the middle half of the width and the middle 60 % of the height
 inline void stereo_conv_grid_at(uint32_t w, uint32_t h, int gx, int gy, int i, int j, uint32_t* x, uint32_t* y) {

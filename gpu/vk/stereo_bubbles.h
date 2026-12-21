@@ -480,9 +480,11 @@ static inline float stereo_line_percent(StereoLineLock *c, unsigned long long fr
 /* The scene behind a line: samples of its own across the bottom of the left eye's picture (STEREO_TEXT_COLS x STEREO_TEXT_ROWS,
    read every frame, so a line has them as it appears), the last STEREO_TEXT_KEPT readings. Until 2026-12-20 it was the depth
    grid's rows 12 to 14 and their 20 % nearest: the leaves and the moss the Deku Tree's lines stand on came out by 5 to 8 % of
-   the width, and the text stayed behind them (the user's report) */
+   the width, and the text stayed behind them (the user's report). Rows 8 to 11 (2026-12-21) reach up the dialogue boxes, their
+   name tabs and choices: [0.64..0.75], where no subtitle reaches, so a line's samples are the same */
 #define STEREO_TEXT_COLS 32
-#define STEREO_TEXT_ROWS 8
+#define STEREO_TEXT_ROWS 12
+#define STEREO_TEXT_LOW_ROWS 8
 #define STEREO_TEXT_KEPT 12
 #define STEREO_TEXT_SHARE 0.04f   /* (what may stand in front of the text: this share of the samples under it, or one) */
 #define STEREO_TEXT_GAP 0.5f      /* (% of the width in front of what it clears: the drift starts inside it) */
@@ -490,7 +492,10 @@ static inline float stereo_line_percent(StereoLineLock *c, unsigned long long fr
 #define STEREO_TEXT_FINE 5         /* (the last step in as many: a coarse reading looks like a scene on the move) */
 #define STEREO_TEXT_EDGE 0.03f    /* (round the text's box: what sways beside it counts before it is on it; half of it above and below) */
 static inline float stereo_text_u(int i) { return 0.12f + 0.84f * ((float)i + 0.5f) / (float)STEREO_TEXT_COLS; }
-static inline float stereo_text_v(int j) { return 0.75f + 0.20f * ((float)j + 0.5f) / (float)STEREO_TEXT_ROWS; }
+static inline float stereo_text_v(int j) {
+    return j < STEREO_TEXT_LOW_ROWS ? 0.75f + 0.20f * ((float)j + 0.5f) / (float)STEREO_TEXT_LOW_ROWS
+                                    : 0.64f + 0.11f * ((float)(j - STEREO_TEXT_LOW_ROWS) + 0.5f) / (float)(STEREO_TEXT_ROWS - STEREO_TEXT_LOW_ROWS);
+}
 typedef struct StereoTextDepth {
     int n, at;
     float d[STEREO_TEXT_KEPT][STEREO_TEXT_ROWS * STEREO_TEXT_COLS];   /* (metres; 0: the sky) */
@@ -529,8 +534,10 @@ static inline int stereo_text_cover(const float *at, const float *out, int n, fl
    crop: what the window leaves out of the picture (its left, half of it above and below); k: the separation as the window
    shows it; conv: the screen plane, metres. Something near stands further left in the right eye, by more than the text does:
    it may cover the text there and stand beside it in the left eye, and no longer once the text has come out too. For each
-   reading, then the middle one of them: a fairy or a leaf flying by does not move the text */
-static inline float stereo_text_clear(const StereoTextDepth *t, StereoBox b, float crop, float k, float conv, float hud, float floor) {
+   reading, then the middle one of them: a fairy or a leaf flying by does not move the text. most: how many samples may cover
+   it, -1: STEREO_TEXT_SHARE of those under it, or one (a line's) */
+static inline float stereo_text_clear_most(const StereoTextDepth *t, StereoBox b, float crop, float k, float conv, float hud, float floor,
+                                           int most_of) {
     if (!t->n || !(k > 0.0f) || !(conv > 0.0f) || !(floor < hud)) return hud;
     float one[STEREO_TEXT_KEPT];
     for (int r = 0; r < t->n; r++) {
@@ -547,7 +554,7 @@ static inline float stereo_text_clear(const StereoTextDepth *t, StereoBox b, flo
                 if (o < hud + STEREO_TEXT_GAP) at[n] = u, out[n++] = o;
             }
         }
-        const int most = (int)(STEREO_TEXT_SHARE * (float)all) > 1 ? (int)(STEREO_TEXT_SHARE * (float)all) : 1;
+        const int most = most_of >= 0 ? most_of : (int)(STEREO_TEXT_SHARE * (float)all) > 1 ? (int)(STEREO_TEXT_SHARE * (float)all) : 1;
         float p = hud;
         int clear = 0;
         for (;; p -= STEREO_TEXT_STEP) {
@@ -565,6 +572,19 @@ static inline float stereo_text_clear(const StereoTextDepth *t, StereoBox b, flo
         one[r] = p;
     }
     return stereo_nth(one, t->n, t->n / 2);
+}
+
+/* A subtitle's: what may cover it scales with it, STEREO_TEXT_SHARE of the samples under it, or one */
+static inline float stereo_text_clear(const StereoTextDepth *t, StereoBox b, float crop, float k, float conv, float hud, float floor) {
+    return stereo_text_clear_most(t, b, crop, k, conv, hud, floor, -1);
+}
+
+/* A dialogue box's (its panel, name tab and choices): the subtitle's rule, but one stray sample at most whatever its size. A box
+   is three or four lines' area, and the share let a fern on its edge stand in front of it (the user's capture, the Deku Tree,
+   2026-12-21: the box at the HUD's depth, the ferns under its bottom edge 0.6 to 2 % of the width nearer) */
+#define STEREO_PANEL_STRAY 1
+static inline float stereo_panel_clear(const StereoTextDepth *t, StereoBox b, float crop, float k, float conv, float hud, float floor) {
+    return stereo_text_clear_most(t, b, crop, k, conv, hud, floor, STEREO_PANEL_STRAY);
 }
 
 /* How near a subtitle may come, % of the width: reach, or the Dialogue box float row's limit below its most (4.5) */
