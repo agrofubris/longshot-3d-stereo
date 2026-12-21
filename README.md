@@ -166,7 +166,8 @@ share them.
 - DLSS, FSR, XeSS and frame generation are off in 3D.
 - The mods' screen effects and ReShade reach the left eye only: leave them off in 3D. The Sharpness setting reaches both.
 - Longshot 4.2's **VR Headset** shows the ordinary 2D game on a flat virtual screen in the headset. It's a separate mode
-  from Stereo 3D: use one or the other.
+  from Stereo 3D: use one or the other. **Coming in a later version:** our 3D on that big screen, each eye with its own
+  picture, like a 3D cinema in the headset. It stays a screen in a room: this is a stereo 3D edition, not a VR port.
 - Over 60 fps is experimental (Longshot's own limit): a few cutscenes and bosses can misbehave.
 - **Not tested yet:** AMD and Intel graphics cards, and a real Leia SR display. Reports are very welcome.
 
