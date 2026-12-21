@@ -1,0 +1,52 @@
+# Run by hand: it needs a software Vulkan driver, which the checks of every push and pull request (ci.yml) do not install.
+# The runner image needs Bash, Git, Python 3, Node.js 24 and passwordless sudo.
+# Software Vulkan only: no hardware GPU, window, swapchain or game data.
+name: Authored Vulkan fixtures
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: vulkan-fixtures-${{ forgejo.ref }}
+  cancel-in-progress: false
+
+jobs:
+  vulkan-fixtures:
+    name: Vulkan fixtures (lavapipe, validation)
+    runs-on: ci
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: https://github.com/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # (Longshot's own shaders compiled into gen/shaders/ with the pinned glslang: nothing compiled is checked in,
+      # builder/crates/gen-shaders)
+      - name: The generated shaders
+        run: scripts/ci_shaders.sh
+      - name: Install software Vulkan and validation
+        shell: bash
+        run: |
+          start=$SECONDS
+          sudo apt-get update
+          # (--strict configures every check, so every tool a check needs: the SPIR-V headers, glslang and spirv-val too)
+          sudo apt-get install -y --no-install-recommends clang cmake ninja-build mesa-vulkan-drivers vulkan-validationlayers libvulkan-dev vulkan-tools spirv-headers spirv-tools glslang-tools
+          dpkg-query -W -f '${Package}=${Version}\n' clang cmake ninja-build mesa-vulkan-drivers vulkan-validationlayers libvulkan-dev libvulkan1 vulkan-tools spirv-headers spirv-tools glslang-tools
+          clang++ --version
+          python3 --version
+          echo "Vulkan package setup: $((SECONDS - start)) seconds"
+      - name: Run the device checks (ctest label gpu)
+        shell: bash
+        run: |
+          # Ubuntu's older Mesa uses lvp_icd.x86_64.json; newer packages use lvp_icd.json.
+          # Refuse missing/ambiguous manifests rather than silently enumerating other drivers.
+          shopt -s nullglob
+          icds=(/usr/share/vulkan/icd.d/lvp_icd*.json)
+          if [ "${#icds[@]}" -ne 1 ]; then
+            echo "::error::expected exactly one lavapipe ICD, found ${#icds[@]}"
+            exit 1
+          fi
+          export VK_DRIVER_FILES="${icds[0]}" VK_ICD_FILENAMES="${icds[0]}" VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation
+          # (the packages' headers; --strict: a missing header or tool, a check that skips or no gpu check at all fails)
+          export LONGSHOT_VULKAN_HEADERS=/usr/include LONGSHOT_SPIRV_HEADERS=/usr/include
+          LS_GPU=1 env -u FORGEJO_TOKEN -u GITHUB_TOKEN python3 -I -B tests/test.py renderer -L gpu --strict

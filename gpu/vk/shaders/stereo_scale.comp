@@ -1,0 +1,47 @@
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+// (stereo, vk_stereo_eyes.cpp pack_scale) An eye's picture, the part of it the stereo window shows, scaled into its place in the
+// packed picture. A side that grows (the window's crop stretched back, 3 to 6 %) is made with Catmull-Rom, kept within the
+// four texels around the place so no edge of the HUD's gets a halo; a side that shrinks or keeps its size is made as
+// vkCmdBlitImage's linear filter makes it, which this replaces. At the same size each texel is its own, exactly
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform texture2D uSrc;
+#ifdef STEREO_RGB10
+layout(set = 0, binding = 1, rgb10_a2) uniform writeonly image2D uDst;
+#else
+layout(set = 0, binding = 1, rgba8) uniform writeonly image2D uDst;
+#endif
+layout(push_constant) uniform PC {   // (stereo_pack.h StereoScale)
+    ivec2 src_at, src_size, dst_at, dst_size;
+} pc;
+
+// the weights of the texels -1, 0, 1 and 2 from the one at or before the place, f past it
+vec4 catmull(float f) {
+    const float f2 = f * f, f3 = f2 * f;
+    return vec4(-0.5 * f3 + f2 - 0.5 * f, 1.5 * f3 - 2.5 * f2 + 1.0, -1.5 * f3 + 2.0 * f2 + 0.5 * f, 0.5 * f3 - 0.5 * f2);
+}
+vec4 weights(bool grows, float f) { return grows ? catmull(f) : vec4(0.0, 1.0 - f, f, 0.0); }
+
+// (clamped to the part shown: what the window's crop leaves out is never read)
+vec4 texel(ivec2 p) { return texelFetch(uSrc, pc.src_at + clamp(p, ivec2(0), pc.src_size - 1), 0); }
+
+void main() {
+    const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(g, pc.dst_size))) return;
+    const bvec2 grows = greaterThan(pc.dst_size, pc.src_size);
+    const vec2 s = (vec2(g) + 0.5) * vec2(pc.src_size) / vec2(pc.dst_size) - 0.5;
+    const ivec2 i0 = ivec2(floor(s));
+    const vec2 f = s - vec2(i0);
+    const vec4 wx = weights(grows.x, f.x), wy = weights(grows.y, f.y);
+    vec4 sum = vec4(0.0), lo = vec4(1e9), hi = vec4(-1e9);
+    for (int y = 0; y < 4; y++) {
+        if (wy[y] == 0.0) continue;
+        for (int x = 0; x < 4; x++) {
+            if (wx[x] == 0.0) continue;
+            const vec4 c = texel(i0 + ivec2(x - 1, y - 1));
+            sum += wx[x] * wy[y] * c;
+            if (x == 1 || x == 2) if (y == 1 || y == 2) lo = min(lo, c), hi = max(hi, c);
+        }
+    }
+    imageStore(uDst, pc.dst_at + g, clamp(sum, lo, hi));
+}

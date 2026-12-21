@@ -1,0 +1,4 @@
+obj/
+bin/*.lib
+bin/*.exp
+SR-lib/

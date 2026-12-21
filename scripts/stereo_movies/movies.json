@@ -1,0 +1,233 @@
+{
+  "settings_version": 1,
+  "about": "The stereo movie converter's settings and the movies it knows (scripts/stereo_movies.py). Changing anything that changes the output raises settings_version, so converted movies are made again.",
+  "nunif": {
+    "repository": "https://github.com/nagadomi/nunif",
+    "commit": "7241afaa",
+    "commit_full": "7241afaa0c808b410f555099cb8c0569fe4265b1",
+    "patch": "nunif.patch"
+  },
+  "environment": {
+    "about": "PyTorch as nunif's requirements-torch.txt pins it at that commit; the rest as nunif's requirements.txt needs for iw3 and the DA3 depth model, with the versions this converter was tested with (PyAV 18.1.1: its wheels have libsvtav1 and libdav1d)",
+    "torch_index": "https://download.pytorch.org/whl/cu132",
+    "torch": [
+      "torch==2.14.1+cu132",
+      "torchvision==0.29.1+cu132"
+    ],
+    "packages": [
+      "av==18.1.1",
+      "timm==1.0.31",
+      "safetensors==0.8.0",
+      "einops==0.8.2",
+      "omegaconf==2.4.0",
+      "addict==2.4.0",
+      "simpleeval==1.0.8",
+      "diskcache==5.6.3",
+      "pillow_heif==1.9.0",
+      "huggingface_hub==2.5.0",
+      "numpy",
+      "pillow",
+      "scipy",
+      "requests",
+      "tqdm",
+      "psutil",
+      "pyyaml",
+      "platformdirs",
+      "packaging",
+      "filelock"
+    ]
+  },
+  "iw3": [
+    "--depth-model",
+    "Any_V3_Mono_01",
+    "--resolution",
+    "720",
+    "--method",
+    "mlbw_l2_inpaint",
+    "--divergence",
+    "2.0",
+    "--edge-dilation",
+    "1",
+    "--ema-normalize",
+    "--scene-detect",
+    "--max-fps",
+    "60",
+    "--video-codec",
+    "libsvtav1",
+    "--preset",
+    "medium"
+  ],
+  "crf": 20,
+  "output": {
+    "width": 3840,
+    "height": 1080,
+    "pix_fmt": "yuv420p",
+    "max_timestamp_error_ms": 2
+  },
+  "seconds_per_video_second_rtx3080": 18.3,
+  "movies": [
+    {
+      "stem": "Dm_MelodyGet_Sun_01",
+      "sha256": "6d6be07499d92802d47bb63b1fcf4a73ba1de4324d2cc55c1b0696945b971027",
+      "bytes": 11006634,
+      "frames": 570
+    },
+    {
+      "stem": "Dm_MelodyGet_Sun_04",
+      "sha256": "d2c288182d22d308168aab60113a21ef7f51836a71bfced3394a63f6e0eb0f71",
+      "bytes": 12144004,
+      "frames": 570
+    },
+    {
+      "stem": "Dm_MelodyGet_Sun_05",
+      "sha256": "267d5750156a106290cceb744419840407a7a9028387837439d1b29c7b5dc135",
+      "bytes": 5893462,
+      "frames": 571
+    },
+    {
+      "stem": "Dm_MelodyGet_Sun_06",
+      "sha256": "9bdb9ebbbbfb00434538f4b8e733396d25718dfaa2c0ab67a5506408fc50a72f",
+      "bytes": 6183362,
+      "frames": 571
+    },
+    {
+      "stem": "Dm_MelodyGet_Sun_07",
+      "sha256": "4419ffca5d25a60810103e4c4607421483cb1b6d20ba4c186fa1a0c52b639dbd",
+      "bytes": 9990842,
+      "frames": 571
+    },
+    {
+      "stem": "Dm_MelodyGet_Sun_08",
+      "sha256": "e6ba7710e86ca1e3cc781cadc352cccbe1127723c6d29ada9fe3c1bdda453e9e",
+      "bytes": 12656626,
+      "frames": 562
+    },
+    {
+      "stem": "Dm_MelodyGet_Sun_09",
+      "sha256": "bc9f06f546917dc666bfaf3d04f64ae17d73495a00fb93da7ff69ca35d3f5d7b",
+      "bytes": 10167522,
+      "frames": 570
+    },
+    {
+      "stem": "Dm_MelodyGet_Sun_10",
+      "sha256": "52fec96182a7238e3d28bac9ab817127fa6e44001220410845c2f03a746eb746",
+      "bytes": 10562057,
+      "frames": 571
+    },
+    {
+      "stem": "Dm_Title_0005",
+      "sha256": "1c559575e7d30945de40c8bb18148f7d728ed3401d7b280b232c63da85e443d1",
+      "bytes": 241989403,
+      "frames": 5947
+    },
+    {
+      "stem": "Dm_Title_0095",
+      "sha256": "65cb63e08d7fd38cf88dfe3fb9c4eb793d507868cc170e6ba6c1b5ff0662a119",
+      "bytes": 10663063,
+      "frames": 1800
+    },
+    {
+      "stem": "Dm_Title_0075",
+      "sha256": "4e99e3b134c365e980627648ddbd51f393720dba7381016be24257de0663d5a6",
+      "bytes": 15674852,
+      "frames": 1800
+    },
+    {
+      "stem": "Dm_Title_0045",
+      "sha256": "403bf78def2049751e7ad323c5f52f3496453119d94de3efc4c9d995c3b51ebc",
+      "bytes": 32084013,
+      "frames": 1800
+    },
+    {
+      "stem": "Dm_Title_0055",
+      "sha256": "3d86ffe678e082d957b59cc10a2669b81dda180807e6ccfcee2ddb8feae64b17",
+      "bytes": 64427856,
+      "frames": 1800
+    },
+    {
+      "stem": "Dm_Title_0065",
+      "sha256": "4aad5c59bf4df62d953bdbd5a37aeb338e1451b88146e93da938a138be20d5ea",
+      "bytes": 80464770,
+      "frames": 1800
+    },
+    {
+      "stem": "Dm_Kokiri_0000",
+      "sha256": "52c062a70ca69d1a482a4a6aaed5b0fd185cba974fa405862b53076158a4ed88",
+      "bytes": 116983337,
+      "frames": 9254,
+      "flat_then_stereo": {
+        "iw3_start": 57.5,
+        "fade_start": 58.0,
+        "fade_end": 59.75,
+        "iw3_crf": 10,
+        "why": "the hand-drawn Deku Tree panels stay flat; depth fades in over the movie's own cross-fade"
+      }
+    },
+    {
+      "stem": "Dm_Kokiri_0095",
+      "sha256": "bc672e8e16bfa2592a974bd3db1d5b92f8a8da15aab97a8f8915eff1cea7eb02",
+      "bytes": 176305581,
+      "frames": 7040
+    },
+    {
+      "stem": "Dm_Kokiri_0160",
+      "sha256": "5fff81401cfad2e605d15ecfeb9809510245f8b4e9d16cf0e04d6ee665237972",
+      "bytes": 31959656,
+      "frames": 3300
+    },
+    {
+      "stem": "Dm_LostWood_0021",
+      "sha256": "254474e2f528578c48fc87880bd1c74cc17dee0e3143b79d095bf583cc601f8f",
+      "bytes": 49035754,
+      "frames": 4907
+    },
+    {
+      "stem": "Dm_HrlCastle_0045",
+      "sha256": "443d8458842c3a582d183f13980894d9fcc36720f76736c1f897c8f29822e2bd",
+      "bytes": 43722471,
+      "frames": 2449
+    },
+    {
+      "stem": "Dm_TimeTemple_0095",
+      "sha256": "d9ab3ecb18ee48ad496d39071f8b50179a8b72315a83d31fc55fcd52d7d72ae0",
+      "bytes": 51021993,
+      "frames": 2955
+    },
+    {
+      "stem": "Dm_TimeTemple_0115",
+      "sha256": "af3ab36ff14e29efeb1862ae089e14f0d58afdb67d261bcfa3446d3b53593ed7",
+      "bytes": 14570405,
+      "frames": 1468
+    },
+    {
+      "stem": "Dm_SageRoom_0020",
+      "sha256": "b169626186221c7e0bca47b6c1b8c6e71018405966c9b900182d96fcca78c99d",
+      "bytes": 66128630,
+      "frames": 2368
+    },
+    {
+      "stem": "Dm_Kakariko_0025",
+      "sha256": "4a6cfb049f677b92490c061f6cbe688d106897ceecde94dda4805fdf20465220",
+      "bytes": 16153134,
+      "frames": 2364
+    },
+    {
+      "stem": "Dm_FinalBattle_0002",
+      "sha256": "db95ed1e41ecf37bf0ade8833ae961af167129f58e27b317de53b57a2d1efa9b",
+      "bytes": 15768608,
+      "frames": 1980
+    },
+    {
+      "stem": "Dm_StaffCredit_0005",
+      "sha256": "03f01d969724ba24d7b4d54561d56a58aaf09ea31a57133263463a3e05346088",
+      "bytes": 134480983,
+      "frames": 7343
+    },
+    {
+      "stem": "Dm_StaffCredit_0000",
+      "sha256": "a66339287ffce56dca482a04ce84bd1e2e9613abf6eb71a0401496814616fa27",
+      "bytes": 404285906,
+      "frames": 18699
+    }
+  ]
+}

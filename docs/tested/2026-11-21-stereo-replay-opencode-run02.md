@@ -1,0 +1,3 @@
+| Date | Build | OS / desktop | GPU / driver | CPU / RAM | Settings | Where | Result |
+|---|---|---|---|---|---|---|---|
+| 2026-11-21 | v3.0.2-19-g8604f75b2-dirty (source 52106981), local serial replay diagnostic | Windows 10, windowed | RTX 3080 10 GB, 617.42 | Ryzen 9 7950X, 32 GB | 1920×1080 SDR, native mesh, RX_VK_ASYNC=0, RX_VK_PARALLEL=0, RX_VK_STEREO_REPLAY_CHECK with a trigger file, RX_VK_VALIDATION=1 | Hyrule Field (child), control bridge teleport and standing still | stereo-4a-hyrule-validation, frame 1477: exact match, 30,125 changed depth texels and 22,163 changed color texels, zero disagreements across all planes. Shader-output warnings before the capture, no validation errors. |

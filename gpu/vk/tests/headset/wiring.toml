@@ -1,0 +1,44 @@
+# Text the headset's checks cannot compile (tests/README.md).
+
+[[rule]]
+file = "docs/dev/reference/sandbox.md"
+has = ["SteamVR"]
+why = "a runtime that starts its own service does not start in the confined game"
+
+[[rule]]
+file = "docs/user/advanced.md"
+has = ["SteamVR"]
+why = "the player is told so too"
+
+# (the controllers: the host finds the renderer's two exports by the names the renderer gives them)
+[[rule]]
+file = "host/rx_backend.c"
+has = ['GetProcAddress(m, "mkwvk_headset_pad")', 'GetProcAddress(m, "mkwvk_headset_rumble")']
+why = "the host looks the headset's controllers up by name when the back end loads"
+[[rule]]
+file = "gpu/vk/vk_headset_controls.cpp"
+has = ["int mkwvk_headset_pad(MkwVkHeadsetPad* out) {", "void mkwvk_headset_rumble(float left, float right) {",
+       "            hc::aim_usable(l.locationFlags)) {"]
+why = "the renderer exports them under the names the host looks up, and a controller aims only while its orientation is tracked"
+[[rule]]
+file = "gpu/vk/vk_headset.cpp"
+has = ["controls::make(s.proc, s.instance, s.session);", "controls::frame(s.room, fs.predictedDisplayTime);"]
+why = "the controllers' actions are made on the session and read each frame"
+# (the loader: the order headset_rules.h checks, and only with the row on)
+[[rule]]
+file = "gpu/vk/vk_headset.cpp"
+has = [
+  "const std::vector<std::string> places = rules::loader_places(game_folder_path(), windows);",
+  "rules::by_name(at) ? LOAD_LIBRARY_SEARCH_DEFAULT_DIRS",
+  ": LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);",
+  "GetProcAddress(m, \"xrGetInstanceProcAddr\");",
+  "[](HMODULE m) { FreeLibrary(m); });",
+  "return dlopen(at.c_str(), RTLD_NOW | RTLD_LOCAL); },",
+  "dlsym(m, \"xrGetInstanceProcAddr\");",
+  "[](void* m) { dlclose(m); });",
+  "if (proc) logf(\"vk: headset: the OpenXR loader %s\",",
+  "bool connect() {",
+  "asked() && connect()",
+]
+lacks = ["dlopen(\"libopenxr_loader", "LoadLibraryExA(\"openxr_loader"]
+why = "the loader is searched in loader_places' order by first_loader, a library without the entry point let go, and only by connect, which runs only when the Headset row is on"

@@ -1,0 +1,85 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "system/stereo-keys"
+name = "Stereo 3D hotkeys"
+version = "1.0.0"
+description = "Keys that change the stereo 3D's convergence, eye separation and HUD depth while playing, and show the new value for a moment."
+author = "Longshot"
+license = "GPL-3.0-or-later"
+api = "0.1"
+runtime = "js"
+entry = "src/main.ts"
+permissions = ["input.read", "ui.hud", "settings.read", "settings.host"]
+reads = ["system/graphics:stereo", "system/graphics:stereo_conv", "system/graphics:stereo_conv_trim",
+  "system/graphics:stereo_strength", "system/graphics:stereo_hud"]
+system = { enabled = "always", required = false }
+
+[game]
+builds = ["*"]
+
+# (the keys: plain F-keys, as 3D Vision's without its Ctrl; Ctrl is the game's LS key by default and F8 the mod
+# inspector's. F5 and F6 the convergence, F3 and F4 the separation, F9 and F10 the HUD's depth)
+[[settings]]
+id = "stereo_key_conv_nearer"
+type = "keybind"
+default = "F5"
+label = "Convergence nearer"
+help = "A key for playing in 3D: each press, and holding it, changes the setting one step and shows its value at the top of the screen. With Convergence at Auto, the convergence keys change the Auto convergence trim. Delete clears it: no key does."
+store = "options"
+presetExempt = true
+hideWhen = "stereo == 0"
+place = { tab = "graphics", section = "stereo", after = "stereo_text_float" }
+
+[[settings]]
+id = "stereo_key_conv_farther"
+type = "keybind"
+default = "F6"
+label = "Convergence farther"
+help = "A key for playing in 3D: each press, and holding it, changes the setting one step and shows its value at the top of the screen. With Convergence at Auto, the convergence keys change the Auto convergence trim. Delete clears it: no key does."
+store = "options"
+presetExempt = true
+hideWhen = "stereo == 0"
+place = { tab = "graphics", section = "stereo", after = "stereo_key_conv_nearer" }
+
+[[settings]]
+id = "stereo_key_sep_less"
+type = "keybind"
+default = "F3"
+label = "Eye separation less"
+help = "A key for playing in 3D: each press, and holding it, changes the setting one step and shows its value at the top of the screen. With Convergence at Auto, the convergence keys change the Auto convergence trim. Delete clears it: no key does."
+store = "options"
+presetExempt = true
+hideWhen = "stereo == 0"
+place = { tab = "graphics", section = "stereo", after = "stereo_key_conv_farther" }
+
+[[settings]]
+id = "stereo_key_sep_more"
+type = "keybind"
+default = "F4"
+label = "Eye separation more"
+help = "A key for playing in 3D: each press, and holding it, changes the setting one step and shows its value at the top of the screen. With Convergence at Auto, the convergence keys change the Auto convergence trim. Delete clears it: no key does."
+store = "options"
+presetExempt = true
+hideWhen = "stereo == 0"
+place = { tab = "graphics", section = "stereo", after = "stereo_key_sep_less" }
+
+[[settings]]
+id = "stereo_key_hud_nearer"
+type = "keybind"
+default = "F9"
+label = "HUD nearer"
+help = "A key for playing in 3D: each press, and holding it, changes the setting one step and shows its value at the top of the screen. With Convergence at Auto, the convergence keys change the Auto convergence trim. Delete clears it: no key does."
+store = "options"
+presetExempt = true
+hideWhen = "stereo == 0"
+place = { tab = "graphics", section = "stereo", after = "stereo_key_sep_more" }
+
+[[settings]]
+id = "stereo_key_hud_farther"
+type = "keybind"
+default = "F10"
+label = "HUD farther"
+help = "A key for playing in 3D: each press, and holding it, changes the setting one step and shows its value at the top of the screen. With Convergence at Auto, the convergence keys change the Auto convergence trim. Delete clears it: no key does."
+store = "options"
+presetExempt = true
+hideWhen = "stereo == 0"
+place = { tab = "graphics", section = "stereo", after = "stereo_key_hud_nearer" }

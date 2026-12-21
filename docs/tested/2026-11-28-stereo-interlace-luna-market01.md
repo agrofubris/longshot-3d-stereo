@@ -1,0 +1,3 @@
+| Date | Build | OS / desktop | GPU / driver | CPU / RAM | Settings | Where | Result |
+|---|---|---|---|---|---|---|---|
+| 2026-11-28 | Installed host `v3.0.2-336-g4c4dc9791-dirty` (source `ed5b2640`), renderer SHA-256 prefix `FC4C4FADAA9C` | Windows 10 Pro, headless | RTX 3080 10 GB, 617.42 | Ryzen 9 7950X, 32 GB | Native mesh, 1280×720 render and 1920×1080 reversed-interlaced SDR output, fixed convergence 5 m, normal separation, `HOS_STEREO_PACK_CHECK` | Castle Town Market from the isolated `market-entrance` save, a 32-frame walk and a 20-frame camera pan | `luna-stereo-baseline/market` matched all 1,080 packed rows against their expected eye halves in one present, with the right eye on even rows. The moving run captured three PNGs and a HUD trace. |

@@ -1,0 +1,107 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "system/shadows"
+name = "Shadows"
+version = "1.0.0"
+description = "The sun's shadow map size, its nearest shadow map kept steady in the world so thin shadows do not crawl, the shadow maps' depth bias, and the tree shadows smoothed over frames."
+author = "Longshot"
+license = "GPL-3.0-or-later"
+api = "0.1"
+permissions = ["hooks.unsafe", "gfx.pipeline", "gfx.afterdraw"]
+sites = ["shadow.cascadeSize", "shadow.fitSplits", "shadow.fitBasis", "shadow.fitBox"]
+system = { enabled = "always" }
+
+[[settings]]
+id = "shadow_resolution"
+type = "choice"
+label = "Shadow resolution"
+help = "The size of the sun's shadow maps: higher keeps the shadows of thin things near you, such as chains, fences and leaves, smooth instead of stair-stepped, for more video memory and a little GPU time. Highest also makes them shimmer less while the camera moves. Applies at once."
+options = [
+  { label = "Auto", hint = "Chosen from the graphics card's memory: the game's size on 4 and 6 GB, High on 8 GB, Highest on 12 GB or more." },
+  { label = "Game's", hint = "1600 pixels a side, the console's. About 31 MB of video memory." },
+  { label = "High", hint = "2200 pixels a side. About 58 MB of video memory." },
+  { label = "Highest", hint = "3072 pixels a side at 16:9, the game's own highest, and larger on a wider picture (4512 at 21:9, 5120 at 32:9), so the shadows stay as sharp; the shadows near you shimmer less while the camera moves. About 113 MB of video memory at 16:9, 315 MB at 32:9." },
+]
+default = 0
+place = { tab = "graphics", section = "detail", after = "anisotropic_filtering", order = 0 }
+store = "options"
+
+[[settings]]
+id = "shadow_steady_fit"
+type = "choice"
+label = "Steady sun shadows"
+help = "Keeps the sun's nearest shadow map fixed in the world, so the edges of thin shadows near you (fences, chains, ivy, grass) no longer shimmer and crawl as the camera moves. Applies at once."
+options = [
+  { label = "Off", hint = "The game's own fit at every size, as on the console: the shadows near you crawl while the camera turns." },
+  { label = "With Highest", hint = "Kept steady when the shadow map is 3072 pixels or more (Shadow resolution Highest); the game's own fit below it." },
+  { label = "Always", hint = "Kept steady at every size. Below Highest thin shadows near you are softer standing still." },
+]
+default = 1
+place = { tab = "graphics", section = "detail", after = "shadow_resolution", order = 10 }
+store = "options"
+presetExempt = true
+
+[[settings]]
+id = "tree_shadow_smoothing"
+type = "slider"
+min = 0
+max = 95
+step = 5
+default = 0
+unit = "%"
+label = "Tree shadow smoothing"
+help = "Evens the tree and grass shadows out over frames, so the thin streaks that flicker over sunlit ground near leaves and blades settle: how much of the last frames is kept (85 % smooths them well). Off by default: with it on, the GPU hung near Hyrule Castle (device lost after about 8 minutes, 2026-11-11), not seen with it off. For a run: LONGSHOT_SET=system/shadows:tree_shadow_smoothing=85."
+store = "run"
+presetExempt = true
+place = { tab = "graphics", section = "detail", order = 30 }
+
+[[settings]]
+id = "tree_shadow_radius"
+type = "slider"
+min = 0
+max = 4
+step = 1
+default = 0
+label = "Tree shadow bound"
+help = "Keeps the smoothed tree shadows within what this frame shows around each pixel, a (2r+1) x (2r+1) square: 0 not bounded. 1 (3 x 3) kept nothing of the smoothing: the streaks move as blocks wider than that."
+store = "run"
+presetExempt = true
+place = { tab = "graphics", section = "detail", after = "tree_shadow_smoothing", order = 30 }
+
+[[settings]]
+id = "character_shadow_bias"
+type = "text"
+maxLength = 32
+default = "250000,0"
+label = "Character shadow bias"
+help = "A depth bias <units>,<slope> added to the characters' own shadow maps (square, 768 texels or less), so Link and the ferns do not shadow themselves black in the shade. Units 0 or less: the game's own bias alone."
+store = "run"
+presetExempt = true
+place = { tab = "graphics", section = "detail", after = "shadow_steady_fit", order = 40 }
+
+[[settings]]
+id = "sun_shadow_bias"
+type = "text"
+maxLength = 32
+default = ""
+label = "Sun shadow bias"
+help = "A depth bias <units>,<slope> added to the sun's shadow cascades (square, past 768 texels). Empty: 3,4 on cascades past 4096 texels (Highest on a picture wider than 16:9), none on the others; 0,0: the game's own bias alone."
+store = "run"
+presetExempt = true
+place = { tab = "graphics", section = "detail", after = "character_shadow_bias", order = 50 }
+
+[[settings]]
+id = "shadow_distance"
+textWhen = [
+  { when = "value == 0 && (view.tier == 0)", text = "Auto (75%)" },
+  { when = "value == 0 && (view.tier == 1 || view.tier == 2)", text = "Auto (100%)" },
+  { when = "value == 0 && (view.tier == 3)", text = "Auto (125%)" },
+  { when = "value == 0 && (view.tier == 4 || view.tier == 5)", text = "Auto (150%)" },
+]
+type = "choice"
+options = ["Auto", "75%", "100%", "125%", "150%"]
+default = 0
+label = "Sun shadow distance"
+help = "How far sun shadow maps reach. Extending them can soften distant shadows."
+store = "options"
+presetExempt = true
+place = { tab = "sim_turf_settings", section = "sun", order = 20 }

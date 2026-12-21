@@ -1,0 +1,18 @@
+#version 450
+
+// Same-camera diagnostic. Preserve a replayed texel only when the producer wrote it and its original
+// value survived all the intervening game draws. Every other texel is shared with the game's color pass.
+layout(local_size_x = 128) in;
+layout(set = 0, binding = 0, std430) buffer Capture { uint words[]; } capture;
+layout(push_constant) uniform Span {
+    uint beforeProducer, afterProducer, beforeColor, replayedProducer, merged, count;
+} span;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= span.count) return;
+    uint a = capture.words[span.beforeProducer + i];
+    uint b = capture.words[span.afterProducer + i];
+    uint c = capture.words[span.beforeColor + i];
+    capture.words[span.merged + i] = (a != b && b == c) ? capture.words[span.replayedProducer + i] : c;
+}

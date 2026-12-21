@@ -1,0 +1,15 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "system/mods-tab"
+name = "Mods tab"
+author = "Longshot"
+version = "1.0.0"
+license = "GPL-3.0-or-later"
+api = "0.1"
+runtime = "js"
+entry = "src/main.tsx"
+# state.read and ui.hud: the one notice, as play begins, that mods of the player's did not load (src/main.tsx).
+permissions = ["mods.host", "ui.settings", "state.read", "ui.hud"]
+system = { enabled = "always", required = true }
+
+[game]
+builds = ["*"]

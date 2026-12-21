@@ -1,0 +1,27 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "system/grass"
+name = "Grass"
+version = "1.0.0"
+description = "How far the short grass blades reach."
+author = "Longshot"
+license = "GPL-3.0-or-later"
+api = "0.1"
+permissions = ["gfx.constants"]
+system = { enabled = "always" }
+
+[[settings]]
+id = "grass_distance"
+textWhen = [
+  { when = "value == 4 && (view.tier == 0 || view.tier == 1)", text = "Auto (1x)" },
+  { when = "value == 4 && (view.tier == 2 || view.tier == 3)", text = "Auto (2x)" },
+  { when = "value == 4 && (view.tier == 4)", text = "Auto (3x)" },
+  { when = "value == 4 && (view.tier == 5)", text = "Auto (4x)" },
+]
+type = "choice"
+options = ["Game's", "2x", "3x", "4x", "Auto"]
+default = 4
+label = "Decorative grass distance"
+help = "How far away short grass blades reach, such as Kokiri Forest's tufts and the moss on its stones. The game stops them at about 20 m. Higher extends their reach for some GPU time and applies at once."
+store = "options"
+presetExempt = true
+place = { tab = "sim_turf_settings", section = "vegetation", order = 4 }

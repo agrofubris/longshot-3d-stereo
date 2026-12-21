@@ -1,0 +1,3 @@
+| Date | Build | OS / desktop | GPU / driver | CPU / RAM | Settings | Where | Result |
+|---|---|---|---|---|---|---|---|
+| 2026-11-28 | Installed host `v3.0.2-336-g4c4dc9791-dirty` (source `ed5b2640`), renderer SHA-256 prefix `FC4C4FADAA9C` | Windows 10 Pro, headless | RTX 3080 10 GB, 617.42 | Ryzen 9 7950X, 32 GB | Native mesh, 1920×1080 internal and output, stereo output off, `RX_VK_ASYNC=0`, `RX_VK_PARALLEL=0`, `eyes globals` trigger through `RX_VK_STEREO_REPLAY_CHECK` | Settled child Hyrule Field from the isolated `castle-gate` save | `luna-stereo-baseline/same-camera-final` completed a whole-frame present comparison of 41 images with zero differences and exited cleanly. |

@@ -1,0 +1,2227 @@
+// The builder's windows (builder/crates/ui): the first run's setup (the copy of the game and the optional modules), a
+// build's progress, and a page (an error, a question, the crash window and its pages). They are drawn as the Longshot
+// Launcher's own (LongshotLauncher's ui/): its Ink palette and fonts (Longshot Display, Atkinson Hyperlegible Next), its
+// frameless window with the stripe, the header (logo, name, version, − □ ×) and the 1 px edge; its build page's wizard
+// steps, poster title, game-file selector (found copies, Search again, Choose file, Choose folder), module cards and
+// licence dialog, and its side card ("Your build", rows, the full-width button); its build progress page; and its
+// standalone dialog for a page. The launcher's parts are copied here, as the builder links no launcher code; its SVG
+// icons are rasterised to images/ (the builder's Slint draws no SVG).
+import "../fonts/LongshotDisplay-Black.ttf";
+import "../fonts/AtkinsonHyperlegibleNext-Regular.ttf";
+import "../fonts/AtkinsonHyperlegibleNext-Bold.ttf";
+import "../fonts/AtkinsonHyperlegibleNext-ExtraBold.ttf";
+
+// The launcher's Ink and Typography (widgets.slint), the parts these windows use.
+global Ink {
+    out property <color> page: #211710;
+    out property <color> raised: #33261b;
+    out property <color> selected: #3b2c20;
+    out property <color> well: #16100b;
+    out property <color> black: #0d0a08;
+    out property <color> text: #f2e3c6;
+    out property <color> sand: #d8bc8c;
+    out property <color> muted: #c4b092;
+    out property <color> line: #4b3b2e;
+    out property <color> button-outline: #f2e3c666;
+    out property <color> sage: #7f9d53;
+    out property <color> primary: #536d36;
+    out property <color> primary-hover: #607b40;
+    out property <color> on-primary: #ffffff;
+    out property <color> mustard: #d8a840;
+    out property <color> russet: #a9573c;
+    out property <color> olive: #56643a;
+    out property <color> warning: #f4a487;
+    out property <string> display: "Longshot Display";
+    out property <string> body: "Atkinson Hyperlegible Next";
+    out property <float> tracking: -0.015;
+    public pure function detail-width(page-width: length) -> length { return page-width * 0.345; }
+}
+
+// A dialog over the builder window (a module's): while it is open, only what is in it takes the focus.
+global Modal {
+    in-out property <bool> open;
+}
+
+component ColourStripe inherits HorizontalLayout {
+    height: 6px;
+    for tone in [Ink.russet, Ink.mustard, Ink.sand, Ink.sage, Ink.olive]: Rectangle {
+        horizontal-stretch: 1;
+        background: tone;
+    }
+}
+
+// The header's tab (main.slint's Tab), for the window's − □ ×.
+component Tab inherits Rectangle {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> danger;
+    // (in a dialog: it takes the focus while the dialog is open, the window behind it not)
+    in property <bool> in-dialog;
+    callback clicked;
+    in property <bool> enabled: true;
+    width: 44px;
+    height: 42px;
+    border-radius: 8px;
+    border-width: key.has-focus ? 3px : 0px;
+    border-color: Ink.mustard;
+    background: touch.has-hover ? (root.danger ? #8f2424 : Ink.well) : transparent;
+    caption := Text {
+        text: root.icon.width > 0 ? "" : root.label;
+        color: root.danger && touch.has-hover ? Ink.text : Ink.sand;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        font-size: 15px;
+        font-weight: 550;
+    }
+    if root.icon.width > 0: Image {
+        source: root.icon;
+        colorize: caption.color;
+        width: 24px;
+        height: 24px;
+    }
+    key := FocusScope {
+        enabled: root.enabled && (!Modal.open || root.in-dialog);
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+        touch := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+}
+
+// The launcher window's top: the stripe, then its header (it moves the window), the logo, the name, the version, and
+// the window's buttons.
+component Header inherits VerticalLayout {
+    in property <string> version;
+    in property <bool> maximized;
+    callback minimize();
+    callback toggle-maximized();
+    callback close();
+    ColourStripe { }
+    Rectangle {
+        height: 70px;
+        background: Ink.black;
+        WindowMoveArea { }
+        HorizontalLayout {
+            padding-left: 24px;
+            padding-right: 12px;
+            spacing: 4px;
+            HorizontalLayout {
+                spacing: 8px;
+                padding-right: 32px;
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        width: 44px;
+                        height: 44px;
+                        source: @image-url("../images/longshot.png");
+                    }
+                }
+                Text {
+                    text: "Longshot";
+                    color: Ink.text;
+                    font-family: Ink.display;
+                    font-size: 23px;
+                    font-weight: 900;
+                    letter-spacing: Ink.tracking * self.font-size;
+                    vertical-alignment: center;
+                }
+                // (stereo port: this builder's game is the stereo 3D port's)
+                Text {
+                    text: "Stereo 3D";
+                    color: Ink.mustard;
+                    font-family: Ink.display;
+                    font-size: 23px;
+                    font-weight: 900;
+                    letter-spacing: Ink.tracking * self.font-size;
+                    vertical-alignment: center;
+                }
+            }
+            HorizontalLayout {
+                padding-left: 18px;
+                Text {
+                    text: root.version;
+                    color: Ink.muted;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout {
+                alignment: center;
+                Tab {
+                    label: "−";
+                    clicked => { root.minimize(); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Tab {
+                    icon: root.maximized ? @image-url("../images/restore.png") : @image-url("../images/maximize.png");
+                    clicked => { root.toggle-maximized(); }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Tab {
+                    label: "×";
+                    danger: true;
+                    clicked => { root.close(); }
+                }
+            }
+        }
+    }
+}
+
+// The 1 px edge of the launcher's frameless window, while it is not maximized.
+component Edge inherits Rectangle {
+    border-width: 1px;
+    border-color: Ink.line;
+}
+
+component Kicker inherits Text {
+    color: Ink.sand;
+    font-weight: 700;
+    font-size: 12px;
+    letter-spacing: 1px;
+}
+
+component FormHeading inherits Kicker {
+    font-size: 14px;
+}
+
+component Label inherits Text {
+    color: Ink.text;
+    font-weight: 700;
+    font-size: 15px;
+    wrap: word-wrap;
+}
+
+component Note inherits Text {
+    color: Ink.muted;
+    font-size: 15px;
+    wrap: word-wrap;
+}
+
+component PosterTitle inherits Text {
+    font-family: Ink.display;
+    color: Ink.text;
+    font-weight: 900;
+    font-size: 58px;
+    letter-spacing: Ink.tracking * self.font-size;
+    wrap: word-wrap;
+}
+
+component PanelTitle inherits PosterTitle {
+    font-size: 24px;
+}
+
+component Rule inherits Rectangle {
+    height: 1px;
+    background: Ink.line;
+}
+
+// The launcher's SidePanel: a black card, inset from the page around it.
+component SidePanel inherits Rectangle {
+    Rectangle {
+        x: 24px;
+        y: 24px;
+        width: parent.width - 48px;
+        height: parent.height - 48px;
+        background: Ink.black;
+        border-radius: 14px;
+        clip: true;
+        @children
+    }
+}
+
+// The launcher's Button: `game` the build pages' size (44 px, or 36 px quiet, its label left of nothing), else the
+// standard one; primary green with white ink, otherwise an outline; quiet: no outline, mustard ink; danger: russet.
+component Button inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> primary;
+    in property <bool> quiet;
+    in property <bool> danger;
+    in property <bool> sidebar;
+    in property <bool> small;
+    in property <bool> enabled: true;
+    in property <length> horizontal-padding: 10px;
+    // (in a dialog: it takes the focus while the dialog is open, the window behind it not)
+    in property <bool> in-dialog;
+    callback clicked();
+    min-width: content.preferred-width + 2 * root.horizontal-padding;
+    height: root.small ? 32px : root.quiet ? 36px : 44px;
+    border-radius: 10px;
+    opacity: root.enabled ? 1 : 0.46;
+    border-width: key.has-focus ? 3px : 2px;
+    border-color: key.has-focus ? Ink.mustard : root.danger ? Ink.russet : root.quiet || root.primary ? transparent : Ink.button-outline;
+    forward-focus: key;
+    background: root.primary ? (touch.has-hover && root.enabled ? Ink.primary-hover : Ink.primary)
+        : touch.has-hover && root.enabled ? Ink.selected : transparent;
+    content := HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Image {
+                width: 16px;
+                height: 16px;
+                source: root.icon;
+                colorize: root.primary ? Ink.on-primary : Ink.text;
+            }
+        }
+        Text {
+            text: root.text;
+            font-size: root.small ? 13px : root.quiet ? 14px : root.sidebar ? 17px : 15px;
+            font-weight: root.primary ? 800 : 600;
+            color: root.primary ? Ink.on-primary : root.quiet ? Ink.mustard : Ink.text;
+            vertical-alignment: center;
+        }
+    }
+    key := FocusScope {
+        enabled: root.enabled && (!Modal.open || root.in-dialog);
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+        touch := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+}
+
+// The launcher's WizardSteps: the builder's two, Build and Play.
+component WizardSteps inherits HorizontalLayout {
+    in property <int> active;
+    spacing: 7px;
+    height: 34px;
+    alignment: start;
+    for label[i] in ["Build", "Play"]: VerticalLayout {
+        spacing: 4px;
+        width: 118px;
+        Rectangle {
+            height: 3px;
+            background: i <= root.active ? Ink.mustard : Ink.line;
+        }
+        Text {
+            text: (i + 1) + " · " + label;
+            color: i == root.active ? Ink.text : Ink.muted;
+            font-size: 13px;
+            font-weight: i == root.active ? 700 : 400;
+        }
+    }
+}
+
+// A row of the side card (build-files.slint's BuildField): its name, its value.
+component BuildField inherits VerticalLayout {
+    in property <string> name;
+    in property <string> value;
+    in property <color> tone: Ink.sand;
+    spacing: 5px;
+    vertical-stretch: 0;
+    HorizontalLayout {
+        spacing: 8px;
+        min-height: 40px;
+        Label {
+            width: 92px;
+            text: root.name;
+            vertical-alignment: center;
+        }
+        HorizontalLayout {
+            padding-left: 12px;
+            horizontal-stretch: 1;
+            Note {
+                text: root.value;
+                color: root.tone;
+                vertical-alignment: center;
+                overflow: elide;
+                wrap: no-wrap;
+            }
+        }
+    }
+    Rule { }
+}
+
+// An optional module the setup offers (lib.rs's Module).
+export struct ModuleItem {
+    key: string,
+    name: string,
+    // What it is, in a sentence or two.
+    blurb: string,
+    // What enabling it accepts: the vendor's licence, said; empty when it needs none.
+    licence: string,
+    url: string,
+    on: bool,
+}
+
+// A copy of the game found on this PC (lib.rs's search).
+export struct FoundCopy {
+    path: string,
+    name: string,
+    folder: bool,
+}
+
+// The launcher's ModuleCard.
+component ModuleCard inherits Rectangle {
+    in property <string> name;
+    in property <bool> active;
+    in property <string> extra;
+    in property <bool> enabled: true;
+    // (in a dialog: it takes the focus while the dialog is open, the window behind it not)
+    in property <bool> in-dialog;
+    callback clicked();
+    height: 62px;
+    horizontal-stretch: 1;
+    opacity: root.enabled ? 1 : 0.55;
+    background: (root.enabled && touch.has-hover) || root.active ? Ink.selected : Ink.well;
+    border-radius: 8px;
+    border-width: 2px;
+    border-color: key.has-focus ? Ink.mustard : root.active ? Ink.sage : Ink.line;
+    VerticalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        alignment: center;
+        spacing: 2px;
+        Text {
+            text: root.name;
+            font-size: 16px;
+            color: Ink.text;
+            font-weight: 700;
+            overflow: elide;
+        }
+        Text {
+            text: root.active ? "✓  Enabled" + (root.extra != "" ? " · " + root.extra : "") : "Off";
+            color: root.active ? Ink.sage : Ink.muted;
+            font-size: 12px;
+            overflow: elide;
+        }
+    }
+    key := FocusScope {
+        enabled: root.enabled && (!Modal.open || root.in-dialog);
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+        touch := TouchArea {
+            enabled: root.enabled;
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.clicked(); }
+        }
+    }
+}
+
+// A found copy's row (source-chooser.slint's SourceOption).
+component SourceOption inherits Rectangle {
+    in property <FoundCopy> copy;
+    in property <bool> selected;
+    in property <bool> enabled: true;
+    // (in a dialog: it takes the focus while the dialog is open, the window behind it not)
+    in property <bool> in-dialog;
+    callback choose();
+    callback clicked();
+    clicked => { root.choose(); }
+    height: 54px;
+    background: root.selected || touch.has-hover ? Ink.selected : Ink.raised;
+    border-radius: 10px;
+    border-width: 2px;
+    border-color: root.selected || key.has-focus ? Ink.mustard : Ink.line;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Image {
+                width: 22px;
+                height: 22px;
+                source: root.copy.folder ? @image-url("../images/folder.png") : @image-url("../images/file.png");
+                colorize: Ink.sand;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Text {
+                text: root.copy.name;
+                font-weight: 700;
+                font-size: 14px;
+                color: Ink.text;
+                overflow: elide;
+            }
+            Text {
+                text: root.copy.path;
+                font-size: 12px;
+                color: Ink.muted;
+                overflow: elide;
+            }
+        }
+        Text {
+            text: root.selected ? "✓" : "›";
+            color: root.selected ? Ink.sage : Ink.sand;
+            vertical-alignment: center;
+        }
+    }
+    key := FocusScope {
+        enabled: root.enabled && (!Modal.open || root.in-dialog);
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+        touch := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.choose(); }
+        }
+    }
+}
+
+// A field of text on the well (text-field.slint's TextField), its border mustard while it has the focus.
+component Field inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    callback accepted();
+    height: 40px;
+    background: Ink.black;
+    border-radius: 8px;
+    border-width: 2px;
+    border-color: input.has-focus ? Ink.mustard : Ink.line;
+    forward-focus: input;
+    input := TextInput {
+        enabled: !Modal.open;
+        x: 12px;
+        width: parent.width - 24px;
+        text <=> root.text;
+        color: Ink.text;
+        font-size: 14px;
+        vertical-alignment: center;
+        single-line: true;
+        accepted => { root.accepted(); }
+    }
+    if root.text == "": Text {
+        x: 12px;
+        text: root.placeholder;
+        color: Ink.muted;
+        font-size: 14px;
+        vertical-alignment: center;
+    }
+}
+
+// The launcher's game-file selector (source-chooser.slint's SourceChooser, then SourcePicker's chosen card).
+component SourcePicker inherits VerticalLayout {
+    in property <string> current;
+    in property <string> current-name;
+    in property <[FoundCopy]> found;
+    in property <bool> searching;
+    in property <bool> file-error;
+    callback search();
+    callback browse(bool);
+    callback choose(string);
+    in-out property <bool> expanded: true;
+    if !root.expanded: Rectangle {
+        height: max(76px, chosen.preferred-height);
+        border-width: 2px;
+        border-radius: 10px;
+        border-color: root.file-error ? Ink.russet : Ink.line;
+        chosen := HorizontalLayout {
+            padding: 14px;
+            padding-left: 18px;
+            padding-right: 18px;
+            spacing: 10px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 30px;
+                    height: 30px;
+                    border-radius: 6px;
+                    background: root.file-error ? Ink.russet : Ink.raised;
+                    Text {
+                        text: root.file-error ? "!" : "•";
+                        color: Ink.text;
+                        font-size: 16px;
+                        font-weight: 700;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 1;
+                spacing: 3px;
+                Text {
+                    text: root.current-name;
+                    font-size: 16px;
+                    overflow: elide;
+                    font-weight: 700;
+                    color: Ink.text;
+                }
+                Note {
+                    text: root.file-error ? "Check failed" : "Checked when the build starts";
+                    font-size: 13px;
+                    wrap: no-wrap;
+                    overflow: elide;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    text: "Change";
+                    horizontal-padding: 14px;
+                    clicked => { root.expanded = true; }
+                }
+            }
+        }
+    }
+    if root.expanded: Rectangle {
+        background: Ink.well;
+        border-radius: 8px;
+        border-width: 2px;
+        border-color: Ink.mustard;
+        height: body.preferred-height;
+        body := VerticalLayout {
+            padding: 18px;
+            padding-top: 12px;
+            spacing: 14px;
+            HorizontalLayout {
+                spacing: 8px;
+                FormHeading {
+                    text: "Select your game file";
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                Button {
+                    small: true;
+                    text: root.searching ? "Searching" : "Search again";
+                    icon: @image-url("../images/refresh.png");
+                    enabled: !root.searching;
+                    clicked => { root.search(); }
+                }
+                Button {
+                    small: true;
+                    text: "Choose file";
+                    clicked => { root.browse(false); }
+                }
+                Button {
+                    small: true;
+                    text: "Choose folder";
+                    clicked => { root.browse(true); }
+                }
+            }
+            if !root.searching && root.found.length == 0: Note {
+                text: "No copies found.";
+                font-size: 14px;
+            }
+            if root.found.length > 0: Flickable {
+                height: min(3, root.found.length) * 62px - 8px;
+                content-height: list.preferred-height;
+                list := VerticalLayout {
+                    spacing: 8px;
+                    for copy in root.found: SourceOption {
+                        copy: copy;
+                        selected: copy.path == root.current;
+                        choose => { root.choose(copy.path); }
+                    }
+                }
+            }
+            Field {
+                placeholder: "Or type or paste its path, then press Enter";
+                accepted => { root.choose(self.text); }
+            }
+        }
+    }
+}
+
+// The launcher's CheckBox.
+component CheckBox inherits Rectangle {
+    in property <string> text;
+    in-out property <bool> checked;
+    // (in a dialog: it takes the focus while the dialog is open, the window behind it not)
+    in property <bool> in-dialog;
+    height: row.preferred-height;
+    row := HorizontalLayout {
+        spacing: 10px;
+        VerticalLayout {
+            alignment: start;
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                border-radius: 4px;
+                border-width: 2px;
+                border-color: key.has-focus ? Ink.mustard : root.checked ? Ink.sage : Ink.button-outline;
+                background: root.checked ? Ink.sage : transparent;
+                Text {
+                    text: "✓";
+                    visible: root.checked;
+                    color: Ink.black;
+                    font-size: 14px;
+                    font-weight: 800;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        Text {
+            text: root.text;
+            color: Ink.text;
+            font-size: 15px;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+        }
+    }
+    key := FocusScope {
+        enabled: !Modal.open || root.in-dialog;
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " {
+                root.checked = !root.checked;
+                return accept;
+            }
+            reject
+        }
+        TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.checked = !root.checked; }
+        }
+    }
+}
+
+// A block of text on the well, scrolled (license-document.slint's LicenseDocument): a licence, a report.
+component Document inherits Rectangle {
+    in property <string> text;
+    in property <length> font-size: 14px;
+    in property <string> font-family: Ink.body;
+    background: Ink.well;
+    border-width: 1px;
+    border-color: Ink.line;
+    border-radius: 8px;
+    clip: true;
+    Flickable {
+        x: 12px;
+        y: 10px;
+        width: parent.width - 24px;
+        height: parent.height - 20px;
+        content-height: shown.preferred-height;
+        shown := Text {
+            width: parent.width;
+            text: root.text;
+            color: Ink.text;
+            font-size: root.font-size;
+            font-family: root.font-family;
+            wrap: word-wrap;
+        }
+    }
+}
+
+// The launcher's GaugeArc (widgets.slint): half a ring, `fraction` of it drawn.
+component GaugeArc inherits Path {
+    in property <float> radius;
+    in property <float> fraction: 1;
+    viewbox-width: 200;
+    viewbox-height: 102;
+    fill: transparent;
+    stroke-width: self.width * 0.036;
+    MoveTo { x: 100 - root.radius; y: 100; }
+    ArcTo {
+        radius-x: root.radius;
+        radius-y: root.radius;
+        sweep: true;
+        x: 100 - root.radius * cos(root.fraction * 180deg);
+        y: 100 - root.radius * sin(root.fraction * 180deg);
+    }
+}
+
+// A stage of the build as the progress page lists it (lib.rs's StageRow): ✓ done, ● going on, ○ to come.
+export struct StageRow {
+    marker: string,
+    title: string,
+    detail: string,
+}
+
+// A row of the stages' list (build-progress.slint's StageRow): its ring's colour, its marker, its title, its detail.
+component StageLine inherits HorizontalLayout {
+    in property <color> swatch;
+    in property <string> marker;
+    in property <string> title;
+    in property <string> detail;
+    spacing: 7px;
+    Rectangle {
+        width: 10px;
+        height: 18px;
+        Rectangle {
+            y: 4px;
+            height: 10px;
+            background: root.swatch;
+        }
+    }
+    Note {
+        width: 14px;
+        horizontal-alignment: center;
+        text: root.marker;
+        font-size: 14px;
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 2px;
+        Note {
+            text: root.title;
+            font-size: 14px;
+        }
+        if root.detail != "": Note {
+            text: root.detail;
+            font-size: 12px;
+            color: Ink.sand;
+        }
+    }
+}
+
+// The rings' colours, a stage each (build-progress.slint's).
+global Rings {
+    out property <[color]> colours: [Ink.sage, Ink.sand, Ink.mustard, Ink.russet, #735447];
+}
+
+// A first build's progress (build-progress.slint's BuildProgress): the steps, the title, and in the side card the
+// stages' rings (BuildGauge) with the whole build's percent, the time left, the stages' list, Cancel build. The builder
+// window's page while it goes on.
+component ProgressPage inherits Rectangle {
+    in property <string> version;
+    in property <float> fraction;
+    in property <[StageRow]> rows;
+    in property <[float]> rings;
+    in property <string> eta;
+    in property <bool> done;
+    in property <bool> launching: true;
+    callback cancel();
+    HorizontalLayout {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        Rectangle {
+            width: root.width - Ink.detail-width(root.width);
+            VerticalLayout {
+                padding: root.width < 960px ? 24px : 52px;
+                padding-top: 40px;
+                spacing: 12px;
+                WizardSteps { active: 0; }
+                Note {
+                    text: root.done ? "✓  Built and installed " + root.version : "Building " + root.version;
+                    color: root.done ? Ink.sage : Ink.mustard;
+                }
+                VerticalLayout {
+                    padding-top: 16px;
+                    PosterTitle {
+                        text: root.done ? "Your game is ready." : "Building your game.";
+                        font-size: min(60px, root.width * 0.047);
+                    }
+                }
+                Note {
+                    text: root.done ? (root.launching ? "Built and installed. The game starts now." : "Built and installed.")
+                        : "You can keep using your PC while Longshot builds your game." + (root.launching ? " It starts by itself when it's done." : "");
+                    font-size: 17px;
+                    color: Ink.text;
+                }
+                Rectangle { vertical-stretch: 1; }
+            }
+        }
+        SidePanel {
+            horizontal-stretch: 1;
+            VerticalLayout {
+                padding: 24px;
+                spacing: 9px;
+                Kicker { text: root.done ? "BUILD COMPLETE" : "BUILD PROGRESS"; }
+                Rectangle {
+                    height: self.width * 0.51;
+                    for i in [0, 1, 2, 3, 4]: Rectangle {
+                        visible: i < root.rings.length;
+                        GaugeArc {
+                            radius: 50 + i * 11;
+                            stroke: Ink.raised;
+                        }
+                        GaugeArc {
+                            radius: 50 + i * 11;
+                            stroke: Rings.colours[i];
+                            fraction: clamp(root.done ? 1 : root.rings[i], 0.00001, 1);
+                            visible: root.done || root.rings[i] > 0;
+                        }
+                    }
+                    Text {
+                        y: parent.height * 0.65;
+                        height: parent.height * 0.35;
+                        text: root.done ? "100%" : root.fraction >= 0 ? round(root.fraction * 100) + "%" : "…";
+                        color: Ink.text;
+                        font-weight: 900;
+                        font-size: min(45px, parent.width * 0.13);
+                        horizontal-alignment: center;
+                        vertical-alignment: bottom;
+                    }
+                }
+                if !root.done: Note {
+                    text: root.eta == "" ? "Estimating time remaining…" : root.eta;
+                    horizontal-alignment: center;
+                    font-size: 13px;
+                }
+                Rule { }
+                VerticalLayout {
+                    spacing: 8px;
+                    for row[i] in root.rows: StageLine {
+                        swatch: Rings.colours[min(i, 4)];
+                        marker: row.marker;
+                        title: row.title;
+                        detail: row.detail;
+                    }
+                }
+                Rectangle { vertical-stretch: 1; }
+                if !root.done: Button {
+                    text: "Cancel build";
+                    danger: true;
+                    clicked => { root.cancel(); }
+                }
+            }
+        }
+    }
+}
+
+// A rebuild's progress (a mod added, an update): a small window, one bar, the step, Cancel. Shown only once it has
+// gone on for a moment.
+export component ProgressWindow inherits Window {
+    in property <string> step;
+    in property <float> fraction;
+    callback cancel();
+    title: "Longshot";
+    icon: @image-url("../images/longshot.png");
+    // (its minimum and maximum the same: a tiling Wayland compositor floats it, as the launcher's own dialogs)
+    min-width: 520px;
+    max-width: 520px;
+    min-height: body.preferred-height;
+    max-height: body.preferred-height;
+    background: Ink.black;
+    default-font-family: Ink.body;
+    default-font-size: 15px;
+    body := VerticalLayout {
+        ColourStripe { }
+        VerticalLayout {
+            padding: 24px;
+            spacing: 12px;
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        width: 32px;
+                        height: 32px;
+                        source: @image-url("../images/longshot.png");
+                    }
+                }
+                PanelTitle {
+                    text: "Updating Longshot";
+                    font-size: 22px;
+                    vertical-alignment: center;
+                    horizontal-stretch: 1;
+                }
+                Text {
+                    text: floor(root.fraction * 100) + "%";
+                    color: Ink.text;
+                    font-size: 18px;
+                    font-weight: 800;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle {
+                height: 6px;
+                border-radius: 3px;
+                background: Ink.raised;
+                clip: true;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * clamp(root.fraction, 0, 1);
+                    background: Ink.sage;
+                }
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                Note {
+                    text: root.step;
+                    font-size: 14px;
+                    wrap: no-wrap;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                }
+                Button {
+                    text: "Cancel";
+                    horizontal-padding: 18px;
+                    clicked => { root.cancel(); }
+                }
+            }
+        }
+    }
+}
+
+// The builder's window: the first run's setup (the player's copy of the game and the optional modules, each enabled in
+// its licence's dialog, then Build Longshot: the launcher's build page, as the builder has it), and a build's progress
+// (`building`), one window from the setup to the game's start.
+export component SetupWindow inherits Window {
+    in property <string> version;
+    in-out property <string> path;
+    in property <string> path-name;
+    in property <string> note;
+    in property <[FoundCopy]> found;
+    in property <bool> searching;
+    in property <[ModuleItem]> modules;
+    // Streamline, offered in DLSS's dialog (Windows): its licence, and whether it is on.
+    in property <bool> streamline-offered;
+    in property <string> streamline-licence;
+    in-out property <bool> streamline;
+    // Where the game is built, and the space free there.
+    in property <string> folder;
+    in property <string> free;
+    in property <bool> free-low;
+    in-out property <bool> picker-open: true;
+    // The builder checks the chosen copy (Build waits for it).
+    in-out property <bool> checking;
+    in-out property <int> dialog: -1;
+    // The modules are the version's own (a launcher's installation): shown, not chosen here.
+    in property <bool> modules-locked;
+    // The build starts the game when it is done (play), or only builds (`build`).
+    in property <bool> launching: true;
+    // A build goes on: the window shows its progress instead of the setup.
+    in-out property <bool> building;
+    in property <float> fraction;
+    in property <[StageRow]> rows;
+    in property <[float]> rings;
+    in property <string> eta;
+    in property <bool> finished;
+    callback cancel();
+    callback search();
+    callback browse(bool);
+    callback choose(string);
+    callback done(bool);
+    // A module's dialog's answer: the module on or off, and Streamline's choice with it (DLSS's).
+    callback accept-module(int, bool, bool);
+    callback open-url(string);
+    private property <ModuleItem> shown: root.dialog >= 0 ? root.modules[root.dialog] : { key: "", name: "", blurb: "", licence: "", url: "", on: false };
+    // The Streamline box while DLSS's dialog is open: a draft, taken only by the dialog's own button.
+    private property <bool> streamline-draft;
+    changed dialog => {
+        root.streamline-draft = root.streamline;
+        Modal.open = root.dialog >= 0;
+        if root.dialog < 0 { keys.focus(); }
+    }
+    title: "Longshot";
+    icon: @image-url("../images/longshot.png");
+    no-frame: true;
+    resize-border-width: 5px;
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 900px;
+    min-height: 640px;
+    background: Ink.page;
+    default-font-family: Ink.body;
+    default-font-size: 16px;
+    forward-focus: keys;
+
+    // (Escape: a dialog closed, else the setup cancelled; a build's Cancel is its own button)
+    keys := FocusScope {
+    width: 100%;
+    height: 100%;
+    capture-key-pressed(event) => {
+        if event.text == Key.Escape && !root.building {
+            if root.dialog >= 0 {
+                root.dialog = -1;
+            } else {
+                root.done(false);
+            }
+            return accept;
+        }
+        reject
+    }
+    VerticalLayout {
+        Header {
+            version: root.version;
+            maximized: root.maximized;
+            minimize => { root.minimized = true; }
+            toggle-maximized => { root.maximized = !root.maximized; }
+            close => {
+                if root.building { root.cancel(); } else { root.done(false); }
+            }
+        }
+        body := Rectangle {
+            vertical-stretch: 1;
+            if root.building: ProgressPage {
+                width: 100%;
+                height: 100%;
+                version: root.version;
+                launching: root.launching;
+                fraction: root.fraction;
+                rows: root.rows;
+                rings: root.rings;
+                eta: root.eta;
+                done: root.finished;
+                cancel => { root.cancel(); }
+            }
+            if !root.building: HorizontalLayout {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            Rectangle {
+                width: body.width - Ink.detail-width(body.width);
+                Flickable {
+                    content-height: max(self.height, left.preferred-height);
+                    left := VerticalLayout {
+                        alignment: start;
+                        padding: body.width < 960px ? 24px : 52px;
+                        padding-top: 40px;
+                        spacing: 20px;
+                        WizardSteps { active: 0; }
+                        VerticalLayout {
+                            padding-top: 16px;
+                            spacing: 15px;
+                            PosterTitle {
+                                text: "Your copy\nof the game.";
+                                font-size: body.width < 1000px ? 48px : 72px;
+                            }
+                            VerticalLayout {
+                                padding-bottom: body.width < 1000px ? 11px : 17px;
+                                Text {
+                                    text: "Choose your own game file. Longshot reads it on this PC and builds a separate PC version.";
+                                    color: Ink.text;
+                                    font-size: 18px;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            SourcePicker {
+                                current: root.path;
+                                current-name: root.path-name;
+                                found: root.found;
+                                searching: root.searching;
+                                file-error: root.note != "";
+                                expanded <=> root.picker-open;
+                                search => { root.search(); }
+                                browse(folder) => { root.browse(folder); }
+                                choose(p) => { root.choose(p); }
+                            }
+                            if root.note != "": Note {
+                                text: root.note;
+                                color: Ink.warning;
+                            }
+                        }
+                        VerticalLayout {
+                            spacing: 10px;
+                            FormHeading { text: "Optional modules"; }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                for m[i] in root.modules: ModuleCard {
+                                    name: m.name;
+                                    active: m.on;
+                                    // (the 3D cutscene movies are this PC's to choose, a launcher's version or not)
+                                    enabled: !root.modules-locked || m.key == "stereo_movies";
+                                    extra: m.key == "dlss" && root.streamline ? "Streamline FG" : "";
+                                    clicked => { root.dialog = i; }
+                                }
+                            }
+                            if root.modules-locked: Note {
+                                text: "This version's modules are chosen in the Longshot Launcher.";
+                                font-size: 13px;
+                            }
+                        }
+                    }
+                }
+            }
+            SidePanel {
+                horizontal-stretch: 1;
+                VerticalLayout {
+                    padding: body.width < 960px ? 18px : 23px;
+                    spacing: 10px;
+                    PanelTitle {
+                        text: "Your build";
+                        font-size: 28px;
+                    }
+                    Rule { }
+                    VerticalLayout {
+                        spacing: 6px;
+                        vertical-stretch: 0;
+                        BuildField {
+                            name: "Version";
+                            value: root.version;
+                        }
+                        BuildField {
+                            name: "Disk space";
+                            value: root.free;
+                            tone: root.free-low ? Ink.warning : Ink.sage;
+                        }
+                        BuildField {
+                            name: "Game file";
+                            value: root.path == "" ? "Choose a file" : root.path-name;
+                        }
+                        BuildField {
+                            name: "Folder";
+                            value: root.folder;
+                        }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                    Button {
+                        text: root.checking ? "Checking your copy…" : "Build Longshot";
+                        primary: true;
+                        sidebar: true;
+                        enabled: root.path != "" && !root.checking;
+                        clicked => { root.done(true); }
+                    }
+                    Button {
+                        text: "Cancel";
+                        quiet: true;
+                        clicked => { root.done(false); }
+                    }
+                }
+            }
+        }
+        }
+    }
+
+    // A module's dialog (build-modules.slint's ModuleDialog): what it is, its licence, and Enable (or Disable).
+    if root.dialog >= 0 && !root.building: Rectangle {
+        background: #0d0a08b8;
+        TouchArea {
+            clicked => { root.dialog = -1; }
+        }
+        Rectangle {
+            width: min(parent.width - 48px, 640px);
+            height: min(parent.height - 48px, dialog-body.preferred-height);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Ink.black;
+            border-radius: 14px;
+            border-width: 1px;
+            border-color: Ink.line;
+            clip: true;
+            TouchArea { }
+            dialog-body := VerticalLayout {
+                padding: 24px;
+                spacing: 14px;
+                Kicker { text: "Optional module"; }
+                PanelTitle {
+                    text: root.shown.name;
+                    font-size: 26px;
+                }
+                Note { text: root.shown.blurb; }
+                if root.shown.licence != "": Document {
+                    min-height: 85px;
+                    preferred-height: 150px;
+                    text: root.shown.licence;
+                }
+                if root.shown.url != "": HorizontalLayout {
+                    alignment: start;
+                    Button {
+                        text: "View on vendor’s website ↗";
+                        in-dialog: true;
+                        quiet: true;
+                        clicked => { root.open-url(root.shown.url); }
+                    }
+                }
+                if root.shown.key == "dlss" && root.streamline-offered: VerticalLayout {
+                    spacing: 8px;
+                    Rule { }
+                    CheckBox {
+                        in-dialog: true;
+                        text: "Frame Generation through NVIDIA Streamline (RTX 40 series and later)";
+                        checked <=> root.streamline-draft;
+                    }
+                    if root.streamline-draft: Note {
+                        text: root.streamline-licence;
+                        font-size: 13px;
+                    }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    Button {
+                        text: "Close";
+                        in-dialog: true;
+                        horizontal-padding: 18px;
+                        // (the focus moves into the dialog as it opens)
+                        init => { self.focus(); }
+                        clicked => { root.dialog = -1; }
+                    }
+                    // (DLSS on, Streamline's box changed: saved, its licence accepted when it is turned on)
+                    if root.shown.on && root.shown.key == "dlss" && root.streamline-draft != root.streamline: Button {
+                        in-dialog: true;
+                        horizontal-padding: 18px;
+                        primary: true;
+                        text: root.streamline-draft ? "Accept and save" : "Save";
+                        clicked => {
+                            root.accept-module(root.dialog, true, root.streamline-draft);
+                            root.dialog = -1;
+                        }
+                    }
+                    Button {
+                        in-dialog: true;
+                        horizontal-padding: 18px;
+                        primary: !root.shown.on;
+                        text: root.shown.on ? "Disable" : root.shown.licence != "" ? "Accept and enable" : "Enable";
+                        clicked => {
+                            root.accept-module(root.dialog, !root.shown.on, !root.shown.on && root.streamline-draft);
+                            root.dialog = -1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    }
+
+    if !root.maximized: Edge { }
+}
+
+// A page (the launcher's standalone dialog, setup.slint): what happened, a block shown as it is (a report, a question's
+// facts), and its buttons, the first (primary) Enter's and the last Escape's. What a button does is the caller's:
+// pressed(index); key(0 Enter, 1 Escape, repeat).
+export component PageWindow inherits Window {
+    in property <string> window-title: "Longshot";
+    in property <string> heading;
+    in property <string> text;
+    in property <string> block;
+    in property <[string]> buttons;
+    // The system's monospace face, by its name (Slint resolves no "monospace"), for the block's columns.
+    in property <string> mono-family;
+    callback pressed(int);
+    callback key(int, bool);
+    title: root.window-title;
+    icon: @image-url("../images/longshot.png");
+    // (its minimum and maximum the same: a tiling Wayland compositor floats it, as the launcher's own dialogs)
+    min-width: max(620px, row.preferred-width + 48px);
+    max-width: max(620px, row.preferred-width + 48px);
+    min-height: page.preferred-height;
+    max-height: page.preferred-height;
+    background: Ink.black;
+    default-font-family: Ink.body;
+    default-font-size: 15px;
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == "\u{d}" || event.text == Key.Space) {
+                root.key(0, event.repeat);
+                return accept;
+            }
+            if (event.text == Key.Escape) {
+                root.key(1, event.repeat);
+                return accept;
+            }
+            return reject;
+        }
+        page := VerticalLayout {
+            ColourStripe { }
+            VerticalLayout {
+                padding: 24px;
+                spacing: 14px;
+                PanelTitle {
+                    text: root.heading;
+                    font-size: 26px;
+                }
+                Note { text: root.text; }
+                if root.block != "": Document {
+                    min-height: 160px;
+                    preferred-height: 280px;
+                    text: root.block;
+                    font-size: 12px;
+                    font-family: root.mono-family;
+                }
+                row := HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    for label[i] in root.buttons: Button {
+                        text: label;
+                        horizontal-padding: 18px;
+                        primary: i == 0;
+                        clicked => { root.pressed(i); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- (stereo port) The launcher: the game's main settings before each start, then Play ----
+// Drawn as the game's own menu is (game/mods/menu, its Modern dark theme: game/mods/menu/themes/modern-dark.theme.toml):
+// the header with the stripe, the logo and the tabs between their Q and E keys; a panel of rows, each its name and a
+// thin box with ‹ value ›, a square check box or a slider; mustard section headings; the help of the row under the
+// pointer in a box of its own; the keys along the bottom. Small corners, as the menu's. The settings are read from and
+// written to the profile's settings.toml by longshot-builder's launcher.rs. lib.rs's Ui::launcher.
+
+// A setting's row (lib.rs's LauncherRow): its kind 0 a toggle, 1 a choice, 2 a slider; its value the toggle's 0 or 1, the
+// choice's index or the slider's number; shown, the value as the row says it.
+export struct LauncherRow {
+    key: string,
+    label: string,
+    help: string,
+    kind: int,
+    choices: [string],
+    min: int,
+    max: int,
+    step: int,
+    value: int,
+    shown: string,
+    changed: bool,
+}
+
+// stereo: the tab of the Stereo 3D settings, whatever it is called in the language shown.
+export struct LauncherTab {
+    name: string,
+    blurb: string,
+    stereo: bool,
+}
+
+// The launcher's language: Spanish, else English (the header's ES | EN). Its own words are said here, where they are
+// shown; the settings' come translated from the game's menu (longshot-builder's launcher.rs).
+global Words {
+    in-out property <bool> es;
+}
+
+// The menu's theme (modern-dark.theme.toml): the colours and the corner the launcher's parts take.
+global Menu {
+    out property <color> surface: #211710fa;
+    out property <color> sunken: #16100bfa;
+    out property <color> border: #4b3b2e;
+    out property <color> accent: #e3b451;
+    out property <color> focus: #d8a840;
+    out property <color> hover: #d8a8401e;
+    out property <color> ink: #f2e3c6;
+    out property <color> muted: #c4b092;
+    out property <color> sand: #d8bc8c;
+    out property <color> good: #a9c47e;
+    out property <color> backdrop: #070504;
+    out property <length> corner: 4px;
+}
+
+// A key's cap, as the menu's hints and tabs show them.
+component KeyCap inherits Rectangle {
+    in property <string> label;
+    height: 18px;
+    width: max(18px, cap.preferred-width + 10px);
+    border-radius: 3px;
+    background: Menu.sand;
+    cap := Text {
+        text: root.label;
+        color: #000000;
+        font-size: 10px;
+        font-weight: 800;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+// A key's cap and what it does, for the bottom bar.
+component KeyHint inherits HorizontalLayout {
+    in property <string> key;
+    in property <string> does;
+    spacing: 6px;
+    VerticalLayout {
+        alignment: center;
+        KeyCap { label: root.key; }
+    }
+    Text {
+        text: root.does;
+        color: Menu.muted;
+        font-size: 12px;
+        vertical-alignment: center;
+    }
+}
+
+// A tab in the header: the selected one filled, as the menu's.
+component MenuTab inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    callback clicked();
+    height: 30px;
+    width: caption.preferred-width + 22px;
+    border-radius: Menu.corner;
+    background: root.active ? Ink.page : touch.has-hover ? Ink.well : transparent;
+    caption := Text {
+        text: root.label;
+        color: root.active ? Menu.ink : Menu.sand;
+        font-size: 14px;
+        font-weight: root.active ? 700 : 400;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A section's heading: small, mustard, spaced out.
+component MenuHeading inherits Text {
+    color: Menu.accent;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.9px;
+}
+
+// The value's box of a row.
+component ValueBox inherits Rectangle {
+    width: 250px;
+    height: 30px;
+    border-radius: Menu.corner;
+    border-width: 1px;
+    border-color: Menu.border;
+    background: Menu.sunken;
+}
+
+// A choice's ‹ or ›, at its box's edge (or a word in its place).
+component Chevron inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    callback clicked();
+    width: 28px;
+    Text {
+        text: root.label;
+        color: root.enabled ? (touch.has-hover ? Menu.ink : Menu.sand) : Menu.border;
+        font-size: 14px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A plain button of the menu's: a thin box, or the green fill for the main one.
+component MenuButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> primary;
+    callback clicked();
+    height: 34px;
+    width: caption.preferred-width + 32px;
+    border-radius: Menu.corner;
+    border-width: root.primary ? 0px : 1px;
+    border-color: touch.has-hover ? Menu.focus : Menu.border;
+    background: root.primary ? (touch.has-hover ? Ink.primary-hover : Ink.primary) : (touch.has-hover ? Menu.hover : Menu.sunken);
+    caption := Text {
+        text: root.text;
+        color: Menu.ink;
+        font-size: 14px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// One setting: its name on the left, its value's box on the right; the row under the pointer outlined, as the menu's
+// focused row.
+component MenuLine inherits Rectangle {
+    in property <LauncherRow> item;
+    in property <bool> hot;
+    callback set(int);
+    callback entered();
+    private property <float> fraction: root.item.max > root.item.min ? (root.item.value - root.item.min) / (root.item.max - root.item.min) : 0;
+    height: 38px;
+    border-radius: Menu.corner;
+    border-width: root.hot ? 1px : 0px;
+    border-color: Menu.focus;
+    background: root.hot ? Menu.hover : transparent;
+    hover := TouchArea {
+        changed has-hover => {
+            if self.has-hover { root.entered(); }
+        }
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 4px;
+        spacing: 10px;
+        Text {
+            text: root.item.label;
+            color: Menu.ink;
+            font-size: 14px;
+            vertical-alignment: center;
+            overflow: elide;
+            horizontal-stretch: 1;
+            min-width: 60px;
+        }
+        if root.item.changed: Text {
+            text: Words.es ? "Cambiado" : "Changed";
+            color: Menu.focus;
+            font-size: 11px;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            if root.item.kind == 0: Rectangle {
+                width: 250px;
+                height: 30px;
+                Rectangle {
+                    x: parent.width - 24px;
+                    y: 6px;
+                    width: 18px;
+                    height: 18px;
+                    border-radius: 3px;
+                    border-width: 1px;
+                    border-color: root.item.value != 0 ? Menu.good : Menu.muted;
+                    background: root.item.value != 0 ? Ink.primary : transparent;
+                    Text {
+                        text: "✓";
+                        visible: root.item.value != 0;
+                        color: Menu.ink;
+                        font-size: 12px;
+                        font-weight: 800;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.set(root.item.value != 0 ? 0 : 1); }
+                }
+            }
+            if root.item.kind == 1: ValueBox {
+                HorizontalLayout {
+                    Chevron {
+                        label: "‹";
+                        enabled: root.item.value > 0;
+                        clicked => { root.set(root.item.value - 1); }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.item.shown;
+                        color: Menu.ink;
+                        font-size: 14px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Chevron {
+                        label: "›";
+                        enabled: root.item.value < root.item.choices.length - 1;
+                        clicked => { root.set(root.item.value + 1); }
+                    }
+                }
+            }
+            if root.item.kind == 2: ValueBox {
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    spacing: 10px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        Rectangle {
+                            y: (parent.height - 4px) / 2;
+                            height: 4px;
+                            border-radius: 2px;
+                            background: Menu.border;
+                        }
+                        Rectangle {
+                            x: 0;
+                            y: (parent.height - 4px) / 2;
+                            width: root.fraction * parent.width;
+                            height: 4px;
+                            border-radius: 2px;
+                            background: Menu.focus;
+                        }
+                        Rectangle {
+                            x: root.fraction * (parent.width - 14px);
+                            y: (parent.height - 14px) / 2;
+                            width: 14px;
+                            height: 14px;
+                            border-radius: 7px;
+                            background: Menu.focus;
+                        }
+                        TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => {
+                                root.set(root.item.min + round(clamp(self.mouse-x / self.width, 0, 1) * (root.item.max - root.item.min) / max(1, root.item.step)) * max(1, root.item.step));
+                            }
+                            moved => {
+                                if self.pressed {
+                                    root.set(root.item.min + round(clamp(self.mouse-x / self.width, 0, 1) * (root.item.max - root.item.min) / max(1, root.item.step)) * max(1, root.item.step));
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        width: 96px;
+                        text: root.item.shown;
+                        color: Menu.ink;
+                        font-size: 13px;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The header's ES | EN: one button that swaps the launcher's language, the one shown lit.
+component LanguageButton inherits Rectangle {
+    callback clicked();
+    width: 64px;
+    height: 24px;
+    border-radius: Menu.corner;
+    border-width: 1px;
+    border-color: touch.has-hover ? Menu.focus : Menu.border;
+    background: Menu.sunken;
+    for code[i] in ["ES", "EN"]: Rectangle {
+        private property <bool> lit: Words.es == (i == 0);
+        x: 2px + i * 30px;
+        y: 2px;
+        width: 30px;
+        height: 20px;
+        border-radius: 3px;
+        background: self.lit ? Menu.sand : transparent;
+        Text {
+            text: code;
+            color: parent.lit ? #000000 : Menu.muted;
+            font-size: 11px;
+            font-weight: 800;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A web page's link in the keys' bar: lit and underlined under the pointer.
+component FootLink inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+    width: caption.preferred-width;
+    caption := Text {
+        text: root.text;
+        color: touch.has-hover ? Menu.ink : Menu.focus;
+        font-size: 12px;
+        font-weight: 700;
+        vertical-alignment: center;
+    }
+    Rectangle {
+        y: root.height / 2 + 8px;
+        height: 1px;
+        background: touch.has-hover ? Menu.ink : transparent;
+    }
+    touch := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// A line of the "This start" box: its name and its value.
+component StartLine inherits HorizontalLayout {
+    in property <string> name;
+    in property <string> value;
+    in property <color> tone: Menu.ink;
+    spacing: 10px;
+    Text {
+        width: 110px;
+        text: root.name;
+        color: Menu.muted;
+        font-size: 13px;
+    }
+    Text {
+        horizontal-stretch: 1;
+        text: root.value;
+        color: root.tone;
+        font-size: 13px;
+        overflow: elide;
+    }
+}
+
+export component LauncherWindow inherits Window {
+    in property <string> version;
+    in property <[LauncherTab]> tabs;
+    in-out property <int> tab;
+    in property <[LauncherRow]> rows;
+    in property <string> game-file;
+    in property <string> stereo-now;
+    in property <int> changes;
+    // The 3D cutscene movies (the Stereo 3D tab's first row): offered, on, how far, and what enabling them takes.
+    in property <bool> movies-offered;
+    in-out property <bool> movies-on;
+    in property <string> movies-status;
+    in property <string> movies-short;
+    in property <string> movies-conditions;
+    in-out property <bool> show-at-start: true;
+    // The language shown, and whether there is another to swap to (the texts change in language(), lib.rs).
+    in-out property <bool> spanish <=> Words.es;
+    in property <bool> languages;
+    callback language(bool);
+    callback select-tab(int);
+    callback set-value(int, int);
+    callback movies(bool);
+    callback open-url(string);
+    callback play();
+    callback quit();
+    private property <bool> movies-dialog;
+    // The row under the pointer: its help in the help box (-2: the 3D movies' row; -1: none).
+    private property <int> hot: -1;
+    private property <LauncherTab> shown: root.tab < root.tabs.length ? root.tabs[root.tab] : { name: "", blurb: "", stereo: false };
+    private property <bool> movies-here: root.movies-offered && root.shown.stereo;
+    changed movies-dialog => { Modal.open = root.movies-dialog; }
+    changed tab => { root.hot = -1; }
+    title: "Longshot Stereo 3D";
+    icon: @image-url("../images/longshot.png");
+    no-frame: true;
+    resize-border-width: 5px;
+    preferred-width: 1180px;
+    preferred-height: 760px;
+    // (the header whole with the longest tabs, the Spanish ones)
+    min-width: 1080px;
+    min-height: 620px;
+    background: Menu.backdrop;
+    default-font-family: Ink.body;
+    default-font-size: 14px;
+    forward-focus: keys;
+
+    keys := FocusScope {
+    width: 100%;
+    height: 100%;
+    capture-key-pressed(event) => {
+        if event.text == Key.Escape {
+            if root.movies-dialog { root.movies-dialog = false; } else { root.quit(); }
+            return accept;
+        }
+        if root.movies-dialog { return reject; }
+        if event.text == Key.Return {
+            root.play();
+            return accept;
+        }
+        if (event.text == "q" || event.text == "Q") && root.tab > 0 {
+            root.select-tab(root.tab - 1);
+            return accept;
+        }
+        if (event.text == "e" || event.text == "E") && root.tab < root.tabs.length - 1 {
+            root.select-tab(root.tab + 1);
+            return accept;
+        }
+        reject
+    }
+    VerticalLayout {
+        // the header: the stripe, the logo and the name, the tabs between their keys, the version, − □ ×
+        HorizontalLayout {
+            height: 3px;
+            for tone in [Ink.russet, Ink.mustard, Ink.sand, Ink.sage, Ink.olive]: Rectangle {
+                horizontal-stretch: 1;
+                background: tone;
+            }
+        }
+        Rectangle {
+            height: 46px;
+            background: Ink.black;
+            WindowMoveArea { }
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 6px;
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        width: 28px;
+                        height: 28px;
+                        source: @image-url("../images/longshot.png");
+                    }
+                }
+                Text {
+                    text: "Longshot";
+                    color: Menu.ink;
+                    font-family: Ink.display;
+                    font-size: 19px;
+                    font-weight: 900;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: "Stereo 3D";
+                    color: Menu.focus;
+                    font-family: Ink.display;
+                    font-size: 19px;
+                    font-weight: 900;
+                    vertical-alignment: center;
+                }
+                Rectangle { width: 48px; }
+                VerticalLayout {
+                    alignment: center;
+                    KeyCap { label: "Q"; }
+                }
+                for t[i] in root.tabs: VerticalLayout {
+                    alignment: center;
+                    MenuTab {
+                        label: t.name;
+                        active: i == root.tab;
+                        clicked => { root.select-tab(i); }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    KeyCap { label: "E"; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                if root.languages: VerticalLayout {
+                    alignment: center;
+                    LanguageButton { clicked => { root.language(!root.spanish); } }
+                }
+                Text {
+                    text: root.version;
+                    color: Menu.muted;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+                Rectangle { width: 12px; }
+                VerticalLayout {
+                    alignment: center;
+                    Tab {
+                        label: "−";
+                        clicked => { root.minimized = true; }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Tab {
+                        icon: root.maximized ? @image-url("../images/restore.png") : @image-url("../images/maximize.png");
+                        clicked => { root.maximized = !root.maximized; }
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Tab {
+                        label: "×";
+                        danger: true;
+                        clicked => { root.quit(); }
+                    }
+                }
+            }
+        }
+        // the body: the tab's rows, and beside them the help, this start and Play
+        HorizontalLayout {
+            vertical-stretch: 1;
+            padding: 16px;
+            spacing: 16px;
+            // (the rows' panel takes the width the side column leaves)
+            Rectangle {
+                horizontal-stretch: 1;
+                min-width: 540px;
+                background: Menu.surface;
+                border-radius: Menu.corner;
+                border-width: 1px;
+                border-color: Menu.border;
+                Flickable {
+                    x: 0;
+                    y: 0;
+                    width: parent.width;
+                    height: parent.height;
+                    content-height: max(self.height, list.preferred-height);
+                    list := VerticalLayout {
+                        alignment: start;
+                        padding: 12px;
+                        spacing: 2px;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-top: 4px;
+                            padding-bottom: 6px;
+                            MenuHeading { text: root.shown.name; }
+                        }
+                        if root.shown.blurb != "": HorizontalLayout {
+                            padding-left: 8px;
+                            padding-bottom: 8px;
+                            Text {
+                                text: root.shown.blurb;
+                                color: Menu.muted;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+                        }
+                        if root.movies-here: Rectangle {
+                            height: 38px;
+                            border-radius: Menu.corner;
+                            border-width: root.hot == -2 ? 1px : 0px;
+                            border-color: Menu.focus;
+                            background: root.hot == -2 ? Menu.hover : transparent;
+                            TouchArea {
+                                changed has-hover => {
+                                    if self.has-hover { root.hot = -2; }
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 8px;
+                                padding-right: 4px;
+                                spacing: 10px;
+                                Text {
+                                    text: Words.es ? "Cinemáticas en 3D" : "3D cutscene movies";
+                                    color: Menu.ink;
+                                    font-size: 14px;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    ValueBox {
+                                        HorizontalLayout {
+                                            padding-left: 10px;
+                                            Text {
+                                                horizontal-stretch: 1;
+                                                text: root.movies-short;
+                                                color: root.movies-on ? Menu.good : Menu.ink;
+                                                font-size: 14px;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                            Chevron {
+                                                width: 64px;
+                                                label: Words.es ? "Detalles" : "Details";
+                                                clicked => { root.movies-dialog = true; }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        for r[i] in root.rows: MenuLine {
+                            item: r;
+                            hot: i == root.hot;
+                            entered => { root.hot = i; }
+                            set(v) => { root.set-value(i, v); }
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                width: 380px;
+                horizontal-stretch: 0;
+                spacing: 16px;
+                // the help of the row under the pointer, as the menu's help box: of a fixed height, so a longer help
+                // moves nothing around it
+                Rectangle {
+                    height: 170px;
+                    vertical-stretch: 0;
+                    clip: true;
+                    background: Menu.surface;
+                    border-radius: Menu.corner;
+                    border-width: 1px;
+                    border-color: Menu.border;
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 6px;
+                        alignment: start;
+                        Text {
+                            text: root.hot >= 0 && root.hot < root.rows.length ? root.rows[root.hot].label
+                                : root.hot == -2 ? (Words.es ? "Cinemáticas en 3D" : "3D cutscene movies") : root.shown.name;
+                            color: Menu.ink;
+                            font-size: 14px;
+                            font-weight: 700;
+                        }
+                        Text {
+                            text: root.hot >= 0 && root.hot < root.rows.length ? root.rows[root.hot].help
+                                : root.hot == -2 ? root.movies-status + (Words.es ? " En Detalles pone qué hace falta para convertirlas." : " Details says what converting them takes.")
+                                : Words.es ? "Pasa el ratón por un ajuste para ver qué hace. Todos los demás están en el menú del juego (Insert)."
+                                : "Point at a setting to read about it. The game's menu (Insert) has every other one.";
+                            color: Menu.muted;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                Rectangle { vertical-stretch: 1; }
+                // what this start will be
+                Rectangle {
+                    vertical-stretch: 0;
+                    height: start-lines.preferred-height;
+                    background: Menu.surface;
+                    border-radius: Menu.corner;
+                    border-width: 1px;
+                    border-color: Menu.border;
+                    start-lines := VerticalLayout {
+                        padding: 14px;
+                        spacing: 7px;
+                        alignment: start;
+                        MenuHeading { text: Words.es ? "Este arranque" : "This start"; }
+                        StartLine {
+                            name: Words.es ? "Versión" : "Version";
+                            value: root.version;
+                        }
+                        if root.game-file != "": StartLine {
+                            name: Words.es ? "Archivo" : "Game file";
+                            value: root.game-file;
+                        }
+                        StartLine {
+                            name: Words.es ? "Modo 3D" : "Stereo 3D";
+                            value: root.stereo-now;
+                        }
+                        if root.movies-offered: StartLine {
+                            name: Words.es ? "Cinemáticas" : "3D movies";
+                            value: root.movies-short;
+                        }
+                        StartLine {
+                            name: Words.es ? "Cambios" : "Changes";
+                            value: root.changes == 0 ? (Words.es ? "Ninguno" : "None")
+                                : Words.es ? root.changes + (root.changes == 1 ? ", se guarda al pulsar Jugar" : ", se guardan al pulsar Jugar")
+                                : root.changes + ", saved at Play";
+                            tone: root.changes == 0 ? Menu.ink : Menu.focus;
+                        }
+                        Rectangle { height: 4px; }
+                        CheckBox {
+                            text: Words.es ? "Mostrar esta ventana en cada arranque" : "Show this window at every start";
+                            checked <=> root.show-at-start;
+                        }
+                    }
+                }
+                Rectangle {
+                    height: 42px;
+                    vertical-stretch: 0;
+                    border-radius: Menu.corner;
+                    background: play-touch.has-hover ? Ink.primary-hover : Ink.primary;
+                    Text {
+                        text: Words.es ? "Jugar" : "Play";
+                        color: Menu.ink;
+                        font-size: 16px;
+                        font-weight: 800;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    play-touch := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.play(); }
+                    }
+                }
+            }
+        }
+        // the keys, as the menu's bottom bar
+        Rectangle {
+            height: 30px;
+            background: Ink.black;
+            HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 14px;
+                spacing: 18px;
+                KeyHint {
+                    key: "Enter";
+                    does: Words.es ? "Jugar" : "Play";
+                }
+                KeyHint {
+                    key: "Q E";
+                    does: Words.es ? "Pestañas" : "Tabs";
+                }
+                KeyHint {
+                    key: "Esc";
+                    does: Words.es ? "Cerrar" : "Close";
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Text {
+                    text: Words.es ? "Mantén pulsada Mayús al arrancar Longshot para recuperar esta ventana."
+                        : "Hold Shift as Longshot starts to bring this window back.";
+                    color: Menu.muted;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+                // (who made the stereo port: the same in both languages)
+                Text {
+                    text: "stereo port: agrofubris";
+                    color: Menu.sand;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+                // (tips for the stereo port's author, not for Longshot's team: the words say which)
+                FootLink {
+                    text: Words.es ? "Apoya el port 3D en Ko-fi" : "Support the 3D port on Ko-fi";
+                    clicked => { root.open-url("https://ko-fi.com/agrofubris"); }
+                }
+            }
+        }
+    }
+    }
+
+    // the 3D movies' dialog: what they take, and Enable or Disable
+    if root.movies-dialog: Rectangle {
+        background: #0d0a08b8;
+        TouchArea {
+            clicked => { root.movies-dialog = false; }
+        }
+        Rectangle {
+            width: min(parent.width - 48px, 660px);
+            height: min(parent.height - 48px, dialog-body.preferred-height);
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            background: Menu.surface;
+            border-radius: Menu.corner;
+            border-width: 1px;
+            border-color: Menu.border;
+            clip: true;
+            TouchArea { }
+            dialog-body := VerticalLayout {
+                padding: 18px;
+                spacing: 12px;
+                MenuHeading { text: Words.es ? "Cinemáticas en 3D" : "3D cutscene movies"; }
+                Text {
+                    text: root.movies-status;
+                    color: Menu.ink;
+                    font-size: 14px;
+                    wrap: word-wrap;
+                }
+                Rectangle {
+                    min-height: 120px;
+                    preferred-height: 300px;
+                    background: Menu.sunken;
+                    border-radius: Menu.corner;
+                    border-width: 1px;
+                    border-color: Menu.border;
+                    Flickable {
+                        x: 0;
+                        y: 0;
+                        width: parent.width;
+                        height: parent.height;
+                        content-height: max(self.height, conditions.preferred-height + 24px);
+                        conditions := Text {
+                            x: 12px;
+                            y: 12px;
+                            width: parent.width - 24px;
+                            text: root.movies-conditions;
+                            color: Menu.muted;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 8px;
+                    MenuButton {
+                        text: Words.es ? "Cerrar" : "Close";
+                        clicked => { root.movies-dialog = false; }
+                    }
+                    MenuButton {
+                        primary: !root.movies-on;
+                        text: root.movies-on ? (Words.es ? "Desactivar" : "Disable") : Words.es ? "Aceptar y activar" : "Accept and enable";
+                        clicked => {
+                            root.movies-on = !root.movies-on;
+                            root.movies(root.movies-on);
+                            root.movies-dialog = false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if !root.maximized: Edge { }
+}

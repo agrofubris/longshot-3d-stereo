@@ -1,0 +1,503 @@
+# Files in a mod: the RomFS layers
+
+This page is for mod authors. It says how Longshot serves the files of the mods that are on, and what happens when
+several mods have the same file. [The mods reference](../dev/reference/mods.md) has the rest of the file contract: where mods live, the
+list and its order, the size table and the code mods.
+
+## Layers
+
+The game's data is a read-only file system, the RomFS. Longshot serves it as layers:
+
+- **Layer 0** is the game's own RomFS, extracted from your dump. A mod never ships it.
+- **Each mod that is on is a layer above it**, in the order of the Insert menu's Mods tab (the profile's `profile.json`). The mod lowest
+  in the list is the top layer.
+- A path that no mod has is the game's own file.
+
+Which files your game has (its models, textures, sound archives and streams, tables, maps, text archives) is in the
+reference your game makes on your PC, [`Longshot.exe mod data`](tools.md#data): each row names its file in the RomFS.
+- A path that several mods have is served **the last layer's copy** (the mod lowest in the list), whole. The Mods tab
+  says how many of a mod's files are taken by a mod lower in the list.
+- An **archive** that several mods ship whole (a `.zs` file that is a SARC archive in the game: an actor pack, a text
+  archive) is made one archive of all their copies: each file inside it from the mod that changed it from the game's,
+  the mod lower in the list where several did (the log names both). A file the lowest mod's copy leaves out is left
+  out. A copy that cannot be read, or an archive that would be too large, leaves the lowest mod's whole copy served.
+
+A mod's files are the ones under its `romfs` folder, at the path they have there:
+
+```
+mods/
+  01-brighter-ui/romfs/UI/Some/File.bntx.zs      replaces the game's UI/Some/File.bntx.zs
+  02-other/romfs/UI/Some/File.bntx.zs            lower in the list: this one is served
+  03-patch/romfs/UI/Other.bntx.zs.lspatch         an asset patch of the game's UI/Other.bntx.zs (below)
+```
+
+The layers are built at each start, before the game opens its first file, and again while the game runs when a folder
+mod's `romfs`, `patches` or content module changes ([hot reload](dev.md#files-content-and-patches)). The log says what
+each mod's layer holds:
+
+```
+mods: local/tougher-octoroks: 0 RomFS files, 1 typed patches
+mods: merged files: 3 served from modcache (0 written now), 2 ms
+```
+
+With no mod on, nothing is indexed and nothing is written: every file is the game's own.
+
+## Pack members by their path
+
+Many of the game's files live inside archives: an actor pack (`Pack/Actor/<Actor>.pack.zs`) holds the actor's parameter
+files, and the same parameter file is often in many packs (one drop table is in about three hundred). Replacing the
+whole pack to change one file inside it means shipping the game's other files, and two mods that change different files
+of one pack would fight over the whole pack.
+
+Ship the one file instead, in a folder named as the archive, at its path inside the archive:
+
+```
+mods/
+  03-tougher-octorok/romfs/Pack/Actor/Enemy_Octorok.pack.zs/Life/LifeParameters/Enemy_Octorok.game__life__LifeParameters.bgyml
+```
+
+- The folder `romfs/<archive's path>/` is a folder whose name ends in `.zs`, named as the archive's file is in the RomFS.
+  Use the archive's exact spelling for the member's path: names inside an archive are matched exactly, case included.
+- The member goes into **every pack of the game's that carries a member of that path**, not only the one its folder
+  names: the game loads a file by its path once, from whichever pack it reads first, so every copy has to agree.
+- A member the named archive does not have is added to that archive alone. Its name must be printable ASCII with `/`
+  between its parts. Other packs only have members they already carry replaced.
+- The archive the member goes into is the one the layers serve: the game's own, a mod's whole copy of it, or the one
+  archive made of several mods' copies. Each member keeps the alignment its archive gave it.
+- Two mods that put the same member into one pack: the mod lower in the list wins it, in every pack. The log names
+  both, and the Mods tab says the other's member is taken.
+- A mod lower in the list that serves the whole pack and changes that member in it wins over a member file of a mod
+  above it (last layer wins). A whole copy that leaves the member as the game has it does not. Where several mods' copies
+  of the pack are made one, the copy that changed the member decides, not the lowest copy.
+- A member file whose archive no mod and not the game has goes nowhere; the Mods tab says so.
+
+Longshot writes each changed pack on your PC, in `modcache/files/`, and serves it in the game's pack's place. The first
+start after a change looks into the game's packs once to find which carry the members (a few seconds), and keeps what it
+found in `modcache/members.txt`. A start with the same files makes nothing again.
+
+## Asset patches
+
+To change a game file that no typed patch covers (a texture, a model, a sound archive, a table of a format of its
+own), **ship an asset patch, not the whole file**: `romfs/<game path>.lspatch`, a binary patch against the game's file:
+the parts it finds in the game's file are copied from the player's copy, and the rest is stored (your changes, and
+sometimes unchanged bytes around them, [the format](lspatch.md)). It is the recommended way to ship any changed game file:
+
+- your mod carries your changes, not the game's file: what is unchanged is copied from the player's game (a few
+  unchanged bytes beside an edit may be stored with it, [the format](lspatch.md));
+- it is a diff of the **decompressed** file (a `.zs` file's content), so a small edit is a small patch;
+- it names the game file it was made from by its SHA-256: after a game update that changed the file, it is not applied
+  (the log names it, and [`mod asset status`](tools.md#asset) says so) rather than making a damaged file.
+
+```
+mods/
+  04-red-tunic/romfs/Model/Link.bfres.zs.lspatch      patches the game's Model/Link.bfres.zs
+```
+
+Make one with [`Longshot.exe mod asset`](tools.md#asset): `mod asset extract Model/Link.bfres` writes the game's file,
+decompressed, to `extracted-assets/Model/Link.bfres` in your mod's folder; edit it; `mod asset diff` writes the patch.
+`extracted-assets/` is your game's data: a `.gitignore` of its own keeps it out of git whatever your mod's says, and it
+is never packed or shipped. A mod that
+already ships whole game files turns each into a patch with `mod asset to-patch <path>`.
+
+How it is served:
+
+- A patch applies onto **the game's own file**, never onto what a mod above it serves (the patch names the game file's
+  hash, and another mod's copy is not it). The result is your mod's copy of the path, as if you shipped that file whole,
+  written in `modcache/files/` once: last layer wins, an archive several mods change is made one of their copies (so an
+  asset patch of a pack and another mod's whole pack merge member by member), and member files and typed patches go into
+  it as into any file.
+- Where your mod's [content module](content.md) makes a file at the path, a patch applies onto that file instead: an
+  [alias](content.md#a-game-file-at-another-path-alias)'s copy of one of the player's game files, so a changed copy of a
+  game file at a new path ships as its changes too. This holds whether or not the game has a file at the path: an
+  alias whose `to` is a game path serves its copy there in the game's file's place, and the patch is of that copy.
+  Make the patch against the file the alias copies (`from`, [how](content.md#a-game-file-at-another-path-alias)); its
+  hash is checked against the copy as against a game file, so a game update that changes that file leaves the patch
+  unapplied and the copy served as the game has it.
+- A mod that ships both a file and its patch: the whole file is served (the log says so).
+- Two mods that patch or replace one path: the mod lower in the list is served, and the log says which.
+- The format is open: [the `.lspatch` format](lspatch.md), with test vectors, for other tools and loaders.
+
+## Emulator mods: `romfslite` and `romfs_ext`
+
+A mod in the emulators' layout (a folder with no `mod.toml`, or one [imported](tools.md#sources-and-the-store)) may
+have the RomFS folders the emulators of yuzu's lineage read besides `romfs/`, and Longshot serves them as they do:
+
+- **`romfslite/`** (Atmosphere 1.9.5's): a second folder of files, under the mod's `romfs/` (a path both have is
+  served from `romfs/`).
+- **`romfs_ext/<path>.ips`**: an IPS or IPS32 patch of the RomFS file at `<path>`, applied to **the file's bytes as
+  stored**, so for a `.zs` file to its compressed frame. It patches the file the layers serve (a mod's copy, or the
+  game's own). Of several mods' `.ips` for one path only the one of the mod lowest in the list applies, as an emulator
+  applies one. As on the emulators, a record past the file's end refuses the whole patch, one that runs past it is cut
+  there (a patch never grows a file), and a patch with no end marker is refused: the file is served as it was, and the
+  log says so. The patched file is served whole, so several mods' copies of that path are not merged. Unlike on the emulators, a
+  file larger than 256 MiB is not patched (the log says so).
+- **`romfs_ext/<path>.stub`**: the file or folder at `<path>` is taken out of the RomFS (any mod's stub): the game's
+  open of it finds nothing. A folder listing still names a removed game file.
+
+An `.lspatch` in such a mod's `romfs/` or `romfslite/` is an asset patch, as in any mod. Prefer it to IPS for anything
+new: an IPS patch works on compressed bytes and does not know which version of the file it was made for, so a game
+update can turn it into a damaged file.
+
+## Typed patches: changing keys, not whole files
+
+Most balance and behaviour changes are a few values in a parameter file (`.bgyml`, `.byml`). Shipping the whole file
+means shipping the game's file, and two mods that change different values of it fight over the whole file. A typed patch
+names only the keys it changes, and Longshot applies it to your own copy of the file at the start.
+
+Put patch files in a `patches` folder beside your mod's `romfs` folder, at any path, ending in `.json`:
+
+```
+mods/
+  03-tougher-octorok/
+    romfs/                                    (a mod is a folder with romfs, exefs or cheats: it may be empty)
+    patches/Life/LifeParameters/Enemy_Octorok.json
+```
+
+```json
+{
+  "target": "Life/LifeParameters/Enemy_Octorok.game__life__LifeParameters.bgyml",
+  "description": "Octoroks take three hits",
+  "ops": [
+    { "op": "set", "path": "MaxLife", "value": 12 },
+    { "op": "set", "path": "Speed", "value": 1.5, "type": "float" },
+    { "op": "add", "path": "Drops/-", "value": { "Name": "Rupee", "Count": 1 } },
+    { "op": "remove", "path": "Unused" }
+  ]
+}
+```
+
+(`MaxLife` is the file's own key. The other three show the forms only: the file has no such keys, so the log would name
+them as left out.)
+
+- `target` is the file's path inside the RomFS, `/` between its parts (no leading `/`, no `.` or `..` part, no `\` or
+  `:`). When it is a file of the RomFS (the game's own, or one a mod serves) that file is
+  patched; otherwise it is a path inside the packs, and the member is patched in **every pack that carries it**, as a
+  member file is.
+- `ops` are applied in order. `path` names a value from the file's root, its parts between `/`: a key, an array's
+  index, or a hash map's key as a number (`0x1A2B3C4D` or decimal). Inside a part, write `~1` for a `/` and `~0` for a
+  `~`.
+  - `set` changes the value at `path`. A number keeps the type the value has (an int stays an int, a float a float)
+    and must fit it; `type` names another (`bool`, `int`, `uint`, `float`, `int64`, `uint64`, `double`, `string`,
+    `null`).
+  - `add` puts a new value in: a new key of a dictionary or hash map, or into an array before the index (`-`: at its
+    end). Without `type`, a whole number is an int, another number a float, an object a dictionary, an array an array.
+  - `remove` takes the value at `path` out.
+  - A `set`'s value `{ "$add": n }` or `{ "$mul": n }` changes the number there instead: plus or times `n`
+    ([relative values](#deferred-ops-where-and-relative-values)).
+- Any other key is an error, except `description` and keys starting with `$`.
+- An op that does not apply (its path is not in the file, its value does not fit) is left out, the others are applied,
+  and the log and the Mods tab say so. A file that is not a patch file is named, with the line and what is wrong.
+
+**Order and conflicts.** The patches of one file are applied in the order of the mods in the list, the mod lowest in the
+list last, so its value wins. Two mods that change different keys of one file both apply. Two that set the same key to
+different values are a **conflict** (a [relative value](#deferred-ops-where-and-relative-values) below another's write
+applies on top of it, and is none): the log and both mods' lines on the Mods tab name it ("Both 01-life and
+03-life-too set Octorok's Life: 03-life-too's is used"), with the value used in the end (when the lower mod's op does
+not apply, the other's; when a mod lower still serves the whole file, that file's); move a mod in the list to choose. Two mods adding to the end of
+one array are not a conflict: both are added. A mod lower in the list that ships the whole file (or the whole member,
+or the whole pack with its own change of the member) wins over the patches of mods above it, as layers do.
+
+The patched file is written on your PC by Longshot's own writer and kept in `modcache/files/`; the game's parser only
+ever sees a well-formed file. Nothing of the game's file is in your mod: share the patch file freely.
+
+### Rows, placements, texts, flags and rails
+
+Five more kinds of patch file, for the files that are lists of things rather than one thing's keys. Each has its own key
+in place of `ops` (one kind a file), and a script mod's [content module](content.md) writes these for you. A content
+module can also give any patch file of this page as a call, [`patch`](content.md#typed-patches), which the content stage
+writes as such a file of the mod.
+
+**Rows of a table** (`"rows"`): the game's data tables (`RSDB/*.rstbl.byml.zs`) are arrays of rows, each named by its
+key column (`__RowId`, or the one `"column"` names), kept in that column's order.
+
+```json
+{ "target": "RSDB/ActorInfo.Product.111.rstbl.byml.zs",
+  "rows": [
+    { "op": "add", "key": "Obj_M37444242_Rupee7", "from": "Obj_Rupee_Blue", "set": { "ModelVariationFmabFrame": 3.0 } },
+    { "op": "set", "key": "Enemy_Octorok", "path": "CalcRadius", "value": 50.0 },
+    { "op": "remove", "key": "Obj_Unused" } ] }
+```
+
+`add` puts a new row in at its sorted place: the whole row (`"value"`), or a copy of the row of another key (`"from"`)
+with the paths of `"set"` set where the row has them and added where not (a copied row's `ActorName`, when it names the
+row copied, names the new row). `set` changes a path inside the row of `key` (a number keeps the value's type, as for
+keys), `remove` takes the row out. A key the table has already does not add; a key it has not does not set.
+
+**Placements in a map** (`"placements"`): a map's file (`Banc/<map>/<map>_<Child|Adult>_<Dynamic|Static>.bcett.byml.zs`)
+lists its placed actors, each named by its 64-bit `Hash`, written as `"0x"` and up to 16 hex digits.
+
+```json
+{ "target": "Banc/KokiriForest/KokiriForest_Child_Dynamic.bcett.byml.zs",
+  "placements": [
+    { "op": "add", "hash": "0xb8d89c9c5eee78d8",
+      "value": { "Gyaml": "Obj_Pot_A_01", "Translate": [-77, 117, -4], "Rotate": [0, 0.785, 0],
+                 "Dynamic": { "Drop__DropActor": "Obj_Rupee_Red" } } },
+    { "op": "set", "hash": "0x1234567890abcdef", "path": "Dynamic/Drop__DropActor", "value": "Obj_Rupee_Blue" } ] }
+```
+
+`add` appends the placement with its `Hash` and `Phive`/`Placement`/`ID` set to the hash (a hash the file has already
+does not add), its `Translate`, `Rotate` (radians) and `Scale` numbers as floats and its `SRTHash` as a uint; `set`
+changes a path inside the placement (a `Translate`, `Rotate` or `Scale` it lacks, left at the game's default, is made
+first), `remove` takes it out. Choose a hash no other mod will: a content module's
+placements get one made of the mod's id.
+
+A `set` with `"rail"` in place of `path` and `value` makes the placement **follow a rail** of the same file (below):
+
+```json
+{ "op": "set", "hash": "0x1234567890abcdef", "rail": "0x9f3c2a1b4d5e6f70" }
+```
+
+Its `Rails` names that rail, in place of the rail of the same kind it named before (a walker follows one `Guide`) or
+added when it named none, and its `MoveRadius` becomes the distance from where it is placed to the rail's farthest
+place, unless it was larger already. A rail or a placement the file does not have does not apply. A content module's
+[`patrol`](content.md#paths-and-patrols) writes these.
+
+A `set` with `"link"` links the placement to **another placement** of the same file, as the game links a character to
+the places its schedule goes to:
+
+```json
+{ "op": "set", "hash": "0x1234567890abcdef", "link": "0x0fedcba987654321" }
+```
+
+Its `Links` leads to that placement, in place of its link to a placement of the same actor (a character has one anchor
+of each kind) or added when it has none, and its `MoveRadius` reaches it. A content module's
+[`schedule`](content.md#a-schedule) writes these.
+
+**Rails of a map** (`"rails"`): a map's static file also lists its rails, the lines its actors move along (a walker's
+path, a moving platform's), each named by its 64-bit `Hash`.
+
+```json
+{ "target": "Banc/SomeVillage/SomeVillage_Adult_Static.bcett.byml.zs",
+  "rails": [
+    { "op": "add", "hash": "0x9f3c2a1b4d5e6f70",
+      "value": { "Gyaml": "Guide", "Name": "Guide", "IsClosed": true, "Points": [
+        { "Gyaml": "Guide", "Hash": "0x9f3c2a1b4d5e6f71", "Translate": [12, 40.2, -8],
+          "Control0": [10, 40.2, -8], "Control1": [14, 40.2, -8], "PrevDistance": 9.1, "NextDistance": 8.2 },
+        { "Gyaml": "Guide", "Hash": "0x9f3c2a1b4d5e6f72", "Translate": [20, 40.2, -8],
+          "PrevDistance": 8.2, "NextDistance": 9.1 } ] } },
+    { "op": "set", "hash": "0x1122334455667788", "path": "IsClosed", "value": false } ] }
+```
+
+`add` appends the rail with its `Hash` set to the hash (a hash the file has already does not add). The rail has
+`Points`, 2 to 256, each with a `Hash` of its own (`"0x..."` or a whole number) and a `Translate`. The way from a
+point to the next is a curve that leaves toward the point's `Control1` and arrives from the next point's `Control0`; a
+point without them is a corner. `NextDistance` and `PrevDistance` are the length of the way to the next point and from
+the one before. A point may have a `Rotate` and a `Dynamic` (a walker's wait there: `WaitFrame`, `WaitASKeyName`,
+`IsAdjustPosAndDirToPoint`). The numbers are written as the game's types whatever the JSON says: a `Hash` a uint64, the
+three-number lists, the distances and `WaitFrame` floats. `set` changes a path inside the rail, `remove` takes the rail out; a placement that
+still names it is not changed. A content module's [`path`](content.md#paths-and-patrols) writes a `Guide` rail from
+your points, handles and lengths made for you.
+
+**Texts by label** (`"texts"`): a language's text archive (`Mals/<language>.Product.<n>.sarc.zs`) holds message files;
+`"file"` names one, and its ops change labels.
+
+```json
+{ "target": "Mals/USen.Product.110.sarc.zs", "file": "ActorMsg/PouchContent.msbt",
+  "texts": [ { "op": "set", "label": "Obj_Rupee_Blue_Name", "text": "Sky Rupee" },
+             { "op": "remove", "label": "Obj_Unused_Name" } ] }
+```
+
+`set` gives the label its text (added when the file has none), `remove` takes the label out. A line break is `\n`; the
+game's control tags are written between braces, so a brace of the text is written twice (`{{`, `}}`): a tag by its
+numbers, `{tag:<group>.<type>:<hex>}`, as `read.text` with `{ tags: true }` gives the game's, and the named ones
+(`{color:red}`...) once a build knows them ([control tags](content.md#control-tags)). An op whose text has an unknown
+tag does not apply, and the log names the tag. `"create": true` makes the message file when the archive has none of
+that name (a mod's own: [`messages`](content.md#new-message-files) writes these). `"replace": true` changes only the
+labels the file has: a set of a label it lacks does not apply (the log names it) rather than adding one, as a
+[game language](i18n.md#game-languages)'s texts are applied. One patch file is one language: a
+content module writes one for every language the game has. Where no mod serves the archive, the patch applies to the one Longshot's build reworded for
+the PC (the microphone hint), so that wording stays.
+
+**Flags** (`"flags"`): the game's flag list (`GameData/GameDataList.Product.<n>.byml.zs`) keeps its flags in a list for
+each kind, each named by the MurmurHash3 x86 32 of its name. Only `add`:
+
+```json
+{ "target": "GameData/GameDataList.Product.110.byml.zs",
+  "flags": [ { "op": "add", "name": "M37444242.ChestOpened", "kind": "bool" },
+             { "op": "add", "name": "M37444242.Mood", "kind": "enum", "values": ["Calm", "Angry"], "default": "Calm" } ] }
+```
+
+`kind` is `bool`, `int`, `uint`, `float`, `enum` or `string`, `default` its value at the start, `values` an enum's names,
+`reset` the game's `ResetTypeValue` bits. The flag goes at the end of its kind's list and is **never saved** (its
+`SaveFileIndex` is -1); a name whose hash the list has already does not add. A content module's
+[`flag`](content.md#flags) writes these for you, with names no other mod has.
+
+Kind `bool64` is the one saved yet: a placement's done flag (a chest opened, a heart taken), `"saved": true`, its `name`
+the placement's 64-bit id as `"0x"` and 16 hex digits, no `default` or `values`:
+
+```json
+{ "op": "add", "name": "0x1a2b3c4d5e6f7081", "kind": "bool64", "saved": true }
+```
+
+It goes in at its sorted place in the list of such flags, which the game keeps sorted, so no offset of the save moves: a
+save made with it loads without your mod (the key is skipped), and one made before it loads with it unset. A key the list
+has already does not add. `"saved"` on any other kind is refused: such a flag would move the save's offsets. **Preview**:
+not yet seen in a game run ([content.md](content.md#saved-flags)). A content module's `patch` with one needs the permission
+`save.flags`; [`flag`](content.md#saved-flags) with `saved: true` writes one for your own placement.
+
+Conflicts are as for keys: two mods adding one row's key, setting one path of one row, placement or rail, one label,
+or adding one flag's name, to different values are named, the lower mod's used. Two mods giving one placement different
+rails are one too; two links of one placement to different placements both apply.
+
+### Deferred ops: `where` and relative values
+
+A patch can say **which** rows, placements or rails it changes and **by how much**, rather than list them with the
+values they should have. Longshot works them out at the start, on the player's own file as the mods above in the list
+left it, so the patch follows the player's game and the other mods, and needs no script to read the game's data first.
+One patch file raises every pot of a map by 60:
+
+```json
+{ "target": "Banc/KokiriForest/KokiriForest_Child_Dynamic.bcett.byml.zs",
+  "placements": [
+    { "op": "set", "where": { "actor": "Obj_Pot*" }, "path": "Translate/1", "value": { "$add": 60 } } ] }
+```
+
+**`where`**, in place of `key` (rows) or `hash` (placements, rails), on a `set` or a `remove` (an `add` names its own
+key). Each field given must match; a `*` in a name stands for any run of characters:
+
+| Kind | Name | `has` | Values |
+|---|---|---|---|
+| `placements` | `actor`: the actor (`Gyaml`), `"Obj_Pot*"` | a path inside its `Dynamic` | `params`: paths inside its `Dynamic` and their values |
+| `rows` | `key`: the row's key, `"Enemy_*"` | a path inside the row | `fields`: paths inside the row and their values |
+| `rails` | `gyaml`: the rail's `Gyaml`, `"Guide"` | a path inside the rail | `fields`: paths inside the rail and their values |
+
+```json
+{ "op": "set", "where": { "actor": "Obj_Pot*", "params": { "Drop__DropActor": "Obj_Rupee_Red" } },
+  "path": "Dynamic/Drop__DropActor", "value": "Obj_Rupee_Blue" }
+```
+
+A value matches by its value (`2` matches a float 2.0), text by its text, an array item for item, an object by the keys
+it gives. An int matches the whole number written exactly, however it is written: `9007199254740993.0` matches that
+int64 only, never its neighbour a double rounds it to. The op applies to each match, in the file's order, as if it were
+written out with that row's key or that placement's or rail's hash; the ops before it (of the same patch, and of the
+mods above) are applied already, so it sees a placement an earlier op added. Only what such an op reaches can match: the
+first row of a key, the first placement or rail of a hash (a placement of hash 0 too; a rail's is never 0). Each match
+counts as one op toward the file's 10000: an op whose matches would take the file past that applies to none of them, and
+the log says so. A `set` writes its value to each match, and the `where` ops of one file write at most 16 MiB in all (a
+value's size: its strings' and keys' bytes, and 8 bytes a value inside it, times its matches; a relative value or a
+`remove` writes nothing): an op past that applies to none of its matches either. A `where` that matches nothing is no
+error, nor is one on a map without `Actors` or `Rails`: the log names it (`op 1's "where" matches nothing in <file>`).
+
+**Relative values**: a `set`'s value `{ "$add": n }` or `{ "$mul": n }` (one of them, `n` a number) changes the number
+at the path: plus `n`, or times `n`. It works in `ops`, `rows` (also in a copied row's `"set"`), `placements` and
+`rails`. The number keeps its type: an int is rounded to the nearest (half away from zero) and clamped to its type's
+range, a float stays a float; `type` is not given beside it. An int changed by a whole `n` is changed exactly, by the
+`n` written (`{ "$add": -9007199254740993 }` takes 9007199254740993 to 0), past 2^53 too. A path the file lacks, a value
+there that is not a number, or a float's result past its range (`$mul: 1e300`) does not apply, and the log names it;
+one number of a placement's `Translate`, `Rotate` or `Scale` it lacks (`Scale/1`) is the exception: the change starts
+from the game's default (`[1, 1, 1]` for `Scale`, else zeros), and the array is made, as a `set` of the whole makes
+it, once the change applies.
+
+**Conflicts** are read from what the ops do once a `where` is worked out: a `where` that sets a placement another mod sets
+by its hash is a conflict as two hashes are. A match the op did not apply to (its path is not there, its value not a
+number) wrote nothing, and is no conflict. A relative value applies on top of what the mods above wrote there: two mods'
+`$add` on one path both apply (4, then `$add: 2`, then `$mul: 3`, makes 18), and a `$add` below a mod's `set` adds to its
+value; neither is a conflict. A `set` below a relative value wins, and is named as a conflict.
+
+### Event flows
+
+The game's cutscenes and the scripted moments around them (a song played, a chest opened, a door's question) are **event
+flows** (`Event/EventFlow/<name>.bfevfl.zs`): graphs of events, each an action of an actor, a switch on a query, a fork, a
+call into another flow. A `"flow"` patch adds events to one and routes around the game's, and gives the game's events
+new values for their params, by the flow's own event names, so the mod ships no part of the game's file:
+
+```json
+{ "target": "Event/EventFlow/Dm_SY_Ocarina.bfevfl.zs",
+  "flow": [
+    { "op": "action", "id": "Tune", "actor": "GameSystemActor", "action": "EventTriggerPlayAutoFixedTune",
+      "params": { "IsLearningWarpMelodyDemo": false }, "next": "Event137" },
+    { "op": "branch", "id": "TuneIfSung", "before": "Event171", "flag": ":Sung", "then": "Tune" } ] }
+```
+
+- **`action`** adds an action event: an `actor` and its `action`, by their names (the game's own, as its flows name
+  them), its `params` (a bool, a whole number, another number or text each; none: no params), then `next` (an event;
+  none: its branch ends there). An actor the flow does not have is added to it, bound as the game binds the actors of a
+  scene it finds by name (`"actor": "Animal_Epona_Adult"` in a flow that never named her); an action an actor of the flow
+  does not have is added to that actor's list, after the game's own. Nothing is added for an op that does not apply. The
+  name must be one the game knows for that actor: an action the game has no code for does nothing, or stops the event.
+- **`branch`** checks a bool game flag before an event: whatever went to `before` goes to the check instead (the events
+  before it, a switch's cases, a fork's branches, an entry point that started there), which goes on to `before` while the
+  flag is clear and to `then` while it is set. (It is the game's own check, `EventQueryIsGameDataBool`, which answers 0
+  for a set flag and 1 for a clear one: in a flow you read, a check's case 0 is the flag set.) A fork's join is never
+  moved: the fork still waits on its own. Two checks before one event chain, the later one on the earlier one's clear
+  side. A flow that never checks a flag gets the game's `GameDataActor` and its query added. The flag may be the game's
+  own, by its name,
+  or a mod's [content flag](content.md#flags) by its id, as the runtime takes your content: `":Sung"` is your mod's
+  own, `"owner/name:Sung"` another mod's. The mod's script sets it, and the flow reads it as it gets there.
+- **`params`** gives an `event` of the flow new values for params it has: an action's, a switch's query's, a subflow's
+  (the values a call of another flow passes). `set` names 1 to 32 of them, as the event names them, each a value of the
+  param's own type: a bool for a bool, a whole number of 32 bits for an int (`3`, not `3.0`), a number a 32-bit float
+  holds for a float (any number in its range; a whole one past 16777216 only when the float holds it exactly, however
+  it is written: `16777217`, `16777217.0` and `1.6777217e7` alike), text for text. A number the file cannot keep as
+  written (a whole one past 64 bits, or past 2^53 where a double skips it, a nonzero one so small it reads as 0)
+  refuses the patch file as it is read. The event's other params stay as they are. An event the flow does not have, a fork or a join (they have no
+  params), a param the event does not have (the log lists the ones it has), a value of another type or one the param
+  cannot hold, or a param that is none of those four (an argument of the flow, wide text, an array, an actor) is
+  refused, the op whole. The event is named by its name in the flow alone (an `id` of this patch that is the same
+  names this patch's own new event, not the flow's). It may be another mod's new event, by its name in the flow
+  (`"owner/name.Tune"`), but not one of this patch's own (an `action` op gives its params itself), and a check an earlier patch's `branch` added
+  keeps its flag: a `GameDataName` or `Index` set on it is refused, since the loop guard below counted on that flag.
+  Two `params` ops of one event both apply, a later one's value of a param over an earlier one's. With made-up names:
+
+  ```json
+  { "op": "params", "event": "Event40", "set": { "ActorName": "Item_Made", "Count": 3 } }
+  ```
+
+  The event is written again pointing at its new values (the game's own stay in the file, unused by it).
+- An event is named by its name in the flow (`"Event171"`) or by an `id` an op before it in the same patch gave. Each op's
+  `id` is the mod's own (a letter, then letters and digits, at most 24); its event's name in the flow is the mod's name,
+  a `.` and the id, so two mods' ids never meet. The ops apply in order, so an op that names the id of an op after it
+  (a `next` that points down the list) names none of the patch's events yet when it is applied: when the flow has no
+  event of that name, it is left out, so put the op it names first. When the flow has one, the op goes to the flow's
+  event, and moving the later op first would change that. `Longshot.exe mod check` warns of such an op
+  ([tools](tools.md#check)).
+- A `branch` may not route to itself: when `then`, followed by each event's `next` and by every case of a switch or subflow switch and a fork's
+  branches (this patch's checks, an earlier patch's, the flow's own), comes to `before`, that link now goes to the check, and the event would loop forever (the game aborts). Such a check is refused, and the log names the event
+  that goes back to `before`. The usual slip is an `action` whose `next` is the `before` of the branch that leads to it:
+  give the action the event after `before` as its `next`, or put the check before another event. A check of a flag
+  that one of the patch's checks read just before (no action between) takes only the case that flag's value takes. A check with too many routes to follow (over 65536 combinations of the
+  flags its route reads) is refused too.
+- An op that does not apply (an event the flow does not have, an id used twice, a text param over 65535 bytes, the
+  longest a flow holds, a check that would route to itself, a param the event does not have or of another type, a
+  number its param cannot hold, another patch's check's flag) is left out, the rest applied, and the log says why.
+- A flow patch applies to an event flow alone, by the file's own header: one aimed at another file fails by itself, and
+  that file's other patches still apply. A flow whose flowchart or events are not before its relocation table (a
+  damaged file, or one in its place) takes no flow patch. The patches of one flow are applied in the order of the mods in the list, each on
+  what the ones before it made. Their new events are never a conflict: each mod's events are its own. Two mods whose
+  `params` ops set one param of one event to different values are: the log names it, and the later mod's value is used.
+  Each mod's value is the last its patch files and ops set, as they apply.
+
+To see a flow's events and their names, read your own copy of the file with any BFEVFL reader (the
+[evfl](https://github.com/leoetlino/evfl) library prints them). The patched flow is written by Longshot's own writer,
+keeping every byte of the game's file as it is and adding the new events (and an event's new params) after it
+(`game/crates/content/src/evfl.rs` has how).
+
+## The merged-file cache
+
+Everything Longshot makes from the game's files and the mods' (merged archives, packs with members put in, patched
+files, the size table) stays on your PC, in the game folder's `modcache/`. It is never shipped. Each made file is named by the content of
+what it was made of, so switching back to a set of mods you used before finds its files made already. Files no mod that
+is on uses are removed, oldest first, at each start while `modcache/files/` holds more than about 1 GiB (the log says how
+many). Deleting `modcache/` is always
+safe: the next start makes what it needs again.
+
+## The resource size table
+
+The game sizes the memory it loads a file into from its entry in the resource size table
+(`System/Resource/ResourceSizeTable.*.rsizetable.zs`). A file larger than the game's own needs a larger entry, and a file
+the game does not have needs one of its own, or the game can wait at a loading screen for ever.
+
+**Do not count on shipping a table.** Longshot computes the table from the final files at each start that needs it: the
+game's entries, each served file's entry raised to fit its size, and each file inside a pack a mod serves
+(`Pack/.../*.pack.zs`) the same way, against the game's copy of that pack. A member that grew is raised, one the game's
+copy does not have gets an estimate, and the rest are left as they are. A table a mod ships is still read: its entries
+are a floor (the larger entry wins), so an emulator mod made with its own table keeps working. A table for another
+game version gives only the entries of its own mod's files.
+
+A pack that cannot be read has its members left out of that comparison, and is named in the log: not an archive, or a
+zstd frame that records no content size (some compressors write those) or names a dictionary the game has not. Its
+members keep the entries they have. The pack file itself is still sized as any other file is. The same holds when the
+game's copy of the pack is the one that cannot be read: the members are not estimated as if the game had no such pack.
+
+The table is written to `modcache/rsizetable.zs` at each start that fits one, and served from there. It is never
+shipped. Deleting `modcache/` is safe: the next start makes it again.

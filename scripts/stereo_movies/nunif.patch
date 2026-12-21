@@ -1,0 +1,120 @@
+iw3 changes for the stereo movie converter (scripts/stereo_movies.py), applied to nunif at the commit movies.json names.
+nunif is (c) nagadomi, MIT license (https://github.com/nagadomi/nunif/blob/master/LICENSE); these changes are under the same license.
+1. iw3/utils.py: SVT-AV1 takes iw3's named --preset as its numeric speed level, and --crf.
+2. nunif/utils/video/processor.py: the stereo AV1 conversion keeps each source frame's timestamp, instead of the encoder's frame count.
+3. PyAV 18: codec_context.frame_num, and av_rational_to_fraction given a Fraction.
+
+diff --git a/iw3/utils.py b/iw3/utils.py
+index f2da4a1..fa70c10 100644
+--- a/iw3/utils.py
++++ b/iw3/utils.py
+@@ -219,6 +219,12 @@ def make_video_codec_option(args, input_path=None):
+             options["qp"] = str(args.crf)
+             if torch.cuda.is_available() and args.gpu[0] >= 0:
+                 options["gpu"] = str(args.gpu[0])
++    elif args.video_codec == "libsvtav1":
++        # iw3 exposes named presets; SVT-AV1 expects a numeric speed level.
++        presets = {"ultrafast": 12, "superfast": 11, "veryfast": 10,
++                   "faster": 9, "fast": 8, "medium": 6, "slow": 4,
++                   "slower": 3, "veryslow": 2, "placebo": 0}
++        options = {"preset": str(presets[args.preset]), "crf": str(args.crf)}
+     elif args.video_codec in {"h264_qsv", "hevc_qsv"}:
+         options = {"preset": args.preset, "crf": str(args.crf), "global_quality": str(args.crf)}
+     elif args.video_codec in {"h264_amf", "hevc_amf", "av1_amf"}:
+diff --git a/nunif/utils/video/processor.py b/nunif/utils/video/processor.py
+index 1d3aa6c..04be4d0 100644
+--- a/nunif/utils/video/processor.py
++++ b/nunif/utils/video/processor.py
+@@ -206,7 +206,7 @@ def encode_and_mux_video_frame(
+     """Encode a video frame, initializing the output stream and flushing buffered audio on first frame."""
+     if frame.pts is None:
+         # PyAV's zero-copy hwframe pass-through skips the fallback PTS assignment.
+-        frame.pts = stream.codec_context.frame_num
++        frame.pts = getattr(stream.codec_context, "frame_num", stream.frames)
+ 
+     if uninitialized:
+         stream.width = frame.width
+@@ -340,6 +340,25 @@ def _process_video(
+         input_reformat_options=input_reformat_options,
+     )
+ 
++    # The stereo AV1 conversion returns tensors, which have no timestamps. Keep
++    # the preprocessor's timestamps in callback order instead of using the
++    # encoder's delayed packet/frame count as a clock.
++    from collections import deque
++    stereo_pts = deque() if config.video_codec == "libsvtav1" else None
++
++    def remember_pts(frame):
++        if stereo_pts is not None:
++            if frame.pts is None or frame.time_base is None:
++                raise ValueError("stereo conversion input has no timestamp")
++            stereo_pts.append((frame.pts, frame.time_base))
++
++    def restore_pts(frame):
++        if stereo_pts is not None:
++            if not stereo_pts:
++                raise ValueError("stereo conversion produced an extra frame")
++            frame.pts, frame.time_base = stereo_pts.popleft()
++        return frame
++
+     uninitialized: bool = True
+     unmux_packets: List[av.Packet | List[av.Packet]] = []
+ 
+@@ -389,10 +408,11 @@ def _process_video(
+             if packet.stream.type == "video":
+                 for frame in video_decoder.decode(packet):
+                     for out_frame in video_preprocessor.update(frame):
++                        remember_pts(out_frame)
+                         if enable_gc_collect and (frame_count := frame_count + 1) % GC_INTERVAL == 0:
+                             gc.collect(0)
+                         for new_frame in get_new_frames(frame_callback(out_frame)):
+-                            reformatted_frame = output_reformatter(new_frame)
++                            reformatted_frame = restore_pts(output_reformatter(new_frame))
+                             uninitialized = encode_and_mux_video_frame(
+                                 output_container,
+                                 video_output_stream,
+@@ -427,11 +447,12 @@ def _process_video(
+                 break
+ 
+         for out_frame in video_preprocessor.flush():
++            remember_pts(out_frame)
+             for new_frame in get_new_frames(frame_callback(out_frame)):
+                 if enable_gc_collect and (frame_count := frame_count + 1) % GC_INTERVAL == 0:
+                     gc.collect(0)
+ 
+-                ref_frame = output_reformatter(new_frame)
++                ref_frame = restore_pts(output_reformatter(new_frame))
+                 uninitialized = encode_and_mux_video_frame(
+                     output_container,
+                     video_output_stream,
+@@ -446,7 +467,7 @@ def _process_video(
+             if enable_gc_collect and (frame_count := frame_count + 1) % GC_INTERVAL == 0:
+                 gc.collect(0)
+ 
+-            ref_frame = output_reformatter(new_frame)
++            ref_frame = restore_pts(output_reformatter(new_frame))
+             uninitialized = encode_and_mux_video_frame(
+                 output_container,
+                 video_output_stream,
+@@ -457,6 +478,8 @@ def _process_video(
+             )
+             pbar.update(1)
+ 
++        if stereo_pts:
++            raise ValueError(f"stereo conversion dropped {len(stereo_pts)} frames")
+         if not uninitialized:
+             enc_packets = video_output_stream.encode(None)
+             if enc_packets:
+diff --git a/nunif/utils/video/utils.py b/nunif/utils/video/utils.py
+index de0519e..de2ade1 100644
+--- a/nunif/utils/video/utils.py
++++ b/nunif/utils/video/utils.py
+@@ -292,6 +292,8 @@ def pix_fmt_requires_16bit(pix_fmt: str) -> bool:
+ def av_rational_to_fraction(value: av.AVRational | None):
+     if value is None:
+         return None
++    if isinstance(value, Fraction):
++        return value
+     return Fraction(value.num, value.den)
+ 
+ 

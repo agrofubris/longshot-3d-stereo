@@ -1,0 +1,49 @@
+#:schema https://longshot.magicbean.dev/schemas/mod.schema.json
+id = "system/crt"
+name = "CRT filter"
+version = "1.1.0"
+description = "A CRT look over the finished picture: one of four filters and a virtual raster's lines."
+author = "Longshot"
+license = "GPL-3.0-or-later"
+api = "0.1"
+runtime = "js"
+entry = "src/main.ts"
+requires = ["gfx.outputEffect"]
+permissions = ["gfx.shader"]
+system = { enabled = "always" }
+
+[game]
+builds = ["*"]
+
+[[settings]]
+id = "crt_filter"
+type = "choice"
+label = "CRT filter"
+help = "Filters the finished picture, including the game's HUD, after window effects. Longshot's menu and overlays stay clean. Changes at once; quality presets leave it alone."
+options = [
+  { label = "Off", hint = "Off: no extra CRT passes or image allocations." },
+  { label = "Lottes aperture grille", hint = "Timothy Lottes' crt-lottes: flat aperture grille, a PVM-style look, not a calibrated Sony model." },
+  { label = "Lottes consumer TV", hint = "Timothy Lottes' crt-lottes: curved consumer TV with a shadow mask and beam bloom." },
+  { label = "Hyllian Fast", hint = "Hyllian's crt-hyllian-fast: cubic reconstruction, scanlines and a magenta/green mask." },
+  { label = "zfast CRT", hint = "Greg Hogan's zfast CRT: softer scanlines and a monochrome aperture mask." },
+]
+default = 0
+place = { tab = "display", section = "crt", order = 10 }
+store = "options"
+presetExempt = true
+
+[[settings]]
+id = "crt_lines"
+type = "choice"
+label = "CRT lines"
+help = "Virtual CRT raster, not Render resolution. Capped at half the destination height (at least one line); width follows its aspect. Non-integer scaling can cause moire."
+options = [
+  { label = "240", hint = "240 virtual lines: a coarser raster and wider scanline spacing." },
+  { label = "480", hint = "480 virtual lines: a finer raster, reduced when the destination is too small." },
+  { label = "720", hint = "720 virtual lines: the finest raster, reduced when the destination is too small." },
+]
+default = 0
+place = { tab = "display", section = "crt", order = 20 }
+store = "options"
+presetExempt = true
+shownIf = "crt_filter"

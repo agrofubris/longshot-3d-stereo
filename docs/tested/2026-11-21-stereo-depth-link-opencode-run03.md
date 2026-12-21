@@ -1,0 +1,3 @@
+| Date | Build | OS / desktop | GPU / driver | CPU / RAM | Settings | Where | Result |
+|---|---|---|---|---|---|---|---|
+| 2026-11-21 | v3.0.2-19-g8604f75b2-dirty (source b0303ef9), local linked depth diagnostic using the built-in shader loader | Windows 10, windowed | RTX 3080 10 GB, 617.42 | Ryzen 9 7950X, 32 GB | 1920×1080 SDR, native mesh, RX_VK_ASYNC=0, RX_VK_PARALLEL=0, RX_VK_STEREO_REPLAY_CHECK, RX_VK_VALIDATION=1, RX_VK_PRECOMPILE=0 | Hyrule Field (child), control bridge teleport and standing still | stereo-depth-link-final, frame 1642: 38,064 producer depth texels changed, 29,260 retained from private depth through the actual copy, 29,260 color texels changed at those locations. Zero depth inlet and output differences; no validation errors in the capture. |
