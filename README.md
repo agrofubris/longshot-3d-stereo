@@ -1,227 +1,253 @@
-<h1 align="center">
-  <br>
-  <a>
-  <img src="assets/longshot.png" alt="Longshot" width="200">
-</a>
+# Longshot 3D Stereo
 
-  <br>
-  <b>Longshot</b>
-  <br>
-</h1>
+Play **The Legend of Zelda: Ocarina of Time for Nintendo Switch 2** natively on your PC, in **real stereoscopic 3D**:
+on a passive 3D monitor, a 3D TV or projector, XR glasses, or a glasses-free Leia SR display.
 
-<h4 align="center">A supported console game running natively on Windows & Linux, without emulation.
-</h4>
+This is the 3D edition of [Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot) 4.2.0, the native PC port by the
+Longshot team. **Every frame is drawn twice, once from each eye's own camera**, so the depth comes from the game's real
+geometry: no depth-buffer reconstruction, no 2D-plus-depth conversion, no flat picture on a virtual screen. Characters,
+environments, effects, HUD, texts: each sits at its own depth. Kokiri Forest's leaves hang between you and the
+houses, the Deku Tree's mist drifts at its own distance, Navi flies out of the screen, and the subtitles float just in
+front of whatever is behind them.
 
-<p align="center">
-  <a href="https://longshot.magicbean.dev/"><b>Website</b></a> |
-  <a href="https://longshot.magicbean.dev/install/"><b>Download</b></a> |
-  <a href="https://discord.gg/magicbean"><b>Discord</b></a> |
-  <a href="#features">Features</a> |
-  <a href="#install-and-play">Install and play</a> |
-  <a href="#help">Help</a> |
-  <a href="#contributing">Contributing</a> |
-  <a href="#license">License + Credits</a>
-</p>
+![Hyrule Castle Town in side-by-side 3D: Link and Navi, a guard, a speech bubble and the castle on the horizon](docs/screenshots/hyrule-castle-town-sbs.jpg)
 
-<p align="center">This website is our Git hosting, similar to GitHub.</p>
-
-Longshot is a static recompilation tool. It translates a supported console game's code to LLVM IR and compiles it into
-a native Windows or Linux program, with the graphics rebuilt on Vulkan and the console's system software reimplemented.
-All of this happens **on your PC, from your own copy of the game**.
-
-Longshot is a continuation of [Hookshot](https://github.com/NotRexed/Hookshot). The top maintainers have moved to this
-project.
-
-**[Join us on Discord](https://discord.gg/magicbean)!**
-
-> [!IMPORTANT]
-> This repository **does not contain the game, keys or an executable**, and it does not explain how to get them. You
-> need your own copy. Everything the build creates (`longshot-game.exe`, the generated code, the shader caches and your
-> saves) comes from your game and stays on your PC. Never share those files.
-
-## Stereo 3D (this fork)
+*Hyrule Castle Town. Full side by side, left eye on the left: view it on a 3D display, in a VR viewer, or with the
+parallel free-viewing method. More [below](#screenshots).*
 
 > [!NOTE]
-> This is an **unofficial fork** of Longshot 4.1.0 that adds stereo 3D output. The Longshot team doesn't make or
-> support it: report stereo problems here, not to Longshot. The launcher and download links below install official
-> Longshot, without stereo. To play this fork, build it from this repository
-> ([developer setup](docs/dev/setup.md)).
+> **Unofficial fan project.** Not affiliated with or endorsed by Nintendo, the Longshot team or Leia. **No game files are
+> included**: you need your own copy of the game, dumped from your own console as a `.nup` file. This project doesn't
+> include, and won't provide, game files, keys, firmware, dumping or decryption tools, or instructions to get any of
+> them. The game is built on your PC, from your copy, by Longshot's own builder.
 
-The game draws a picture for each eye and packs both into the window, for a 3D monitor, a 3D TV or XR glasses.
-Turn it on in the in-game menu: **Graphics → Stereo 3D**, then restart the game.
+> [!IMPORTANT]
+> **Made almost entirely with AI.** Nearly all of the 3D edition's code, tooling, investigation and documentation is
+> written by an AI (Anthropic's Claude, through Claude Code), directed, tested and reviewed by a human, agrofubris.
+> Longshot itself is the work of its own team. If you don't trust code written by AI, you can simply ignore this project.
+> As with anything on the internet, you run it at your own discretion.
 
-| Stereo 3D | For |
+## What this edition adds
+
+Everything from Longshot 4.2.0 is here: the builder that makes the game from your copy, keyboard, mouse and controllers,
+high resolutions and frame rates, saves and settings. On top of it:
+
+- **Native stereoscopic 3D**, seven ways: interlaced and interlaced reversed (passive monitors), side by side, **full side
+  by side** (XR glasses, 32:9 windows), top and bottom, cross-view, and **Leia SR** eye-tracked displays.
+- **A second eye that is really there.** The right eye is the left eye's frame drawn again from its own camera, pass for
+  pass: the fog, the smoke of broken pots and crates, the Deku Tree's light shafts, Death Mountain's heat haze, the
+  haze when Link holds up a big chest's treasure, the grass and foliage the game culls on the GPU. Nothing is copied
+  from one eye into the other.
+- **Full view**: the 3D picture shows as much of the world as 2D does, at the same size, with no black strips at the
+  sides.
+- **Automatic convergence** that follows Link in play and the subject of the shot in cutscenes, and recognises camera
+  cuts so a new shot never starts at the old one's depth.
+- **Text at its own depth.** Subtitles and dialogue boxes keep one depth per line, step in front of whatever stands
+  behind them, glide instead of jumping, and stay centred between the eyes. Speech bubbles sit at the speaker's depth,
+  the slingshot's crosshair on what you aim at, and the HUD at a depth of your choice.
+- **Live hotkeys** for separation, convergence and HUD depth, with the value shown on screen.
+- **3D cutscene movies**, converted once on your own PC from your own copy (optional; see [below](#3d-cutscene-movies)).
+- **A launcher window** before each start, with the game's main settings and a **Stereo 3D** tab, in English and Spanish.
+
+## Screenshots
+
+Full side by side, left eye on the left, each eye at 1920 x 1080. Captured from this release's build at 5 % eye separation,
+Full view on, convergence Auto and the HUD at the screen.
+
+![The Deku Tree, its mist, light shafts and fireflies, and a subtitle in front of them](docs/screenshots/deku-tree-sbs.jpg)
+![Navi up close in the Deku Tree's clearing](docs/screenshots/navi-sbs.jpg)
+![Mido and Navi](docs/screenshots/mido-and-navi-sbs.jpg)
+![Link and Navi in a light shaft in Kokiri Forest](docs/screenshots/kokiri-forest-sbs.jpg)
+
+## Requirements
+
+- 64-bit Windows 10 or 11.
+- A Vulkan 1.3 graphics card. Longshot's minimum is a GeForce GTX 1060 6 GB or a Radeon RX 5500 XT; 3D draws every frame
+  twice, so an RTX 3060-class card or better is a good start.
+- A CPU with AVX2 (x86-64-v3: most CPUs since about 2013), with 4 cores at least; 6 or more is better in 3D.
+- Your own dump of the game (`.nup`).
+- About 25 GB free (and about 3 GB more for the 3D movies).
+
+## Install
+
+1. Download `LongshotStereo-v4.2.0-stereo-80-g93e363f7f.zip` from the [latest release](../../releases/latest) and
+   extract it into a new folder you can write to (not Program Files, and not over an older build).
+2. Run `LongshotStereo\Longshot.exe`. It asks for your dump and builds the game: a few minutes.
+3. It then prepares the shaders once (about 39,000 programs and 39,000 pipelines): about 5 minutes on a fast PC. If it
+   doesn't then, the first start does. They are cached after that.
+4. In the launcher window, open the **Stereo 3D** tab, pick your display's mode and press **Play**.
+
+Your saves are in `profile\saves` inside that folder. To bring saves from another build, start this one once, close it,
+and copy `profile\saves` over. Saves from the 4.1 stereo builds work.
+
+## Setting up 3D
+
+### Displays
+
+| Your display | Stereo 3D mode |
 |---|---|
-| Side by side | 3D TVs and monitors that take a half-width picture for each eye |
-| Side by side (full) | XR glasses and displays that take a double-width picture, each eye at full width |
-| Cross-view | Free viewing, the eyes crossed |
-| Interlaced | Passive (polarised) row-interlaced 3D monitors |
-| Interlaced (reversed) | The same, for monitors whose rows run the other way round |
-| Top and bottom | 3D TVs that take each eye in half the height |
-| Leia SR (eye tracking) | Glasses-free, eye-tracked Leia SR displays (Acer SpatialLabs, Samsung Odyssey 3D, Lenovo ThinkPad 3D and others) |
+| Passive 3D monitor (polarised glasses, row by row) | **Interlaced**, or **Interlaced (reversed)** if the depth looks inside out. Borderless full screen at the monitor's native resolution |
+| 3D TV or projector | **Side by side** or **Top and bottom** (half-size eyes, as 3D TVs expect); set the TV's 3D mode to match |
+| XR glasses, 32:9 windows, VR viewers | **Side by side (full)**: each eye at full width |
+| Leia SR display (Acer SpatialLabs, Samsung Odyssey 3D, Lenovo ThinkPad 3D…) | **Leia SR (eye tracking)**: see [Leia SR displays](#leia-sr-displays) |
+| No 3D display | **Cross-view** for cross-eyed free viewing |
 
-The rows beside it:
-- **Eye separation:** how deep the picture is.
-- **Convergence:** the distance that sits at the screen. **Auto** follows Link, slowly and only when he moves away from
-  the screen's depth; in a cutscene it follows what is at the screen's centre.
-- **Auto convergence trim** (with Convergence at Auto): Auto's distance, nearer or farther, 50 to 200 %.
-- **HUD depth:** where the hearts, buttons, minimap and text sit, from 5 % of the width in front of the screen to 5 %
-  behind.
+The mode is in the launcher's **Stereo 3D** tab, and in the game at **Graphics > Stereo 3D** (it applies after a
+restart; the menu offers **Restart Now**).
 
-Speech bubbles sit at the depth of whoever speaks. A title card and the dialogue box keep one depth while they show.
+### Depth
 
-**Hotkeys** change these while you play, and show the new value at the top of the screen for a moment. Holding a key
-repeats it. Each is a row of the Stereo 3D page, where it can be rebound or cleared:
+| Setting | What it does | Default |
+|---|---|---|
+| **Eye separation** | How deep the picture is: the eyes' separation for distant things, in % of the picture's width (0.5 to 10 %) | 3 % |
+| **Full view** | Shows as much of the world as 2D, at the same size. Off: the picture of earlier builds, a little larger, its edges cut more as the separation grows | On |
+| **Convergence** | The distance that sits at the screen. **Auto** follows Link, slowly and only when he moves away from the screen's depth; in a cutscene, what is at the centre. Or fixed, 0.5 to 50 m | Auto |
+| **Auto convergence trim** | With Auto: its distance nearer or farther, 50 to 200 % | 100 % |
+| **HUD depth** | Where the hearts, buttons, minimap and text sit, from 5 % in front of the screen to 5 % behind | At the screen |
+| **Dialogue box float** | How far the dialogue box and the text at the bottom may come out of the screen, 0 to 4.5 % | No limit |
+
+**Hotkeys**, live while you play (they repeat while held, show the new value on screen, and can be rebound on the Stereo 3D
+page):
 
 | Key | Does |
 |---|---|
-| F5 / F6 | Convergence nearer / farther. At Auto: the Auto convergence trim, 5 % a step |
 | F3 / F4 | Eye separation less / more, 0.5 % a step |
+| F5 / F6 | Convergence nearer / farther (at Auto: the trim, 5 % a step) |
 | F9 / F10 | HUD nearer / farther, 0.5 % a step |
 
-**The cutscene movies** play flat until you convert them to 3D once, on your PC, from your own copy of the game. On
-Windows the first run's setup offers it as an optional module, **3D cutscene movies**: the builder then downloads the
-converter and its models and converts the movies before the game's first start (about 7.5 hours on an RTX 3080; an
-NVIDIA card with 8 GB or more is needed; Cancel starts the game and the next start goes on). By hand, or on Linux:
-see [Stereo 3D movies](docs/stereo-movies.md). The converted movies come from your game. Never share them.
+Start at the defaults and raise the separation while it stays comfortable. On a big TV or a projector, keep it lower:
+the same percentage is a wider physical separation on a big screen.
 
-**Leia SR displays** need Leia's SR Platform installed (from the display's maker), the game in borderless full screen
-on the SR display, and HDR off. The game weaves the picture with `longshot_leia_sr.dll`, which the build puts beside it;
-without the SR Platform or an SR display, that mode shows both eyes side by side instead. The window shows the weave of
-the frame before (one frame later than the other modes); the eye tracking itself is not delayed.
+### How it works
 
-**Known limits:**
-- The game draws the 3D scene twice, so the frame rate is lower than with stereo off.
-- DLSS, FSR, XeSS and frame generation are off while stereo is on. The game's own upscaler draws both eyes (NVIDIA cards; on
-  others the picture is stretched, as with the Upscaler at Off).
-- The mods' screen effects and ReShade run on the left eye's picture only, so the eyes differ with them on. Leave them off
-  in 3D. The Sharpness row reaches both eyes.
-- On Linux the movies play flat, and Leia SR is Windows only.
+- **Two cameras.** The game draws the left eye as it always draws its frame. The renderer records that frame's work and
+  plays it again for the right eye, with the camera moved sideways and an off-axis projection, into its own copies of
+  the game's images. The right eye costs about 1.6 ms a frame on top of the left.
+- **Every pass, both eyes.** Fog, smoke, light shafts, heat haze, post-processing, the GPU culling of grass and foliage:
+  each runs for the right eye from the right eye's position, so what one eye sees the other sees from its own angle.
+- **The interface.** Hearts, buttons and the minimap are moved into each eye at the HUD depth; speech bubbles, the
+  crosshair and the text read the scene's depth to sit where they belong.
+- **Automatic convergence.** A grid of the scene's depths is read back from what the game drew; camera cuts are found
+  from the camera's own jumps, and each shot's depth is chosen anew instead of being carried over.
+- **Anti-aliasing.** DLSS, FSR, XeSS and frame generation are off in 3D: one temporal history can't serve two eyes. Each
+  eye keeps the game's own anti-aliasing.
 
-## Install and play
+## Leia SR displays
 
-### [🪟 &nbsp;Download for Windows](https://longshot.magicbean.dev/download/launcher/windows)
+1. Stereo 3D: **Leia SR (eye tracking)**, then restart.
+2. Borderless full screen on the SR display, HDR off. Leia's SR Platform must be installed (it comes from the display's
+   maker).
+3. Output resolution: your panel's (3840 x 2160 on a 4K SR display) for the sharpest picture, or 2560 x 1440 for more
+   frames per second.
 
-### [🐧 &nbsp;Download for Linux (AppImage)](https://longshot.magicbean.dev/download/launcher/linux)
+The game weaves the picture with `longshot_leia_sr.dll`, built from Leia's MIT-licensed SR SDK and
+[SR-lib](https://github.com/bo3b/SR-lib); Leia's own SR Platform runtime is not included. Without the SR Platform or an
+SR display, the mode shows both eyes side by side instead. The picture is shown at a steady two frames behind the game
+to keep camera motion smooth; this pacing hasn't been tested on a real SR display yet. If camera motion feels worse,
+start the game with `HOS_LEIA_STEADY=0` set, and please report it.
 
-Without installing: choose **Run portable** on the first start · Not sure? [longshot.magicbean.dev/install](https://longshot.magicbean.dev/install/) picks for your computer.
+## 3D cutscene movies
 
-Longshot doesn't come ready to play: the **Longshot Launcher** builds it on your PC, from your own copy of the game, and
-keeps it up to date. Download the launcher, not the builder: the files on
-[Longshot's releases](https://git.magicbean.dev/MagicBeanDev/Longshot/releases) are what the launcher installs for you.
+The game's pre-rendered movies play flat until you convert them, once, on your own PC. Turn on **3D cutscene movies**
+during setup or in the launcher: it downloads [iw3](https://github.com/nagadomi/nunif) (nagadomi's 2D-to-3D converter,
+MIT) and the Depth Anything 3 model (Apache 2.0), about 5 GB, and converts the movies before the first start: several
+hours on a fast GPU (about 7.5 on an RTX 3080), about 3 GB on disk. An NVIDIA card with 8 GB or more is needed. Cancel
+starts the game; the next start goes on where it stopped. The converted movies come from your copy of the game: never
+share them.
 
-**You need** your own copy of the game (program `0400486024DEC000`, update v131072, build `e0f3ccfa`), 64-bit Windows
-10/11 or Linux, a Vulkan 1.3 graphics card with 6 GB of video memory (mesh shaders and 8 GB recommended), 12 GB of RAM (16 GB
-recommended)
-and 10 GB free for the build ([requirements](docs/user/requirements.md)). The game reads its files from your copy of the game where it is, so keep it there.
-The [system requirements](docs/user/requirements.md) have the details.
+## Known limitations
 
-The player guide, also at [longshot.magicbean.dev](https://longshot.magicbean.dev/):
+- 3D draws the scene twice, so the frame rate is lower than in 2D.
+- DLSS, FSR, XeSS and frame generation are off in 3D.
+- The mods' screen effects and ReShade reach the left eye only: leave them off in 3D. The Sharpness setting reaches both.
+- Longshot 4.2's **VR Headset** shows the ordinary 2D game on a flat virtual screen in the headset. It's a separate mode
+  from Stereo 3D: use one or the other.
+- Over 60 fps is experimental (Longshot's own limit): a few cutscenes and bosses can misbehave.
+- **Not tested yet:** AMD and Intel graphics cards, and a real Leia SR display. Reports are very welcome.
 
-| Page | What it covers |
-|---|---|
-| [Getting started](docs/user/getting-started.md) | Download the launcher, build, play |
-| [System requirements](docs/user/requirements.md) | The game version, the PC, drivers and memory |
-| [Playing on the Steam Deck](docs/user/steam-deck-playbook.md) | The build, the settings and the switches that help on the Deck |
-| [Settings](docs/user/graphics-and-controls.md) | The in-game menu: every row, and the controls |
-| [Advanced setup](docs/user/advanced.md) | Build options, DLSS, FSR 4 and XeSS, `longshot_env.txt`, the command line |
-| [Updates and saves](docs/user/updates-and-saves.md) | Updates, profiles, moving saves to and from emulators and Hookshot, where the files go, what Longshot connects to |
-| [Mods](docs/user/using-mods.md) | Installing, ordering and checking mods |
-| [Mod packs](docs/user/mod-packs.md) | Playing, updating and sharing packs with their own saves |
+Tested on an NVIDIA GeForce RTX 3080 with an AMD Ryzen 9 7950X, on Windows.
 
-## Features
+## Reporting a bug
 
-- **Native on Windows and Linux**, including the Steam Deck: no emulator, built on your PC by the Longshot Launcher,
-  which keeps the game and itself up to date (stable and nightly channels).
-- **Modern graphics:** Vulkan, any resolution, ultrawide and 4:3 with the HUD kept in place, frame rates above 60, and
-  upscaling and frame generation with NVIDIA DLSS, AMD FSR 3.1 and FSR 4, and Intel XeSS.
-- **Controllers, keyboard and mouse:** any controller SDL supports, rumble and DualSense haptics, motion, a mouse
-  camera, and figure tags read from files or a Switch 2 Pro Controller.
-- **Ray tracing (experimental):** ray-traced ambient occlusion, sun shadows, global illumination and reflections on GPUs with Vulkan ray queries.
-- **Mods:** file mods, ExeFS patches and cheats, ordered and switched on a Mods tab in the in-game menu.
-- **An in-game menu** for graphics, audio, gameplay and controls ([settings](docs/user/graphics-and-controls.md)), and
-  crash and bug reports you can send in one press.
+Report bugs of this edition [here](../../issues), not to the Longshot team.
 
-## Current goals
+- Use the latest release, and look at the existing issues first.
+- Say which CPU, GPU and GPU driver you use, your display and the Stereo 3D mode.
+- Attach `longshot_log.txt`, from the game folder's `diagnostics\logs`, taken right after the problem.
+- For a picture problem in 3D, say where in the game it happens and, if you can, attach a screenshot in **Side by side
+  (full)**.
 
-- **Performance:** a steady high frame rate in the heaviest areas, on every supported GPU.
-- **Stability:** no crashes or freezes, on AMD, Intel and NVIDIA, Windows and Linux.
-- **Mods and multiplayer.**
+## Building from source
 
-What is being worked on now: the [open issues](https://git.magicbean.dev/MagicBeanDev/Longshot/issues).
+The release's source is this repository at the tag [`v4.2.0-stereo-80`](../../tree/v4.2.0-stereo-80), also in the release
+as `longshot-stereo-93e363f7f.tar.gz`. With official Longshot 4.2's `Longshot.exe`, or the one in the release:
 
-## Help
+```
+Longshot.exe from-source --archive "C:\path\to\longshot-stereo-93e363f7f.tar.gz" --out "C:\Games\LongshotStereo" --name v4.2.0-stereo-80-g93e363f7f
+```
 
-- [Common problems](docs/user/common-issues.md): what you see, and what to do about it.
-- [Report a bug](docs/user/reporting-and-contributing.md): what to include. **Gameplay → Bug report** in the in-game
-  menu gathers it in one press.
-- [Report slow performance](docs/user/performance-report.md): have the game measure itself.
-- [Discord](https://discord.gg/magicbean): ask the team and other players.
+For development, Longshot's own [developer setup](docs/dev/setup.md) applies; the Leia SR module is built by
+`gpu/leia/build_leia_sr.py`, and the 3D movie converter is documented in [docs/stereo-movies.md](docs/stereo-movies.md).
 
-## Contributing
+## Respect copyright
 
-Testing on other graphics cards, playing further into the game than anyone has, and
-[sending your pipeline list](docs/user/reporting-and-contributing.md#send-your-pipeline-list) all help.
-[CONTRIBUTING.md](CONTRIBUTING.md) is the way in for code and docs: it points to the [developer docs](docs/dev/README.md),
-which cover building from source, the [setup](docs/dev/setup.md), the [daily loop](docs/dev/developing.md) and
-[how Longshot works](docs/dev/reference/architecture.md).
-
-## License
-
-Longshot is free software under the [GNU General Public License, version 3 or later](LICENSE) (GPL-3.0-or-later).
-It is a modified version of Hookshot, which NotRexed released under the same license; the changes made since the fork
-are Longshot's.
-
-    Hookshot: Copyright (C) 2026 NotRexed and the Hookshot contributors
-    Longshot: Copyright (C) 2026 the Longshot contributors
-    Stereo 3D fork: Copyright (C) 2026 agrofubris
-
-This fork is a modified version of Longshot 4.1.0 (December 2026): it adds stereo 3D output and the movie converter,
-under the same license.
-
-It includes code from Eden and suyu, which are under the GPL too. Third-party parts under other licenses that
-work with the GPL (Sirit, the Vulkan Memory Allocator, SDL, Opus, stb_truetype, zstd, shaderc with glslang and SPIRV-Tools,
-the Atkinson Hyperlegible Next and Libertinus fonts and zbic) keep their own notices in their folders; TOTKPort's notice for the parts after a64-kit (host/, builder/rt) is
-host/NOTICE.TOTKPort.md.
-
-Longshot is an unofficial fan project, not affiliated with or endorsed by Nintendo. The Legend of Zelda and Ocarina of
-Time are trademarks of Nintendo.
+- The Legend of Zelda: Ocarina of Time is © Nintendo. This is a fan project. It is not affiliated with, endorsed by or
+  sponsored by Nintendo. Nintendo Switch and The Legend of Zelda are trademarks of Nintendo.
+- This repository contains no game files, no game code and no assets, and release builds don't either. The screenshots
+  in `docs/screenshots` are pictures of the game running from the maintainer's own copy; they are not game files.
+- The game the builder makes from your copy, and the 3D movies converted from it, contain Nintendo's work. They are for
+  your own use only: don't share them, upload them or ship them.
+- Issues or discussions that contain game files, keys or links to pirated copies will be removed. Piracy is not
+  supported in any way.
+- Follow the copyright laws of your country. Dumping a game you own for personal use is legal in some countries and not
+  in others; that is your responsibility.
 
 ## Credits
 
-Longshot is a fork of NotRexed's [Hookshot](https://github.com/NotRexed/Hookshot), and exists thanks to the work of many
-people:
+**The Legend of Zelda: Ocarina of Time** is © Nintendo. All credit for the game goes to its creators at Nintendo: thank
+you for Hyrule, which still holds up in two eyes more than a quarter of a century later. This project only changes
+where it runs and how its picture reaches your eyes.
 
-- **NotRexed**: [Hookshot](https://github.com/NotRexed/Hookshot), which Longshot is a fork of, BlueShell (Mario Kart World),
-  Skybound (Tears of the Kingdom) and the a64-kit tools (host/ and the lifter's runtime are after them).
-- **[Eden](https://git.eden-emu.dev/eden-emu/eden)** and **Eglantine**: the shader recompiler and Switch 2 shader work.
-- **suyu**: the `common/` headers the shader recompiler builds with; before, the graphics decoders and the AArch64 translator.
-- **[seedds/nxnative](https://github.com/seedds/nxnative)**: reference for how task and mesh shaders work.
-- **[EvilBoyce / evilmfkr](https://github.com/evilmfkr/Hookshot)** (EvilOOT): the GPU culling that brings back Kokiri's foliage
-  (trees, ferns, grass, falling leaves, fireflies), the ambient light probes, the pond's water, the game's own fog, the freeze
-  after Load (Horizon's mutex handoff) and the exposure flicker fix.
-- **[zortos293/Lichii](https://github.com/zortos293/Lichii)**: reference for Ampere shader lowering, and its compare-exchange retry fix.
-- **[mstorsjo/llvm-mingw](https://github.com/mstorsjo/llvm-mingw)**: the bundled Windows compiler (no Visual Studio needed).
-- **NVIDIA DLSS**: builds made with NVIDIA's DLSS SDK (optional, downloaded by each build, never bundled) use NVIDIA DLSS
-  Super Resolution, NVIDIA's technology. NVIDIA and DLSS are trademarks of NVIDIA Corporation.
-- **AMD FSR 3.1 and FSR 4**: every build has AMD FidelityFX Super Resolution 3.1, built from AMD's MIT-licensed FidelityFX
-  SDK shaders, and uses FSR 1's upscaling pass where one of the game's own upscale networks cannot run; builds made with
-  FSR 4 (optional; AMD's DLLs are never bundled) use AMD FidelityFX Super Resolution 4 through AMD's MIT-licensed FSR API
-  headers. Both are AMD's technology. AMD, Radeon and FidelityFX are trademarks of Advanced Micro Devices, Inc.
-- **Snapdragon Game Super Resolution 2**: Qualcomm's upscaler, built into every build from its shaders in
-  [SnapdragonStudios/snapdragon-gsr](https://github.com/SnapdragonStudios/snapdragon-gsr) (BSD-3-Clause,
-  [license](gpu/vk/shaders/sgsr2.LICENSE); Copyright (c) Qualcomm Innovation Center, Inc.). Snapdragon is a trademark of
-  Qualcomm Incorporated.
-- **MAKO Scaler**: the Upscaler's MAKO Scaler is adapted from the open spatial upscaler of
-  [eugeniosegala/MAKO](https://github.com/eugeniosegala/MAKO) (GPL-3.0-or-later, Copyright (C) 2025-2026 Eugenio Segala
-  and contributors; [the pinned original](third_party/mako/PROVENANCE.md)).
-- **[kinnay/zbic](https://github.com/kinnay/zbic)**, **Opus** and **SDL**: decompression, audio and controllers.
-- **[sostenesfreitas/ocarina-recomp](https://github.com/sostenesfreitas/ocarina-recomp)**: this README's layout, and its notes
-  confirmed the mesh stage's control section.
-- **[MythosOfs/Orchid](https://github.com/MythosOfs/Orchid)**: the fog and exposure workaround the game used before
-  its fog and lighting were fixed.
-- **Mesa (NAK)**: the reference for Ampere's instruction encoding.
-- Everyone who sent fixes: SkippySteve (Linux and the AppImage, and many more), monsterlag, klimovich008, hckrman101 (NVIDIA
-  DLSS, DLAA and Reflex, the exposure flicker and fog fixes, build speed, CI), madebyjordan (AMD FSR 4.1), N3oTraX (FSR 4 on
-  Linux), shayderrr, gab9281, Wpaif, nicholasgower, ZurielAtr, Joey-Magnus, Zorkats,
-  d3zessete, chrispository, vzeol, leonidasmark, Segmentree, ShyVortex, hiKareeem and i900gaming, among others.
+**A big thank you to the Longshot team** and everyone who built the port this edition stands on. Longshot is a
+continuation of NotRexed's Hookshot, and exists thanks to the work of many people: NotRexed, the Longshot maintainers,
+Eden and Eglantine, suyu, EvilBoyce, and every contributor named in [Longshot's own README](README-LONGSHOT.md#credits).
+Without their recompiler, renderer and builder there would be nothing to see in 3D.
+
+**A big thank you to masterotaku**, who tested build after build on his own setup and
+sent the reports that shaped this one: the side crop made optional (now Full view), things vanishing at the right eye's
+edges, the smoke of broken pots and crates, the frozen picture behind the pause menus, the Deku Tree's light shafts, the
+fog of the upstairs room, Death Mountain's heat haze and the haze of a big chest's treasure. His eye for stereo made this edition
+far better than it would otherwise be.
+
+The 3D edition:
+
+- **agrofubris**: stereoscopic 3D, the Leia SR output, the 3D movies and the launcher: direction, testing and review.
+- **Claude** (Anthropic), through Claude Code: code, tooling, investigation and documentation, under agrofubris's
+  direction.
+- **[bo3b](https://github.com/bo3b)**: [SR-lib](https://github.com/bo3b/SR-lib) (MIT), the wrapper of Leia's SR SDK the
+  Leia SR module is built on, and years of stereo 3D modding work.
+- **[nagadomi](https://github.com/nagadomi)**: [iw3](https://github.com/nagadomi/nunif) (MIT), which converts the
+  cutscene movies; **ByteDance Seed**: [Depth Anything 3](https://huggingface.co/depth-anything/DA3MONO-LARGE)
+  (Apache 2.0), its depth model; **Tomáš Souček**: [TransNetV2](https://github.com/soCzech/TransNetV2) (MIT), its scene
+  detection.
+- Leia SR is a technology of Leia, Inc.; this project is not affiliated with Leia.
+
+## License
+
+Longshot is free software under the **GNU General Public License, version 3 or later** ([LICENSE](LICENSE)). It is a
+modified version of Hookshot (Copyright (C) 2026 NotRexed and the Hookshot contributors), under the same license. The 3D
+edition's changes are © 2026 agrofubris, under the same license. You may use, study, share and modify it; anything you
+distribute that is based on it must stay under the same license, with its source code and its notices.
+
+The Leia SR module (`gpu/leia/`: `longshot_leia_sr.cpp`, `leia_sr_abi.h`) is under the **MIT License**
+([gpu/leia/LICENSE](gpu/leia/LICENSE)), because it links with Leia's SR SDK; it is a separate, optional library the game
+loads at run time. SR-lib and the SR SDK's import libraries are MIT too ([gpu/leia/SR-lib-LICENSE.txt](gpu/leia/SR-lib-LICENSE.txt)).
+No file of Leia's SR Platform runtime is distributed.
+
+Third-party components keep their own licenses. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists each one, its
+license and where it comes from; the code under `third_party/` keeps its license and provenance files beside it. The
+release zip also holds a `LICENCES` folder with the full texts for everything the builder carries: LLVM-MinGW,
+MinGW-w64, FFmpeg, dav1d, SDL, the Vulkan and SPIR-V headers, Vulkan Memory Allocator, Khronos' OpenXR loader and
+JsonCpp, sirit, the Rust standard library and every Rust crate.
+
+The license covers this project's code only: it grants nothing for Nintendo's game, which you must supply yourself.
