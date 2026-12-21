@@ -75,6 +75,8 @@ Full view on, convergence Auto and the HUD at the screen.
 2. Run `LongshotStereo\Longshot.exe`. It asks for your dump and builds the game: a few minutes.
 3. It then prepares the shaders once (about 39,000 programs and 39,000 pipelines): about 5 minutes on a fast PC. If it
    doesn't then, the first start does. They are cached after that.
+   Some shaders only come together during play, so the first hours can still hitch briefly (see
+   [Known limitations](#known-limitations)).
 4. In the launcher window, open the **Stereo 3D** tab, pick your display's mode and press **Play**.
 
 Your saves are in `profile\saves` inside that folder. To bring saves from another build, start this one once, close it,
@@ -158,6 +160,9 @@ share them.
 ## Known limitations
 
 - 3D draws the scene twice, so the frame rate is lower than in 2D.
+- **Brief hitches in the first hours of play.** The first time a new area or effect appears, the game can pause for a
+  fraction of a second while its shaders are compiled. Each happens once: they're cached after that, so the hitches
+  thin out the more you play.
 - DLSS, FSR, XeSS and frame generation are off in 3D.
 - The mods' screen effects and ReShade reach the left eye only: leave them off in 3D. The Sharpness setting reaches both.
 - Longshot 4.2's **VR Headset** shows the ordinary 2D game on a flat virtual screen in the headset. It's a separate mode
