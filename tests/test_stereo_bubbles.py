@@ -66,8 +66,9 @@ def check_source():
                  "if (!hud_late && (panel_seed_frame != cur_frame || panel_seed_n != n)) {",
                  "stereo_panel_seed(&panel, cur_frame, bubbles.boxes, n);",
                  "} else if (panel_on && (!ui_uv || stereo_panel_member(&panel, pane_box))) {",
-                 "} else if (line_on && ui_uv && stereo_line_pane(pane_box)) {",
-                 "line_on = text_hold_on() && stereo_line_seed(&line, cur_frame, bubbles.boxes, n) != 0;",
+                 "} else if (line_on && ui_uv && stereo_line_pane(pane_box) && !stereo_prompt_member(&prompts, pane_box)) {",
+                 "stereo_prompt_seed(&prompts, cur_frame, bubbles.boxes, n);\n            line_on = text_hold_on() && stereo_line_seed_of(&line, cur_frame, bubbles.boxes, n, &prompts) != 0;",
+                 "const bool of_line = line_on && stereo_line_pane(box) && !stereo_prompt_member(&prompts, box);",
                  "return std::max(stereo_line_percent(&line, cur_frame, std::min(hud, line_live), text_ready, text_cuts, last_frame_s), std::min(line_float_floor(), hud));",
                  "line_live = text_live_pct(line.box);", "            eff_hud = line_percent(eff_hud);\n",
                  "const float live_pct = std::min(hud, sub_hud_pct);",
@@ -513,6 +514,56 @@ int main() {
             const StereoBox box[2] = {inside, dialog}, veil[2] = {back, one};
             CHECK(!stereo_line_seed(&c, 5, box, 2) && stereo_line_seed(&c, 6, veil, 2), "the dialogue box's text a line, or the backdrop's none");
             CHECK(!stereo_line_seed(&c, 20, &heart1, 1) && !c.held, "a line with nothing drawn");
+        }
+    }
+    // (a button prompt is no line: "LT Target" from the user's capture, 2026-12-21, its word took the line's depth and its icon
+    // the band's; Saria's "B Talk", run prompt42-3, its icon taken for a line. A subtitle, runs center-1 and rel80-deku, still is)
+    {
+        const StereoBox lt = {0.419f, 0.919f, 0.438f, 0.951f}, target = {0.447f, 0.921f, 0.492f, 0.949f};
+        const StereoBox b_plate = {0.52f, 0.73f, 0.60f, 0.88f}, b_icon = {0.517f, 0.777f, 0.550f, 0.835f};
+        const StereoBox talk_plate = {0.56f, 0.77f, 0.70f, 0.84f}, talk = {0.57f, 0.78f, 0.63f, 0.83f};
+        const StereoBox sub_plate = {0.282f, 0.825f, 0.719f, 0.884f}, sub_text = {0.289f, 0.838f, 0.711f, 0.870f};
+        const StereoBox hm_plate = {0.46f, 0.825f, 0.54f, 0.884f}, hm = {0.49f, 0.836f, 0.51f, 0.872f};   // (a short one, square)
+        const StereoBox heart1 = {0.03f, 0.04f, 0.07f, 0.10f};
+        CHECK(stereo_line_pane(target) && stereo_line_pane(b_icon) && !stereo_line_pane(lt), "the case is not the capture's");
+        CHECK(stereo_icon_pane(lt) && stereo_icon_pane(b_icon) && !stereo_icon_pane(sub_text) && !stereo_icon_pane(target),
+              "a button's icon not told from text");
+        {
+            StereoPromptRows p{};
+            StereoLineLock c{};
+            const StereoBox all[3] = {heart1, lt, target};
+            stereo_prompt_seed(&p, 10, all, 3);
+            CHECK(stereo_prompt_member(&p, target) && stereo_prompt_member(&p, lt) && !stereo_prompt_member(&p, heart1), "LT Target is no prompt");
+            CHECK(!stereo_line_seed_of(&c, 10, all, 3, &p), "LT Target's word taken for a subtitle");
+        }
+        {
+            StereoPromptRows p{};
+            StereoLineLock c{};
+            const StereoBox all[4] = {b_plate, b_icon, talk_plate, talk};
+            stereo_prompt_seed(&p, 10, all, 4);
+            for (const StereoBox &b : all) CHECK(stereo_prompt_member(&p, b), "a pane of B Talk is no prompt's");
+            CHECK(!stereo_line_seed_of(&c, 10, all, 4, &p), "B Talk's icon taken for a subtitle");
+        }
+        {   // a subtitle, and a short square one on its plate: lines, no prompts; with a prompt below it, the subtitle the line
+            StereoPromptRows p{};
+            StereoLineLock c{}, h{}, w{};
+            const StereoBox sub[2] = {sub_plate, sub_text}, short_one[2] = {hm_plate, hm}, with[4] = {sub_plate, sub_text, lt, target};
+            stereo_prompt_seed(&p, 10, sub, 2);
+            CHECK(!stereo_prompt_member(&p, sub_plate) && !stereo_prompt_member(&p, sub_text) && stereo_line_seed_of(&c, 10, sub, 2, &p),
+                  "a subtitle taken for a prompt");
+            stereo_prompt_seed(&p, 11, short_one, 2);
+            CHECK(p.n == 0 && stereo_line_seed_of(&h, 11, short_one, 2, &p), "a short subtitle taken for a prompt");
+            stereo_prompt_seed(&p, 12, with, 4);
+            CHECK(stereo_line_seed_of(&w, 12, with, 4, &p) && stereo_box_same(w.box, sub_plate), "a subtitle lost to a prompt");
+        }
+        {   // the left eye's word before its icon: the frame before's rows; two frames on, forgotten
+            StereoPromptRows p{};
+            const StereoBox all[2] = {lt, target};
+            stereo_prompt_seed(&p, 20, all, 2);
+            stereo_prompt_seed(&p, 21, &target, 1);
+            CHECK(stereo_prompt_member(&p, target), "a word drawn before its icon taken for a subtitle");
+            stereo_prompt_seed(&p, 23, &target, 1);
+            CHECK(!stereo_prompt_member(&p, target), "a prompt kept after it went");
         }
     }
     // (what a subtitle comes out to so that nothing covers it, in either eye: a separation of 6.5 % as the window shows it, the

@@ -341,12 +341,79 @@ typedef struct StereoLineLock {
     StereoBox box;
 } StereoLineLock;
 
-/* The left eye's panes of `frame`; whether a subtitle shows now. Called again as the list grows */
-static inline int stereo_line_seed(StereoLineLock *c, unsigned long long frame, const StereoBox *boxes, int n) {
+/* (stereo) A button prompt in the bottom band, "LT Target", "B Talk": a button's icon, about square, its word beside it on
+   the same row, and the plate under them. A short word near the middle passed for a subtitle: it took the line's depth,
+   held clear of the scene and split half to each eye, while its icon kept the band's, 83 px apart from it at 1920 (the
+   user's capture, 2026-12-21: the icon [0.419..0.438, 0.919..0.951], its word [0.447..0.492, 0.921..0.949]; Saria's "B
+   Talk", its icon [0.517..0.550, 0.777..0.835] taken for a line as it appeared, run prompt42-2). A pane of such a row is
+   never a line: the whole prompt keeps one depth. A subtitle is a plate and one run of text across it (runs center-1,
+   rel80-deku: [0.282..0.719, 0.825..0.884] and [0.289..0.711, 0.838..0.870]): nothing beside a square on its row.
+   The rows of the frame so far and of the frame before: the left eye may draw a word before its icon */
+#define STEREO_ICON_H_MIN 0.025f   /* (27 px at 1080) */
+#define STEREO_ICON_H_MAX 0.085f
+#define STEREO_ICON_SQUARE 1.25f   /* (its width over its height in pixels, 16:9, within 1/1.25..1.25) */
+#define STEREO_PROMPT_GAP 0.02f
+#define STEREO_PROMPT_ROWS 8
+
+typedef struct StereoPromptRows {
+    unsigned long long frame;   /* (the frame `row` is of) */
+    int n, last_n;
+    StereoBox row[STEREO_PROMPT_ROWS], last[STEREO_PROMPT_ROWS];
+} StereoPromptRows;
+
+static inline int stereo_icon_pane(StereoBox b) {
+    const float h = b.v1 - b.v0, w = (b.u1 - b.u0) * (16.0f / 9.0f);
+    return 0.5f * (b.v0 + b.v1) >= STEREO_BAND_TOP && h >= STEREO_ICON_H_MIN && h <= STEREO_ICON_H_MAX &&
+           w <= h * STEREO_ICON_SQUARE && w * STEREO_ICON_SQUARE >= h;
+}
+
+/* (on one row: they share half the height of the lower one at least) */
+static inline int stereo_same_row(StereoBox a, StereoBox b) {
+    return fminf(a.v1, b.v1) - fmaxf(a.v0, b.v0) >= 0.5f * fminf(a.v1 - a.v0, b.v1 - b.v0);
+}
+
+/* (beside it on its row, a small gap apart at most, neither inside the other: a word by its icon, not the plate under it) */
+static inline int stereo_pane_beside(StereoBox a, StereoBox b) {
+    return stereo_same_row(a, b) && !stereo_box_inside(a, b, 0.0f) && !stereo_box_inside(b, a, 0.0f) &&
+           a.u0 <= b.u1 + STEREO_PROMPT_GAP && b.u0 <= a.u1 + STEREO_PROMPT_GAP;
+}
+
+/* The left eye's panes of `frame` so far: its prompts' rows, each an icon and the panes beside it */
+static inline void stereo_prompt_seed(StereoPromptRows *p, unsigned long long frame, const StereoBox *boxes, int n) {
+    if (p->frame != frame) {
+        for (int i = 0; i < p->n; i++) p->last[i] = p->row[i];
+        p->last_n = p->frame + 1 == frame ? p->n : 0;
+        p->frame = frame;
+    }
+    p->n = 0;
+    for (int i = 0; i < n && p->n < STEREO_PROMPT_ROWS; i++) {
+        if (!stereo_icon_pane(boxes[i])) continue;
+        StereoBox row = boxes[i];
+        int beside = 0;
+        for (int j = 0; j < n; j++)
+            if (j != i && stereo_pane_beside(boxes[i], boxes[j])) row = stereo_box_union(row, boxes[j]), beside = 1;
+        if (beside) p->row[p->n++] = row;
+    }
+}
+
+/* A pane of a prompt's row (its icon, its word, its plate), this frame's or the last one's */
+static inline int stereo_prompt_member(const StereoPromptRows *p, StereoBox b) {
+    for (int i = 0; i < p->n; i++)
+        if (stereo_same_row(b, p->row[i]) && stereo_box_touch(b, p->row[i], 0.0f)) return 1;
+    for (int i = 0; i < p->last_n; i++)
+        if (stereo_same_row(b, p->last[i]) && stereo_box_touch(b, p->last[i], 0.0f)) return 1;
+    return 0;
+}
+
+/* The left eye's panes of `frame`; whether a subtitle shows now. Called again as the list grows. `prompts`: the frame's
+   prompt rows (stereo_prompt_seed), whose panes are no line; none: every pane may be */
+static inline int stereo_line_seed_of(StereoLineLock *c, unsigned long long frame, const StereoBox *boxes, int n,
+                                      const StereoPromptRows *prompts) {
     int best = -1;
     for (int i = 0; i < n; i++) {
         if (stereo_panel_pane(boxes[i]) && boxes[i].v1 - boxes[i].v0 >= STEREO_LINE_H && boxes[i].u1 - boxes[i].u0 < STEREO_LINE_WIDE) return c->seen = 0, c->held = 0;
-        if (stereo_line_pane(boxes[i]) && (best < 0 || boxes[i].u1 - boxes[i].u0 > boxes[best].u1 - boxes[best].u0)) best = i;
+        if (stereo_line_pane(boxes[i]) && !(prompts && stereo_prompt_member(prompts, boxes[i])) &&
+            (best < 0 || boxes[i].u1 - boxes[i].u0 > boxes[best].u1 - boxes[best].u0)) best = i;
     }
     const int on = c->seen != 0 && frame >= c->seen && frame - c->seen <= STEREO_CARD_HOLD;
     if (!on) c->held = 0;
@@ -362,6 +429,10 @@ static inline int stereo_line_seed(StereoLineLock *c, unsigned long long frame, 
     }
     c->seen = frame;
     return 1;
+}
+
+static inline int stereo_line_seed(StereoLineLock *c, unsigned long long frame, const StereoBox *boxes, int n) {
+    return stereo_line_seed_of(c, frame, boxes, n, 0);
 }
 
 /* A showing line's depth, % of the width. live: what the scene behind it asks now; ready: that is this shot's; cuts: the

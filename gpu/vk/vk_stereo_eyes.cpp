@@ -4194,6 +4194,7 @@ StereoHudXform stereo_eyes_hud_xform(const Texture* color0, uint32_t width, uint
     // pane was moved by in the left one off theirs, whatever their depth: the two apart by the depth alone)
     static StereoLineLock line{};
     static bool line_on = false;
+    static StereoPromptRows prompts{};   // (a button prompt's icon, word and plate: no line, stereo_bubbles.h)
     static StereoPanelLock panel{};
     static StereoReticleCluster reticle{};
     static uint64_t panel_seed_frame = 0, panel_ratchet_frame = 0;
@@ -4226,7 +4227,8 @@ StereoHudXform stereo_eyes_hud_xform(const Texture* color0, uint32_t width, uint
             if (line.seen == 0 || cur_frame - line.seen > STEREO_CARD_HOLD) line.held = 0;
             if (line.held && !panel.held) panel.pct = line.pct;
             const bool was_line = line.held != 0;
-            line_on = text_hold_on() && stereo_line_seed(&line, cur_frame, bubbles.boxes, n) != 0;
+            stereo_prompt_seed(&prompts, cur_frame, bubbles.boxes, n);
+            line_on = text_hold_on() && stereo_line_seed_of(&line, cur_frame, bubbles.boxes, n, &prompts) != 0;
             stereo_panel_seed(&panel, cur_frame, bubbles.boxes, n);
             if (was_line && !line_on && panel.seen == cur_frame) panel.held = 1;   // (a dialogue box, small as it opens: on at its depth)
             reticle = reticle_on ? stereo_reticle_seed(bubbles.boxes, n) : StereoReticleCluster{0, {0, 0, 0, 0}};
@@ -4288,7 +4290,7 @@ StereoHudXform stereo_eyes_hud_xform(const Texture* color0, uint32_t width, uint
         } else if (card_on && !(ui_uv && 0.5f * (ui_uv[1] + ui_uv[3]) < 0.72f && hud_pane_compact(ui_uv))) {
             eff_hud = std::max(stereo_card_percent(&card, std::min(eff_hud, sub_hud_pct)), std::min(text_float_floor(), eff_hud));
             bubble_kind = 'C';
-        } else if (line_on && ui_uv && stereo_line_pane(pane_box)) {
+        } else if (line_on && ui_uv && stereo_line_pane(pane_box) && !stereo_prompt_member(&prompts, pane_box)) {
             eff_hud = line_percent(eff_hud);
             bubble_kind = 'S', bubble_z = line_live;   // (the trace: S, and what the scene asks, %)
         } else if (panel_on && (!ui_uv || stereo_panel_member(&panel, pane_box))) {
@@ -4355,7 +4357,7 @@ StereoHudXform stereo_eyes_hud_xform(const Texture* color0, uint32_t width, uint
             }
             if (!bubble && (on_it || stereo_panel_pane(box) || stereo_line_pane(box))) {
                 seed();
-                const bool of_line = line_on && stereo_line_pane(box);
+                const bool of_line = line_on && stereo_line_pane(box) && !stereo_prompt_member(&prompts, box);
                 const bool of_panel = !of_line && shown() && (on_it || on(panel.cluster));
                 if (halves.frame != cur_frame) halves.frame = cur_frame, halves.n = 0;
                 if ((of_line || of_panel) && halves.n < 64) {
