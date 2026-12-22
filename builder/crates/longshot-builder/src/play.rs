@@ -223,7 +223,7 @@ pub fn say(text: &str, error: bool, wait: bool) {
         }
         return;
     }
-    // (the builder's windows: the builder's own error window, its Send report and Save diagnostics)
+    // (the builder's windows: the builder's own error window, its Open the log folder and Save diagnostics)
     if error && wait && crate::after::error_window(text) {
         eprintln!("longshot: {text}");
         return;

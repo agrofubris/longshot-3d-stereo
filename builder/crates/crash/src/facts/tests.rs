@@ -515,14 +515,11 @@ fn the_issue_link_fits() {
         ..IssueFields::default()
     });
     assert!(url.starts_with(&format!("{}&", names::ISSUE_FORM)) && url.len() <= 2000);
-    assert!(
-        url.contains("&field:version=v3.1.0%20%28source%201234abcd%29")
-            && url.contains("&field:kind=Crash%2C%20freeze")
-    );
-    assert!(!url.contains("field:track") && !url.contains("field:where"));
+    assert!(url.contains("&version=v3.1.0%20%28source%201234abcd%29") && url.contains("&kind=Crash%2C%20freeze"));
+    assert!(!url.contains("field:") && !url.contains("&where="));
     let long = names::issue_url(&IssueFields { version: "v1", what: &"w".repeat(3000), ..IssueFields::default() });
     assert!(
-        long.len() <= 2000 && !long.contains("field:what") && long.contains("field:version=v1"),
+        long.len() <= 2000 && !long.contains("&what=") && long.contains("&version=v1"),
         "what does not fit is left out"
     );
 }

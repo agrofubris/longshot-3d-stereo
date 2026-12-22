@@ -472,15 +472,6 @@ impl Shown {
         let what = format!("{headline}. {} (The report from the crash window is pasted below.)", self.cause.text());
         let system =
             if !f.cpu.is_empty() && !f.os.is_empty() { format!("{}; {}", f.cpu, f.os) } else { card.system.clone() };
-        let track = if !card.release {
-            "Built from source"
-        } else if card.bare_version.starts_with("nightly-") {
-            "Nightly"
-        } else if card.bare_version.contains("-rc.") {
-            "Release candidate"
-        } else {
-            "Release"
-        };
         let where_ = if !f.place.is_empty() {
             f.place.clone()
         } else if self.log.found() {
@@ -495,7 +486,6 @@ impl Shown {
             gpu,
             system: &system,
             what: &what,
-            track,
             where_: &where_,
             settings: &card.changed_list,
         })

@@ -11,8 +11,7 @@
 //! Not a crash: a normal exit (0), a quit. A record nobody
 //! showed is shown at play's start ([`at_start`]).
 //!
-//! A build that failed: the error window has Send report (its report shown in full first: crash's
-//! build_report, Longshot-api's telemetry/build), Open the log folder and Save diagnostics; under `json` a
+//! A build that failed: the error window has Open the log folder and Save diagnostics; under `json` a
 //! `build_report` event carries the report for a launcher. With `--send-build-statistics` (a launcher passes the
 //! player's yes; never on by default) every build's end is sent on its own, with no log.
 
@@ -561,8 +560,8 @@ pub fn shown_version() -> String {
     who.and_then(|(release, _)| release).unwrap_or_else(|| "dev".into())
 }
 
-/// The error window (the builder's windows): the error, and Send report (a failed build's: its report shown in full
-/// first), Open the log folder, Save diagnostics, Close. Whether a window showed it.
+/// The error window (the builder's windows): the error, and for a failed build Open the log folder, Save diagnostics,
+/// Close. Whether a window showed it.
 pub fn error_window(text: &str) -> bool {
     if !output().windows() {
         return false;
@@ -573,39 +572,13 @@ pub fn error_window(text: &str) -> bool {
         (s.out.clone(), s.log.clone())
     };
     let built = !out.as_os_str().is_empty();
-    let buttons: &[&str] =
-        if built { &["Send report", "Open the log folder", "Save diagnostics", "Close"] } else { &["Close"] };
+    // (the stereo edition has no Send report, whose address is the Longshot team's: the diagnostics go to its own tracker)
+    let buttons: &[&str] = if built { &["Open the log folder", "Save diagnostics", "Close"] } else { &["Close"] };
     let who = crash::redact::Who::here();
     loop {
         let hit = ui.page(&Page { title: "Longshot: the game could not be built", text, block: None, buttons });
         let Ok(hit) = hit else { return false };
         match hit.map(|h| buttons[h]) {
-            Some("Send report") => {
-                let (release, builder) =
-                    WHO_BUILT.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default();
-                let json =
-                    report(br::FAILED, text, release.as_deref(), &builder, false).json(&who.home, &[who.user.as_str()]);
-                let sent = ui.page(&Page {
-                    title: "Longshot: send the report",
-                    text: "This is what goes to the Longshot team, and nothing else: the build's settings, how far it got, \
-                           your PC's system and the end of its log, with your home folder and user name taken out.",
-                    block: Some(&json),
-                    buttons: &["Send", "Cancel"],
-                });
-                if sent == Ok(Some(0)) {
-                    let (_, said, _) = br::send(
-                        &json,
-                        &build_core::game_layout::diagnostics(&out).join("logs").join("build-report.json"),
-                        br::ADDRESS,
-                    );
-                    let _ = ui.page(&Page {
-                        title: "Longshot: send the report",
-                        text: &said,
-                        block: None,
-                        buttons: &["Done"],
-                    });
-                }
-            }
             Some("Open the log folder") => {
                 crash::desk::open(&log.as_deref().and_then(Path::parent).unwrap_or(&out).display().to_string());
             }
@@ -621,8 +594,9 @@ pub fn error_window(text: &str) -> bool {
                     Ok(()) => {
                         crash::desk::open(&zip.parent().unwrap_or(&out).display().to_string());
                         format!(
-                            "The diagnostics are saved as {}. Nothing was sent: attach it to an issue.",
-                            zip.display()
+                            "The diagnostics are saved as {}. Nothing was sent: attach it to an issue at {}.",
+                            zip.display(),
+                            crash::names::ISSUES
                         )
                     }
                     Err(e) => format!("The diagnostics could not be saved: {e}."),

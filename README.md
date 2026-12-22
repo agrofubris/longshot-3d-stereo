@@ -51,8 +51,8 @@ high resolutions and frame rates, saves and settings. On top of it:
 
 ## Screenshots
 
-Full side by side, left eye on the left, each eye at 1920 x 1080. Captured from this release's build at 5 % eye separation,
-Full view on, convergence Auto and the HUD at the screen.
+Full side by side, left eye on the left, each eye at 1920 x 1080. Captured in this edition's 4.2 build at 5 % eye
+separation, Full view on, convergence Auto and the HUD at the screen.
 
 ![The Deku Tree, its mist, light shafts and fireflies, and a subtitle in front of them](docs/screenshots/deku-tree-sbs.jpg)
 ![Navi up close in the Deku Tree's clearing](docs/screenshots/navi-sbs.jpg)
@@ -70,7 +70,7 @@ Full view on, convergence Auto and the HUD at the screen.
 
 ## Install
 
-1. Download `LongshotStereo-v4.2.0-stereo-84-g6f48dff17.zip` from the [latest release](../../releases/latest) and
+1. Download `LongshotStereo-v4.2.0-stereo-85-gcf610886a.zip` from the [latest release](../../releases/latest) and
    extract it into a new folder you can write to (not Program Files, and not over an older build).
 2. Run `LongshotStereo\Longshot.exe`. It asks for your dump and builds the game: a few minutes.
 3. It then prepares the shaders once (about 39,000 programs and 39,000 pipelines): about 5 minutes on a fast PC. If it
@@ -80,7 +80,7 @@ Full view on, convergence Auto and the HUD at the screen.
 4. In the launcher window, open the **Stereo 3D** tab, pick your display's mode and press **Play**.
 
 Your saves are in `profile\saves` inside that folder. To bring saves from another build, start this one once, close it,
-and copy `profile\saves` over. Saves from the 4.1 stereo builds work.
+and copy `profile\saves` over. Saves from the 4.1 test builds work.
 
 ## Setting up 3D
 
@@ -102,7 +102,7 @@ restart; the menu offers **Restart Now**).
 | Setting | What it does | Default |
 |---|---|---|
 | **Eye separation** | How deep the picture is: the eyes' separation for distant things, in % of the picture's width (0.5 to 10 %) | 3 % |
-| **Full view** | Shows as much of the world as 2D, at the same size. Off: the picture of earlier builds, a little larger, its edges cut more as the separation grows | On |
+| **Full view** | Shows as much of the world as 2D, at the same size. Off: a slightly larger picture, its edges cut more as the separation grows | On |
 | **Convergence** | The distance that sits at the screen. **Auto** follows Link, slowly and only when he moves away from the screen's depth; in a cutscene, what is at the centre. Or fixed, 0.5 to 50 m | Auto |
 | **Auto convergence trim** | With Auto: its distance nearer or farther, 50 to 200 % | 100 % |
 | **HUD depth** | Where the hearts, buttons, minimap and text sit, from 5 % in front of the screen to 5 % behind | At the screen |
@@ -175,21 +175,27 @@ Tested on an NVIDIA GeForce RTX 3080 with an AMD Ryzen 9 7950X, on Windows.
 
 ## Reporting a bug
 
-Report bugs of this edition [here](../../issues), not to the Longshot team.
+Report bugs of this edition [here](../../issues/new/choose), not to the Longshot team.
 
 - Use the latest release, and look at the existing issues first.
-- Say which CPU, GPU and GPU driver you use, your display and the Stereo 3D mode.
-- Attach `longshot_log.txt`, from the game folder's `diagnostics\logs`, taken right after the problem.
+- **The easy way:** in the game, press F1, then **Gameplay > Bug report**. It makes a folder with both logs, a picture and
+  a `report.txt` whose last line is a link: the link opens the form here with your PC and version filled in, and you
+  drag the folder's files into it. After a crash, **Report manually** in the crash window opens the form
+  and copies the report for you to paste.
+- By hand: say which CPU, GPU and GPU driver you use, your display and the Stereo 3D mode, and attach `longshot_log.txt`
+  from the game folder's `diagnostics\logs`, taken right after the problem.
 - For a picture problem in 3D, say where in the game it happens and, if you can, attach a screenshot in **Side by side
   (full)**.
 
+Nothing is sent on its own: this edition sends no crash reports or statistics to anyone.
+
 ## Building from source
 
-The release's source is this repository at the tag [`v4.2.0-stereo-84`](../../tree/v4.2.0-stereo-84), also in the release
-as `longshot-stereo-6f48dff17.tar.gz`. With official Longshot 4.2's `Longshot.exe`, or the one in the release:
+The release's source is this repository at the tag [`v4.2.0-stereo-85`](../../tree/v4.2.0-stereo-85), also in the release
+as `longshot-stereo-cf610886a.tar.gz`. With official Longshot 4.2's `Longshot.exe`, or the one in the release:
 
 ```
-Longshot.exe from-source --archive "C:\path\to\longshot-stereo-6f48dff17.tar.gz" --out "C:\Games\LongshotStereo" --name v4.2.0-stereo-84-g6f48dff17
+Longshot.exe from-source --archive "C:\path\to\longshot-stereo-cf610886a.tar.gz" --out "C:\Games\LongshotStereo" --name v4.2.0-stereo-85-gcf610886a
 ```
 
 For development, Longshot's own [developer setup](docs/dev/setup.md) applies; the Leia SR module is built by

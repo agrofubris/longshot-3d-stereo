@@ -1,0 +1,90 @@
+name: Game problem
+description: A crash, a 3D picture problem, wrong graphics, low fps or stutter, sound or controls
+title: "Game: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **The fastest way:** in the game, press F1, then **Gameplay → Bug report**. It writes a folder with the answers below, both logs and a picture. Open the link at the end of its `report.txt` (it fills in the first fields) and drag the folder's files in here.
+
+        Use the [latest release](https://github.com/agrofubris/longshot-3d-stereo/releases/latest) and look through the [open issues](https://github.com/agrofubris/longshot-3d-stereo/issues) first. **Never attach game files, keys, saves or converted movies.**
+  - type: input
+    id: version
+    attributes:
+      label: Longshot version
+      description: The first line of `longshot_log.txt`, after `longshot`.
+      placeholder: v4.2.0-stereo-85-g123456789
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of problem
+      options:
+        - 3D picture (one eye wrong, depth wrong, something missing in an eye)
+        - Crash, freeze or black screen
+        - Graphics, in 2D too
+        - Low fps or stutter
+        - Sound
+        - Controls
+        - Install, build or 3D movies
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, what you expected, and the steps to get there. For a picture problem, say whether it is there with Stereo 3D off too.
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where in the game
+      placeholder: Kokiri Forest, walking out of Link's house
+    validations:
+      required: true
+  - type: input
+    id: display
+    attributes:
+      label: Display and Stereo 3D mode
+      placeholder: Passive 3D monitor, Interlaced (reversed)
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: Graphics card and driver version
+      placeholder: RTX 3080, NVIDIA 596.21
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: CPU, RAM and Windows version
+      placeholder: Ryzen 7 7700, 32 GB, Windows 11
+    validations:
+      required: true
+  - type: textarea
+    id: settings
+    attributes:
+      label: Changes from the defaults
+      description: The options you changed, and any overlay, ReShade or injector (test without them first). Leave empty if none.
+  - type: textarea
+    id: log
+    attributes:
+      label: longshot_log.txt
+      description: Drag the file here. It is in the game folder's `diagnostics\logs`; `longshot_log.1.txt` is the run before. Logs hold no game files.
+  - type: textarea
+    id: media
+    attributes:
+      label: Screenshots or video
+      description: For a 3D picture problem, a screenshot in Side by side (full) shows both eyes.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send it
+      options:
+        - label: I'm not attaching game files, keys, saves, the built game or converted movies.
+          required: true

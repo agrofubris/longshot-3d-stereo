@@ -21,8 +21,13 @@ why = "the host logs the map (Sequence_CurrentBanc) the report's place comes fro
 
 [[rule]]
 file = "builder/crates/build-driver/src/bug_report.rs"
-has = ['"https://git.magicbean.dev/MagicBeanDev/Longshot/issues/new?template=.forgejo/ISSUE_TEMPLATE/1-game-problem.yml"']
-why = "the report's link opens the game problem form"
+has = ["use crash::names::{ISSUE_FORM, ISSUES};", '"{ISSUE_FORM}&version={}{}&gpu={}&system={}"']
+why = "the report's link opens the game problem form, the crash window's own"
+
+[[rule]]
+file = "builder/crates/crash/src/names.rs"
+has = ['"https://github.com/agrofubris/longshot-3d-stereo/issues/new?template=game-problem.yml"']
+why = "the form is the stereo edition's, on its own tracker"
 
 # (test_fps_overlay_order: the headless shot path ticks the menu and UI and draws the overlays with the window's mode)
 [[rule]]

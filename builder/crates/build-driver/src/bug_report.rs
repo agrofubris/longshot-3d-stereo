@@ -8,6 +8,7 @@
 //! this run's log), the switches the game was started with (its resolved environment, build_core::game_env: a value
 //! only as [`value_shown`] allows), and the two logs, redacted (crash::redact) and cut to [`LOG_CAP`].
 
+use crash::names::{ISSUE_FORM, ISSUES};
 use crash::redact::Who;
 use std::fs;
 use std::io::{BufRead, Read, Write};
@@ -19,9 +20,6 @@ pub const LOG_CAP: u64 = 10 << 20;
 const LOG_HEAD: u64 = 1 << 20;
 /// The largest picture taken.
 pub const PICTURE_MAX: u64 = 32 << 20;
-const ISSUES: &str = "https://git.magicbean.dev/MagicBeanDev/Longshot/issues/new/choose";
-const FORM: &str =
-    "https://git.magicbean.dev/MagicBeanDev/Longshot/issues/new?template=.forgejo/ISSUE_TEMPLATE/1-game-problem.yml";
 /// The link's longest: a player who is not signed in is sent to the sign-in page, which keeps the address in a
 /// cookie of about 4 KB; 2000 passes it, and every browser and chat program takes it.
 const LINK_MAX: usize = 2000;
@@ -349,11 +347,11 @@ pub fn write(game: &Path, asked: &Asked, picture: Option<&mut fs::File>, here: &
     let gpu = if asked.gpu.is_empty() { "Not known: the game has no Vulkan device." } else { asked.gpu.as_str() };
     // (the link fills in the form's one-line answers and, while the whole link stays within LINK_MAX, the options
     // changed and the switches' names, never a switch's value, which only report.txt has; when they do not fit, the
-    // options and how many switches; else only the counts. Forgejo fills a form's field from the query's field:<id>)
+    // options and how many switches; else only the counts. GitHub fills a form's field from the query's key of its id)
     let mut link = format!(
-        "{FORM}&field:version={}{}&field:gpu={}&field:system={}",
+        "{ISSUE_FORM}&version={}{}&gpu={}&system={}",
         url_part(&asked.version),
-        if now.map.is_empty() { String::new() } else { format!("&field:where={}", url_part(&now.map)) },
+        if now.map.is_empty() { String::new() } else { format!("&where={}", url_part(&now.map)) },
         url_part(gpu),
         url_part(&here.system)
     );
@@ -378,7 +376,7 @@ pub fn write(game: &Path, asked: &Asked, picture: Option<&mut fs::File>, here: &
             count(&sw)
         ),
     ] {
-        let part = format!("&field:settings={}", url_part(&s));
+        let part = format!("&settings={}", url_part(&s));
         if link.len() + part.len() <= LINK_MAX {
             link += &part;
             break;
@@ -485,7 +483,8 @@ mod tests {
             "longshot_log.1.txt: the run before's log (longshot v3.0.9)",
             "The run before's first sign of trouble: [hos Main] FATAL: lost",
             "picture.png: the game's picture",
-            "field:where=Kokiri%20Forest",
+            "To send it: open https://github.com/agrofubris/longshot-3d-stereo/issues/new/choose and",
+            "https://github.com/agrofubris/longshot-3d-stereo/issues/new?template=game-problem.yml&version=v3.1.0&where=Kokiri%20Forest&gpu=",
         ] {
             assert!(text.contains(want), "{want:?} not in\n{text}");
         }

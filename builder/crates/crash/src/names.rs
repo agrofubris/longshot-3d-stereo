@@ -2,11 +2,11 @@
 //! where reports go and whether they are offered, the server's answer, the issue form's link, the box after Report.
 //! Ported from host/hos_crash_dialog.h.
 
-/// The game-problem form, as the Insert menu's Bug report links it (gpu/vk/vk_bug_report.cpp kForm).
-pub const ISSUE_FORM: &str =
-    "https://git.magicbean.dev/MagicBeanDev/Longshot/issues/new?template=.forgejo/ISSUE_TEMPLATE/1-game-problem.yml";
+/// The game-problem form (.github/ISSUE_TEMPLATE/game-problem.yml), as the Insert menu's Bug report links it: the stereo
+/// edition's own tracker, never the Longshot team's.
+pub const ISSUE_FORM: &str = "https://github.com/agrofubris/longshot-3d-stereo/issues/new?template=game-problem.yml";
 /// The issue chooser.
-pub const ISSUES: &str = "https://git.magicbean.dev/MagicBeanDev/Longshot/issues/new/choose";
+pub const ISSUES: &str = "https://github.com/agrofubris/longshot-3d-stereo/issues/new/choose";
 /// The longest link the sign-in page's redirect keeps.
 pub const LINK_MAX: usize = 2000;
 
@@ -191,27 +191,24 @@ pub struct IssueFields<'a> {
     pub system: &'a str,
     /// What happened.
     pub what: &'a str,
-    /// The channel.
-    pub track: &'a str,
     /// Where in the game.
     pub where_: &'a str,
     /// The settings changed.
     pub settings: &'a str,
 }
 
-/// The game-problem form with its fields filled in, each only while the whole link stays within [`LINK_MAX`]. Never
-/// the report itself: the player pastes that.
+/// The game-problem form with its fields filled in (GitHub takes a field's id as the query's key), each only while the
+/// whole link stays within [`LINK_MAX`]. Never the report itself: the player pastes that.
 pub fn issue_url(f: &IssueFields) -> String {
     let parts = [
-        ("&field:version=", f.version),
-        ("&field:track=", f.track),
-        ("&field:kind=", "Crash, freeze or black screen"),
-        ("&field:gpu=", f.gpu),
-        ("&field:system=", f.system),
+        ("&version=", f.version),
+        ("&kind=", "Crash, freeze or black screen"),
+        ("&gpu=", f.gpu),
+        ("&system=", f.system),
         ("&title=", f.title),
-        ("&field:where=", f.where_),
-        ("&field:what=", f.what),
-        ("&field:settings=", f.settings),
+        ("&where=", f.where_),
+        ("&what=", f.what),
+        ("&settings=", f.settings),
     ];
     let mut out = ISSUE_FORM.to_string();
     for (key, value) in parts {

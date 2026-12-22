@@ -1,5 +1,9 @@
 # Reporting and contributing
 
+> **This is the stereo 3D edition.** Its bugs go to [its own issues](https://github.com/agrofubris/longshot-3d-stereo/issues/new/choose),
+> where its Bug report and crash window links lead, not to the Longshot team. It sends no reports or statistics to
+> anyone. The rest of this page is Longshot's own, for official Longshot.
+
 ## Not sure it's a bug?
 
 [Ask on Discord](https://discord.gg/magicbean) first: the team and other players are there, and someone may know the
