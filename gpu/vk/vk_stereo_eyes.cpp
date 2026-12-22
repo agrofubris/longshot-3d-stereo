@@ -4183,18 +4183,37 @@ static float bubble_depth(const float* ui_uv, StereoBox* group_out) {
 }
 
 StereoHudXform stereo_eyes_hud_xform(const Texture* color0, uint32_t width, uint32_t height,
-                                     const float* ui_uv) {
+                                     const float* ui_uv, const float* far_uv) {
     StereoHudXform xf{};
     if (!stereo_eyes_hud_candidate(color0) || !width || !height) return xf;
     const auto& imgs = stereo_eye_right ? right_images : graphics_images;
     HudSample samples[32];
     int n = 0;
     for (const NotedImage& m : imgs)
-        if (m.t && !m.written && n < 32) samples[n++] = {(uint64_t)m.t->width * m.t->height, twin_of(m.t) != nullptr};
+        if (m.t && !m.written && n < 32)
+            samples[n++] = {(uint64_t)m.t->width * m.t->height, twin_of(m.t) != nullptr,
+                            stereo_picture_shaped(m.t->width, m.t->height, color0->width, color0->height)};
+    if (!ui_uv && far_uv && !hud_late && stereo_hud_rooms(samples, n, (uint64_t)color0->width * color0->height)) ui_uv = far_uv;
     if (!stereo_hud_moves(samples, n, (uint64_t)color0->width * color0->height, ui_uv, hud_late)) {
         if (stereo_eye_right) st_period_flat += n == 0;
+        // (HOS_STEREO_BUBBLE_TRACE=1: a draw left at the screen, X, its box if it has one and what it samples; e: an eye image)
+        static const bool left_trace = env_on("HOS_STEREO_BUBBLE_TRACE");
+        static std::atomic<int> left_lines{0};
+        if (left_trace && stereo_eye_right && n && left_lines.fetch_add(1, std::memory_order_relaxed) < 20000) {
+            char of[160];
+            int at = 0;
+            for (const NotedImage& m : imgs)
+                if (m.t && !m.written && at < 120)
+                    at += snprintf(of + at, sizeof of - (size_t)at, " %ux%u%s", m.t->width, m.t->height, twin_of(m.t) ? "e" : "");
+            const float* b = ui_uv;
+            logf("vk: stereo: bubble trace frame %llu X %s[%.3f..%.3f, %.3f..%.3f]%s", (unsigned long long)cur_frame, b ? "" : "no box ",
+                 b ? b[0] : 0.0f, b ? b[2] : 0.0f, b ? b[1] : 0.0f, b ? b[3] : 0.0f, of);
+        }
         return xf;   // (flat overlays and world copy keep full target so both cropped eye windows stay 100% covered)
     }
+    // (the minimap's rooms: the HUD's depth, as the map's other panes, and none of the play's rules: a large dungeon's pane is as
+    // large as a dialogue box's or a title card's, and stands where theirs do as Link moves over the map)
+    const bool rooms = !hud_late && ui_uv && stereo_hud_rooms(samples, n, (uint64_t)color0->width * color0->height);
     const int32_t shift = std::clamp(window_shift_pixels(width), 0, (int32_t)width - 1);
     const int32_t vcrop = shift ? std::min<int32_t>((int32_t)((uint64_t)shift * height / (2u * width)), (int32_t)(height / 2u) - 1) : 0;
     xf.sx = (float)(width - (uint32_t)shift) / (float)width;
@@ -4271,7 +4290,10 @@ StereoHudXform stereo_eyes_hud_xform(const Texture* color0, uint32_t width, uint
         }
         return pct;
     };
-    if (stereo_eye_right) {
+    if (stereo_eye_right && rooms) {
+        xf.ox = (float)window_start_pixels(width) + (float)stereo_hud_pixels(hud_percent(), width) * xf.sx;
+        st_hud += (shift != 0 || xf.ox != 0.0f);
+    } else if (stereo_eye_right) {
         float eff_hud = hud_percent();
         // (HOS_STEREO_BUBBLE_TRACE=1: each right-eye pane off the corners and the bottom band, and every bubble's, every
         // frame: its box, the bubble's frame and depth, and the shift; U for a pane with no box. For the speech bubbles' depth, 2026-12-07)
@@ -4353,9 +4375,9 @@ StereoHudXform stereo_eyes_hud_xform(const Texture* color0, uint32_t width, uint
         st_hud += (shift != 0 || xf.ox != 0.0f);
     } else {
         xf.ox = (float)shift;
-        if (ui_uv && !hud_late) bubble_note_left(ui_uv);
+        if (ui_uv && !hud_late && !rooms) bubble_note_left(ui_uv);
         const StereoBox box = ui_uv ? StereoBox{ui_uv[0], ui_uv[1], ui_uv[2], ui_uv[3]} : StereoBox{};
-        if (ui_uv && !hud_late) {
+        if (ui_uv && !hud_late && !rooms) {
             // (the panel as the last frame left it, whole: its tab, its choices and the hints beside it may be drawn before it, and
             // a choice's letters and button touch the choice alone. The band's panes apart from it stay where they are; so does a speech bubble, over its speaker)
             static uint64_t left_frame = 0;

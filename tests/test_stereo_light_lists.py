@@ -325,7 +325,10 @@ int main(int argc, char** argv) {
     CHECK(stereo_light_heads(4, 0x2d900, 0xb640, 0x140000, 0x980000) == 0xb6400);   // (the game's)
     CHECK(!stereo_light_heads(4, 0x2d900, 0xb640, 0x140000, 0xb6400 + 0x500000 - 4) && stereo_light_heads(4, 0x2d900, 0xb640, 0x140000, 0xb6400 + 0x500000));
     CHECK(!stereo_light_heads(0, 0, 0, 0x140000, 0x980000) && !stereo_light_heads(4, 0x2d900, 0xb640, 0, 0x980000));
-    CHECK(!stereo_light_heads(4, 0x40004, 0x10001, 0x100, 0x980000) && !stereo_light_heads(4, 0x2d900, 0xb641, 0x140000, 0x980000));
+    // (a zoomed camera's, Ruto's scene in Jabu-Jabu, run jabu-ruto-7: up to 154368 cells in the same buffer; and as many as it holds)
+    for (const uint32_t cells : {72576u, 150912u, 154368u, 294912u}) CHECK(stereo_light_heads(4, 4 * cells, cells, 0x140000, 0x980000) == 16ull * cells);
+    CHECK(STEREO_LIGHT_HEADS_MAX >= 0x980000 - 4ull * 0x140000);
+    CHECK(!stereo_light_heads(4, 0x140004, 0x50001, 0x100, 0x2000000) && !stereo_light_heads(4, 0x2d900, 0xb641, 0x140000, 0x980000));
     CHECK(!stereo_light_heads(4, 4, 0x40000001, 0x100, 0x980000));   // (a product past 32 bits)
     // and the next frame is whole again
     dispatch();

@@ -207,6 +207,7 @@ static inline float stereo_card_percent(StereoCardLock *c, float now) {
 #define STEREO_BAND_TOP 0.72f
 #define STEREO_PANEL_W 0.30f
 #define STEREO_PANEL_H 0.08f
+#define STEREO_PANEL_MAX_H 0.50f   /* (a large dungeon's map paper is 1.33 tall, the panel 0.23) */
 /* A dialogue panel is horizontally centred in the bottom band (e.g. [0.23..0.78], uc ~ 0.50); an off-centre area banner
    ("GREAT DEKU TREE" at [0.046..0.383], uc ~ 0.21) or the minimap's scrolling parchment (uc ~ 0.81) is not a panel */
 #define STEREO_PANEL_CENTER 0.15f
@@ -233,7 +234,7 @@ static inline int stereo_minimap_pane(StereoBox b) {
 static inline int stereo_panel_pane(StereoBox b) {
     return 0.5f * (b.v0 + b.v1) >= STEREO_BAND_TOP &&
            fabsf(0.5f * (b.u0 + b.u1) - 0.5f) <= STEREO_PANEL_CENTER &&
-           b.u1 - b.u0 >= STEREO_PANEL_W && b.v1 - b.v0 >= STEREO_PANEL_H &&
+           b.u1 - b.u0 >= STEREO_PANEL_W && b.v1 - b.v0 >= STEREO_PANEL_H && b.v1 - b.v0 <= STEREO_PANEL_MAX_H &&
            !stereo_card_pane(b);
 }
 
@@ -623,9 +624,24 @@ static inline float stereo_float_step(float pct, float target, int *moving) {
 #define STEREO_RETICLE_PCT_MIN (-12.0f)
 #define STEREO_RETICLE_PCT_MAX 12.0f
 
+/* The Boomerang's crosshair: four thin arms on the axes round an empty middle, each mirrored by the one across, 0.08 of the
+   width and 0.14 of the height from it (run jabu-boom-2: [0.409..0.434, 0.489..0.511] and the like; they open and close by
+   0.01). Too far out for the prongs above, and too far apart to touch: told by the four together, and they alone are of it
+   (masterotaku, 2026-12-22: it stayed at the screen) */
+#define STEREO_CROSS_LONG_U 0.040f
+#define STEREO_CROSS_LONG_V 0.070f
+#define STEREO_CROSS_NEAR_U 0.015f
+#define STEREO_CROSS_NEAR_V 0.025f
+#define STEREO_CROSS_FAR_U 0.140f
+#define STEREO_CROSS_FAR_V 0.240f
+#define STEREO_CROSS_MIRROR 0.004f
+#define STEREO_CROSS_STEP 0.010f   /* (how far an arm may be from where the cluster has it) */
+
 typedef struct StereoReticleCluster {
     int active;
     StereoBox box;
+    int cross;          /* (the four arms found) */
+    StereoBox arm[4];   /* (left, right, top, bottom) */
 } StereoReticleCluster;
 
 static inline int stereo_reticle_small(StereoBox b) {
@@ -642,11 +658,41 @@ static inline int stereo_reticle_centre_pane(StereoBox b) {
            fabsf(0.5f * (b.v0 + b.v1) - 0.5f) <= STEREO_RETICLE_CENTRE_V;
 }
 
+/* Which arm of a cross a pane may be: 0 left, 1 right, 2 top, 3 bottom; -1 none */
+static inline int stereo_cross_arm(StereoBox b) {
+    const float du = 0.5f * (b.u0 + b.u1) - 0.5f, dv = 0.5f * (b.v0 + b.v1) - 0.5f;
+    if (b.u1 - b.u0 <= 0.002f || b.u1 - b.u0 > STEREO_CROSS_LONG_U || b.v1 - b.v0 <= 0.002f || b.v1 - b.v0 > STEREO_CROSS_LONG_V) return -1;
+    if (fabsf(dv) <= STEREO_CROSS_MIRROR && fabsf(du) >= STEREO_CROSS_NEAR_U && fabsf(du) <= STEREO_CROSS_FAR_U) return du < 0.0f ? 0 : 1;
+    if (fabsf(du) <= STEREO_CROSS_MIRROR && fabsf(dv) >= STEREO_CROSS_NEAR_V && fabsf(dv) <= STEREO_CROSS_FAR_V) return dv < 0.0f ? 2 : 3;
+    return -1;
+}
+
+static inline int stereo_cross_mirrored(StereoBox a, StereoBox b) {   /* (through the picture's middle) */
+    return fabsf(a.u0 + b.u1 - 1.0f) <= STEREO_CROSS_MIRROR && fabsf(a.u1 + b.u0 - 1.0f) <= STEREO_CROSS_MIRROR &&
+           fabsf(a.v0 + b.v1 - 1.0f) <= STEREO_CROSS_MIRROR && fabsf(a.v1 + b.v0 - 1.0f) <= STEREO_CROSS_MIRROR;
+}
+
+/* The four arms among a frame's panes (each may be drawn more than once), 0 when one is missing */
+static inline int stereo_cross_find(const StereoBox *boxes, int n, StereoBox arm[4]) {
+    for (int axis = 0; axis < 4; axis += 2) {
+        int found = 0;
+        for (int i = 0; i < n && !found; i++) {
+            if (stereo_cross_arm(boxes[i]) != axis) continue;
+            for (int j = 0; j < n && !found; j++)
+                if (stereo_cross_arm(boxes[j]) == axis + 1 && stereo_cross_mirrored(boxes[i], boxes[j]))
+                    arm[axis] = boxes[i], arm[axis + 1] = boxes[j], found = 1;
+        }
+        if (!found) return 0;
+    }
+    return 1;
+}
+
 /* Seed the reticle cluster from all left-eye UI panes of the frame (order-independent, so ammo counters drawn before
    the prongs and centre dot join the same depth). Handles both a centre-dot/ring reticle and a split-prong reticle
    with an empty centre. */
 static inline StereoReticleCluster stereo_reticle_seed(const StereoBox *boxes, int n) {
-    StereoReticleCluster r = {0, {0, 0, 0, 0}};
+    StereoReticleCluster r = {0, {0, 0, 0, 0}, 0, {{0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}, {0, 0, 0, 0}}};
+    r.cross = stereo_cross_find(boxes, n, r.arm);
     for (int i = 0; i < n; i++) {
         if (stereo_reticle_centre_pane(boxes[i])) {
             r.box = r.active ? stereo_box_union(r.box, boxes[i]) : boxes[i];
@@ -675,7 +721,7 @@ static inline StereoReticleCluster stereo_reticle_seed(const StereoBox *boxes, i
             r.box = u;
         }
     }
-    if (!r.active) return r;
+    if (!r.active) return r.active = r.cross, r;   /* (a cross alone: no cluster to grow, its box empty) */
     for (int pass = 0; pass < 6; pass++) {
         int grew = 0;
         for (int i = 0; i < n; i++) {
@@ -696,7 +742,10 @@ static inline StereoReticleCluster stereo_reticle_seed(const StereoBox *boxes, i
 }
 
 static inline int stereo_reticle_member(const StereoReticleCluster *r, StereoBox b) {
-    if (!r || !r->active || !stereo_reticle_small(b)) return 0;
+    if (!r || !r->active) return 0;
+    const int arm = r->cross ? stereo_cross_arm(b) : -1;   /* (not where it was to the hair: the arms move, and the frame before's are asked too) */
+    if (arm >= 0 && stereo_box_touch(b, r->arm[arm], STEREO_CROSS_STEP)) return 1;
+    if (!(r->box.u1 > r->box.u0) || !stereo_reticle_small(b)) return 0;
     return stereo_box_inside(b, r->box, 1e-4f) || stereo_box_touch(b, r->box, STEREO_RETICLE_TOUCH);
 }
 

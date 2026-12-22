@@ -574,6 +574,20 @@ int main() {
         assert(stereo_hud_moves(rooms, 1, pic, corner) && stereo_hud_moves(world, 1, pic, strip));
         assert(!stereo_hud_moves(rooms, 1, pic) && !stereo_hud_moves(world, 1, pic, whole));
         assert(!stereo_hud_moves(nullptr, 0, pic, corner));                         // (nothing sampled: still at the screen)
+        // (a larger dungeon's rooms: Jabu-Jabu's pane, more than half the picture each way, run jabu-map-3; one over the
+        // whole picture, a map larger still. Their image is no picture's shape: it moves wherever its pane is. The world's
+        // copy, the picture's shape, stays by the rule above; with no pane known, and in a menu, both stay)
+        const HudSample map_rooms[] = {{2000 * 2000, true, false}, {64 * 64, false}};
+        const float jabu[4] = {0.627f, 0.193f, 1.168f, 1.156f}, huge[4] = {-0.3f, -0.6f, 1.3f, 1.6f};
+        const float letterbox[4] = {0.0f, 0.1f, 1.0f, 0.9f};
+        assert(stereo_hud_moves(map_rooms, 2, pic, jabu) && stereo_hud_moves(map_rooms, 2, pic, huge));
+        assert(!stereo_hud_moves(world, 1, pic, jabu) && !stereo_hud_moves(world, 1, pic, letterbox));
+        assert(!stereo_hud_moves(map_rooms, 2, pic) && !stereo_hud_moves(map_rooms, 2, pic, huge, true));
+        assert(stereo_hud_rooms(map_rooms, 2, pic) && !stereo_hud_rooms(world, 1, pic) && !stereo_hud_rooms(half, 2, pic));
+        assert(!stereo_hud_rooms(icon3d, 2, pic) && !stereo_hud_rooms(nullptr, 0, pic));
+        assert(stereo_picture_shaped(1920, 1080, 1920, 1080) && stereo_picture_shaped(960, 540, 1920, 1080));
+        assert(stereo_picture_shaped(1920, 1088, 1920, 1080) && stereo_picture_shaped(3440, 1440, 2580, 1080));
+        assert(!stereo_picture_shaped(2000, 2000, 1920, 1080) && !stereo_picture_shaped(1920, 1080, 2580, 1080));
         // (a menu's frame, no gameplay upscale, run menu-conv-1: every pane short of the whole picture moves, its own 2D
         // pieces drawn into eye images (the Items page's grid, 1120 x 1333) and its fills sampling nothing; a pane over
         // the whole picture and a draw with no pane keep the rule: the blurred picture behind the menu keeps its depth)
@@ -607,6 +621,13 @@ int main() {
         pane[7] = 0.0f;
         pane[28] = 10000.0f; pane[29] = 10000.0f;
         assert(!stereo_ui2d_pane_box(c1, pane, uv));
+        // a very large dungeon's rooms, Link at one end of it: past the limits, but within the rooms' own; not one off the picture
+        pane[0] = pane[5] = 1.0f; pane[3] = 3000.0f; pane[7] = -867.0f;
+        pane[28] = 4000.0f; pane[29] = 4000.0f;
+        assert(!stereo_ui2d_pane_box(c1, pane, uv) && stereo_ui2d_pane_box(c1, pane, uv, stereo_pane_far));
+        assert(near_eq(uv[0], 0.7604f, 2e-3f) && near_eq(uv[2], 1.8021f, 2e-3f));
+        pane[3] = 4000.0f;
+        assert(!stereo_ui2d_pane_box(c1, pane, uv, stereo_pane_far));
     }
     // HUD background-capture blit source transform (Deku Tree minimap #956 400x400 capture from 1920x1080 #2):
     // partial sub-rectangle maps through the eye's (ox, oy, sx, sy) and clamps; full-screen copies are untouched
@@ -727,6 +748,14 @@ def source_checks():
     # (the world's copy into the presented picture samples a large eye image, and a flat overlay samples nothing: both stay;
     # the images it samples, not those it writes, by stereo_hud_moves)
     assert "if (m.t && !m.written && n < 32) samples[n++] = {(uint64_t)m.t->width * m.t->height, twin_of(m.t) != nullptr};" in eyes
+    # (the rooms of a dungeon's minimap: told by their image's shape, at the HUD's depth, and no pane of the bubbles', the
+    # cards' or the dialogue panels' bookkeeping: Jabu-Jabu's is as large as a dialogue box and may be centred as one)
+    xform = eyes[eyes.index("StereoHudXform stereo_eyes_hud_xform("):]
+    xform = xform[:xform.index("\n}\n")]
+    assert "samples[n++] = {(uint64_t)m.t->width * m.t->height, twin_of(m.t) != nullptr,\n                            stereo_picture_shaped(m.t->width, m.t->height, color0->width, color0->height)};" in xform
+    assert "const bool rooms = !hud_late && ui_uv && stereo_hud_rooms(samples, n, (uint64_t)color0->width * color0->height);" in xform
+    assert xform.index("if (stereo_eye_right && rooms) {") < xform.index("} else if (stereo_eye_right) {") < xform.index("bubble_depth(ui_uv")
+    assert "if (ui_uv && !hud_late && !rooms) bubble_note_left(ui_uv);" in xform and "if (ui_uv && !hud_late && !rooms) {" in xform
     assert "if (!stereo_hud_moves(samples, n, (uint64_t)color0->width * color0->height)) {" in eyes
     # (a large eye image placed in a part of the screen, the minimap's rooms, moves: the pane's box decides)
     assert "if (!stereo_hud_moves(samples, n, (uint64_t)color0->width * color0->height, ui_uv, hud_late)) {" in eyes
@@ -753,6 +782,11 @@ def source_checks():
     assert "reads_pane |= st.nvn_stage == 0 && (st.info.constant_buffer_mask >> (3 + 1) & 1u);" in draw
     assert "if (reads_pane && u1.addr && u1.size == 0x90 && pane_buffer.addr && pane_buffer.size >= 0x78) {" in draw
     assert "if (okp) have_uv = stereo_ui2d_pane_box(c1, pane, ui_uv);" in draw
+    # (a pane past the limits: its box for the minimap's rooms alone)
+    assert "if (okp && !have_uv) far_uv = stereo_ui2d_pane_box(c1, pane, ui_uv, stereo_pane_far);" in draw
+    assert "have_uv ? ui_uv : nullptr, far_uv ? ui_uv : nullptr);" in draw
+    far = "if (!ui_uv && far_uv && !hud_late && stereo_hud_rooms(samples, n, (uint64_t)color0->width * color0->height)) ui_uv = far_uv;"
+    assert eyes.count("far_uv") == 3 and far in eyes and eyes.index(far) < eyes.index("(uint64_t)color0->width * color0->height, ui_uv, hud_late)) {")
     # (symmetric stereo-window crop + per-eye HUD viewport mapping)
     assert "StereoHudXform stereo_eyes_hud_xform(" in eyes
     assert "if (!dump_on() && !hud_xf.active && " in draw and "if (hud_xf.active) cb.dyn_fast.on = false;" in draw

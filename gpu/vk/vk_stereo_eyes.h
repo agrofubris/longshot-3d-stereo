@@ -291,6 +291,7 @@ bool stereo_eyes_hud_note(uint64_t key, int px, bool camera);
 int stereo_eyes_hud_shift(const Texture* color0, uint32_t width);
 /// Per-eye HUD viewport transform matching the symmetric stereo-window crop in stereo_eyes_pack (keeps HUD 1:1 unclipped).
 /// ui_uv: optional screen-space [u0, v0, u1, v1] in [0..1] of the UI pane's vertices (for subtitle-band clearance & NPC text globes)
+/// far_uv: the box of a pane too far past the picture to have a ui_uv; taken for the minimap's rooms only (stereo_hud_rooms)
 struct StereoHudXform {
     float sx = 1.0f, sy = 1.0f, ox = 0.0f, oy = 0.0f;
     bool active = false;
@@ -298,7 +299,7 @@ struct StereoHudXform {
     int32_t again_from = 0;   // (the first column of the target that second draw may write)
 };
 StereoHudXform stereo_eyes_hud_xform(const Texture* color0, uint32_t width, uint32_t height,
-                                     const float* ui_uv = nullptr);
+                                     const float* ui_uv = nullptr, const float* far_uv = nullptr);
 /// (HOS_STEREO_MENU_FIT, stereo_menu.h) Whether a draw into color0 may be the pause menu's copy of its picture, to draw a 3D model
 /// on: such a draw's descriptors are built again, so stereo_eyes_menu_xform knows what it samples
 bool stereo_eyes_menu_candidate(const Texture* color0);

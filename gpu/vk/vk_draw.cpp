@@ -11078,7 +11078,7 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
     if (stereo_eyes_frame() && at.n) stereo_eyes_hud_late_mark(at.color[0]);   // (a menu's frame, no gameplay upscale: its first draw on the picture marks it)
     if (stereo_eyes_frame() && at.n && stereo_eyes_hud_candidate(at.color[0])) {
         float ui_uv[4] = {};
-        bool have_uv = false;
+        bool have_uv = false, far_uv = false;
         const nvn_p_bind_buf& u1 = s.ubo[0][1];
         // The pane shader's ssbo0 reads c0+0x170, vertex slot 6 in the driver bank (vk_bank.cpp).
         const nvn_p_bind_buf& pane_buffer = s.ssbo[0][6];
@@ -11097,12 +11097,13 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
                 else if (host && host->gpu_read && host->gpu_read(pane_buffer.addr, pane, sizeof pane)) okp = true;
             }
             if (okp) have_uv = stereo_ui2d_pane_box(c1, pane, ui_uv);
+            if (okp && !have_uv) far_uv = stereo_ui2d_pane_box(c1, pane, ui_uv, stereo_pane_far);
         }
         StereoHudXform menu_xf{};
         if (stereo_eyes_menu_xform(at.color[0], have_uv ? ui_uv : nullptr, &menu_xf)) {   // (the pause menu's 3D picture, or the one behind it)
             hud_xf = menu_xf;
         } else {
-            const StereoHudXform xf = stereo_eyes_hud_xform(at.color[0], at.width, at.height, have_uv ? ui_uv : nullptr);
+            const StereoHudXform xf = stereo_eyes_hud_xform(at.color[0], at.width, at.height, have_uv ? ui_uv : nullptr, far_uv ? ui_uv : nullptr);
             if (xf.active && !stereo_eyes_hud_note(p.key, (int)std::lround(xf.ox), reads_picture_camera(s, p)))
                 hud_xf = xf;
         }
@@ -24038,6 +24039,17 @@ void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t
             const uint64_t heads = stereo_light_heads(stage_cbuf_word(s, cst, 3, STEREO_LIGHT_CELL_WORDS_AT), stage_cbuf_word(s, cst, 3, STEREO_LIGHT_LISTS_AT),
                                                       stage_cbuf_word(s, cst, 3, STEREO_LIGHT_CELLS_AT), list_words, gsize);
             const uint64_t lists_end = heads + 4ull * list_words;
+            if (!heads && light_lists_on()) {   // (each layout refused, once: its words)
+                static uint32_t last[4];
+                static int told_layout;
+                const uint32_t now[4] = {stage_cbuf_word(s, cst, 3, STEREO_LIGHT_CELL_WORDS_AT), stage_cbuf_word(s, cst, 3, STEREO_LIGHT_LISTS_AT),
+                                         stage_cbuf_word(s, cst, 3, STEREO_LIGHT_CELLS_AT), list_words};
+                if (std::memcmp(last, now, sizeof now) != 0 && told_layout++ < 8) {
+                    std::memcpy(last, now, sizeof now);
+                    logf("vk: stereo: a light grid's layout not taken: %u words a cell, lists at word %u, %u cells, room for %u words, buffer %#llx (frame %llu)",
+                         now[0], now[1], now[2], now[3], (unsigned long long)gsize, (unsigned long long)texture_frame_no());
+                }
+            }
             const uint64_t caddr = stage_cbuf_word(s, cst, 0, STEREO_LIGHT_COUNTER_SLOT) |
                                    ((uint64_t)stage_cbuf_word(s, cst, 0, STEREO_LIGHT_COUNTER_SLOT + 4) << 32);
             const BufferRef grid = gpu_buffer_bind(gaddr, gsize, false), counter = caddr ? gpu_buffer_bind(caddr, 64, false) : BufferRef{};

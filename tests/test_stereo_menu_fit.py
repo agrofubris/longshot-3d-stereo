@@ -106,7 +106,7 @@ Map draw(const Texture& into, std::vector<const Texture*> samples, const float* 
     notes.push_back({&into, true});   // (what it writes is noted too)
     StereoHudXform xf{};
     if (stereo_eyes_hud_candidate(&into)) {
-        if (!stereo_eyes_menu_xform(&into, box, &xf)) xf = stereo_eyes_hud_xform(&into, into.width, into.height, box);
+        if (!stereo_eyes_menu_xform(&into, box, &xf)) xf = stereo_eyes_hud_xform(&into, into.width, into.height, box, nullptr);
     } else if (stereo_eyes_menu_candidate(&into)) {
         stereo_eyes_menu_xform(&into, nullptr, &xf);
     }
@@ -283,7 +283,7 @@ def source_checks(eyes, draw):
     dyn = block(draw, "void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, VkPrimitiveTopology topo, bool mesh, const Program& p) {")
     marks = ["menu_again = 0.0f;", "stereo_eyes_hud_late_mark(at.color[0]);", "stereo_eyes_hud_candidate(at.color[0])) {",
              "if (stereo_eyes_menu_xform(at.color[0], have_uv ? ui_uv : nullptr, &menu_xf)) {", "hud_xf = menu_xf;",
-             "} else {", "stereo_eyes_hud_xform(at.color[0], at.width, at.height, have_uv ? ui_uv : nullptr);",
+             "} else {", "stereo_eyes_hud_xform(at.color[0], at.width, at.height, have_uv ? ui_uv : nullptr, far_uv ? ui_uv : nullptr);",
              "} else if (stereo_eyes_frame() && at.n && stereo_eyes_menu_candidate(at.color[0])) {",
              "stereo_eyes_menu_xform(at.color[0], nullptr, &hud_xf);", "if (!dump_on() && !hud_xf.active &&",
              "menu_again = hud_xf.again, menu_again_from = std::clamp(hud_xf.again_from, 0, (int32_t)at.width);"]

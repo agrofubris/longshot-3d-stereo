@@ -61,7 +61,7 @@ def check_source():
                  "            eff_hud = 0.0f;\n            bubble_kind = 'P';\n        } else if (z > 0.0f) {",
                  "} else if (z > 0.0f) {\n            eff_hud = stereo_bubble_percent(stereo_packed_k(eye_k(), !camera_in_projection()), conv_frame, z);",
                  "} else if (card_on && !(ui_uv && 0.5f * (ui_uv[1] + ui_uv[3]) < 0.72f && hud_pane_compact(ui_uv))) {",
-                 "xf.ox = (float)shift;\n        if (ui_uv && !hud_late) bubble_note_left(ui_uv);",
+                 "xf.ox = (float)shift;\n        if (ui_uv && !hud_late && !rooms) bubble_note_left(ui_uv);",
                  "const bool panel_on = stereo_panel_note(&panel, cur_frame, hud_pane) != 0;",
                  "if (!hud_late && (panel_seed_frame != cur_frame || panel_seed_n != n)) {",
                  "stereo_panel_seed(&panel, cur_frame, bubbles.boxes, n);",
@@ -303,6 +303,9 @@ int main() {
           "the minimap's parchment paper was not recognised as a minimap pane");
     CHECK(!stereo_panel_pane(map_paper) && !stereo_panel_pane(map_paper_1x),
           "the minimap's parchment paper was taken for a dialogue panel");
+    // (a larger dungeon's paper, Jabu-Jabu's 1.33 of the picture's height, run jabu-map-1, and moved to the panel's place)
+    const StereoBox jabu_paper = {0.522f, 0.007f, 1.272f, 1.341f}, jabu_moved = {0.130f, 0.120f, 0.880f, 1.454f};
+    CHECK(!stereo_panel_pane(jabu_paper) && !stereo_panel_pane(jabu_moved), "a large map's paper was taken for a dialogue panel");
     CHECK(!stereo_card_pane(map_paper) && !stereo_card_pane(map_paper_1x),
           "the minimap's parchment paper was taken for a title card");
     // (dialogue choices stacked above the grey panel: Choice 1 sits above Choice 2, above STEREO_BAND_TOP and not directly
@@ -390,6 +393,43 @@ int main() {
               stereo_reticle_member(&sr, sp_t) && stereo_reticle_member(&sr, sp_b) &&
               stereo_reticle_member(&sr, sp_ammo) && !stereo_reticle_member(&sr, heart),
               "split-prong reticle or its ammo counter failed");
+        // The Boomerang's: four arms round an empty middle, further out than the prongs above, drawn twice (a shadow, the
+        // arm), run jabu-boom-2: as it opens, and settled
+        const StereoBox boom[2][4] = {{{0.403f, 0.489f, 0.428f, 0.511f}, {0.572f, 0.489f, 0.597f, 0.511f}, {0.494f, 0.328f, 0.506f, 0.372f}, {0.494f, 0.628f, 0.506f, 0.672f}},
+                                      {{0.409f, 0.489f, 0.434f, 0.511f}, {0.566f, 0.489f, 0.591f, 0.511f}, {0.494f, 0.338f, 0.506f, 0.383f}, {0.494f, 0.617f, 0.506f, 0.662f}}};
+        const StereoBox name_card = {0.45f, 0.42f, 0.55f, 0.46f};   // (a pane inside the cross, not of it)
+        for (const auto &a : boom) {
+            const StereoBox boom_frame[12] = {heart, a[0], a[0], a[2], a[2], map_frame, a[3], a[3], a[1], a[1], name_card, shoot_prompt};
+            const StereoReticleCluster br = stereo_reticle_seed(boom_frame, 12);
+            CHECK(br.active, "the Boomerang's crosshair was not detected");
+            for (const StereoBox &arm : a) CHECK(stereo_reticle_member(&br, arm), "an arm of the Boomerang's crosshair left out");
+            CHECK(!stereo_reticle_member(&br, heart) && !stereo_reticle_member(&br, shoot_prompt) && !stereo_reticle_member(&br, map_frame) &&
+                  !stereo_reticle_member(&br, name_card), "a pane not of the Boomerang's crosshair taken with it");
+            // (the frame before's crosshair answers for this one's arms, opening or closing: aim_pane)
+            for (int i = 0; i < 4; i++)
+                CHECK(stereo_reticle_member(&br, boom[0][i]) && stereo_reticle_member(&br, boom[1][i]), "an arm lost as the crosshair opens or closes");
+            // three arms, or one off its mirrored place: no crosshair
+            for (int out = 0; out < 4; out++) {
+                StereoBox some[4] = {a[0], a[1], a[2], a[3]};
+                some[out] = heart;
+                CHECK(!stereo_reticle_seed(some, 4).active, "three arms taken as a crosshair");
+                some[out] = {a[out].u0 + 0.02f, a[out].v0 + 0.02f, a[out].u1 + 0.02f, a[out].v1 + 0.02f};
+                CHECK(!stereo_reticle_seed(some, 4).active, "an arm off its place taken as a crosshair's");
+                // (further out along its own axis: an arm still, but not the one across from its fellow)
+                const float du = out == 0 ? -1.0f : out == 1 ? 1.0f : 0.0f, dv = out == 2 ? -1.0f : out == 3 ? 1.0f : 0.0f;
+                auto outward = [&](float u, float v) { return StereoBox{a[out].u0 + du * u, a[out].v0 + dv * v, a[out].u1 + du * u, a[out].v1 + dv * v}; };
+                some[out] = outward(0.02f, 0.02f);
+                CHECK(stereo_cross_arm(some[out]) == out && !stereo_reticle_seed(some, 4).active, "arms not mirrored taken as a crosshair");
+                // (a jump of a little more than its own length in one frame is still the crosshair's; a larger one is not)
+                CHECK(stereo_reticle_member(&br, outward(0.030f, 0.050f)), "an arm lost in a quick opening");
+                CHECK(stereo_cross_arm(outward(0.045f, 0.070f)) == out && !stereo_reticle_member(&br, outward(0.045f, 0.070f)), "a pane far from every arm taken with them");
+            }
+            // with a dot in the middle too: all of it one crosshair
+            const StereoBox dotted[5] = {dot, a[0], a[1], a[2], a[3]};
+            const StereoReticleCluster dr = stereo_reticle_seed(dotted, 5);
+            CHECK(stereo_reticle_member(&dr, dot), "the dot in the cross left out");
+            for (const StereoBox &arm : a) CHECK(stereo_reticle_member(&dr, arm), "an arm round a dot left out");
+        }
         // Idle gameplay frame (no centre reticle) must not trigger
         const StereoBox stray = {0.41f, 0.44f, 0.45f, 0.48f};
         const StereoBox idle_frame[4] = {heart, item_box, map_frame, stray};

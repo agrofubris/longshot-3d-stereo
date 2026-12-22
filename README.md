@@ -70,7 +70,7 @@ separation, Full view on, convergence Auto and the HUD at the screen.
 
 ## Install
 
-1. Download `LongshotStereo-v4.2.0-stereo-85-gcf610886a.zip` from the [latest release](../../releases/latest) and
+1. Download `LongshotStereo-v4.2.0-stereo-86-g37ca70335.zip` from the [latest release](../../releases/latest) and
    extract it into a new folder you can write to (not Program Files, and not over an older build).
 2. Run `LongshotStereo\Longshot.exe`. It asks for your dump and builds the game: a few minutes.
 3. It then prepares the shaders once (about 39,000 programs and 39,000 pipelines): about 5 minutes on a fast PC. If it
@@ -173,7 +173,7 @@ share them.
 - **Not tested yet:** AMD and Intel graphics cards. Reports are very welcome.
 
 Tested on an NVIDIA GeForce RTX 3080 with an AMD Ryzen 9 7950X, on Windows, with a passive interlaced 3D monitor; and by
-masterotaku on a 4K Leia SR display, this release included.
+masterotaku on a 4K Leia SR display, up to the build just before this one, which fixes what he found in it.
 
 ## Reporting a bug
 
@@ -193,11 +193,11 @@ Nothing is sent on its own: this edition sends no crash reports or statistics to
 
 ## Building from source
 
-The release's source is this repository at the tag [`v4.2.0-stereo-85`](../../tree/v4.2.0-stereo-85), also in the release
-as `longshot-stereo-cf610886a.tar.gz`. With official Longshot 4.2's `Longshot.exe`, or the one in the release:
+The release's source is this repository at the tag [`v4.2.0-stereo-86`](../../tree/v4.2.0-stereo-86), also in the release
+as `longshot-stereo-37ca70335.tar.gz`. With official Longshot 4.2's `Longshot.exe`, or the one in the release:
 
 ```
-Longshot.exe from-source --archive "C:\path\to\longshot-stereo-cf610886a.tar.gz" --out "C:\Games\LongshotStereo" --name v4.2.0-stereo-85-gcf610886a
+Longshot.exe from-source --archive "C:\path\to\longshot-stereo-37ca70335.tar.gz" --out "C:\Games\LongshotStereo" --name v4.2.0-stereo-86-g37ca70335
 ```
 
 For development, Longshot's own [developer setup](docs/dev/setup.md) applies; the Leia SR module is built by

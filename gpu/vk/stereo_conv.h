@@ -366,11 +366,31 @@ inline float stereo_text_floor(float hud, float lim) {
     return std::max(kStop, hud - lim);
 }
 
-/// An image a draw samples, for stereo_hud_moves: its area in texels, whether it is an eye image (one with a right-eye twin)
+/// An image a draw samples, for stereo_hud_moves: its area in texels, whether it is an eye image (one with a right-eye twin),
+/// whether it has the picture's shape (stereo_picture_shaped)
 struct HudSample {
     uint64_t area;
     bool eye;
+    bool picture = true;
 };
+/// Whether a w x h image has the shape of the pw x ph picture (within 2 %: a height rounded up to 8 or 16)
+inline bool stereo_picture_shaped(uint32_t w, uint32_t h, uint32_t pw, uint32_t ph) {
+    const double a = (double)w * ph, b = (double)h * pw;
+    return std::fabs(a - b) <= 0.02 * std::max(a, b);
+}
+/// Whether a draw samples the rooms of a dungeon's minimap: a large eye image that is not a picture of the world, by its shape
+/// (2000 x 2000 in every dungeon seen). Its pane is as large as the dungeon and follows Link, so its box says nothing: under
+/// half the picture in the Deku Tree, 0.541 x 0.963 in Jabu-Jabu (run jabu-map-3), where the rooms stayed at the screen, off
+/// the map's paper in the right eye (masterotaku, 2026-12-22)
+inline bool stereo_hud_rooms(const HudSample* samples, int n, uint64_t picture_area) {
+    bool rooms = false;
+    for (int i = 0; i < n; i++) {
+        if (!samples[i].eye || samples[i].area * 4 < picture_area) continue;
+        if (samples[i].picture) return false;
+        rooms = true;
+    }
+    return rooms;
+}
 /// Whether a draw after the HUD's mark, into a target of the picture's size, moves with the HUD depth. Not when it samples
 /// nothing: a flat colour overlay (a fade, a flash, a bar) across the picture, moved, leaves a strip of the shift's width
 /// at one edge in the right eye; at the screen it does not. Not when it samples an eye image of a quarter of the picture's
@@ -379,7 +399,8 @@ struct HudSample {
 /// placing it on the screen is the HUD's, and moves with it. So is a large one placed in a part of the screen: box, the
 /// draw's pane on the picture (u0, v0, u1, v1; nullptr when not known), less than half its width or height. The world's
 /// copy covers the picture; the minimap's rooms, a 2000 x 2000 eye image inside the Deku Tree, sit in its corner, and
-/// left at the screen they stood 133 px off the map's frame in the right eye at 1920 (run deku-map-2, 2026-12-13)
+/// left at the screen they stood 133 px off the map's frame in the right eye at 1920 (run deku-map-2, 2026-12-13). A larger
+/// dungeon's rooms are told by their image (stereo_hud_rooms), wherever their pane is
 /// menu: a frame the game drew with no gameplay upscale (the pause menu: stereo_eyes_hud_late_mark). Every pane of it short
 /// of the whole picture is the interface's and moves, whatever it samples: its own 2D pieces are drawn into textures in
 /// segments the right eye replays, so they are eye images too (the Items page's grid, 1120 x 1333, run menu-conv-1), and its
@@ -390,6 +411,7 @@ inline bool stereo_hud_moves(const HudSample* samples, int n, uint64_t picture_a
     if (menu && box && (box[2] - box[0] < 0.95f || box[3] - box[1] < 0.95f)) return true;
     if (n <= 0) return false;
     if (box && (box[2] - box[0] < 0.5f || box[3] - box[1] < 0.5f)) return true;
+    if (box && !menu && stereo_hud_rooms(samples, n, picture_area)) return true;
     for (int i = 0; i < n; i++)
         if (samples[i].eye && samples[i].area * 4 >= picture_area) return false;
     return true;
@@ -398,8 +420,10 @@ inline bool stereo_hud_moves(const HudSample* samples, int n, uint64_t picture_a
 /// An nn::ui2d pane's screen-space box [u0, v0, u1, v1] from its ortho block c1 (row-major 4x4; c1[0] = 2/W, c1[5] = 2/H)
 /// and its ssbo0 pane buffer (row0 at +0x00, row1 at +0x10, pane size (w,h) at +0x70). Allows clipped/scrolling panes that
 /// extend past the screen edge (e.g. the Deku Tree minimap's 1800x1800 parchment paper e24015d0c9fbefcc at v1 = 1.298)
-/// while still requiring the pane to intersect [0..1, 0..1] and stay within [-0.75..1.75].
-inline bool stereo_ui2d_pane_box(const float c1[16], const float pane[30], float ui_uv[4]) {
+/// while still requiring the pane to intersect [0..1, 0..1] and stay within reach of it: [-0.75..1.75]; stereo_pane_far for the
+/// minimap's rooms alone, whose pane is as large as the dungeon and slides with Link
+inline constexpr float stereo_pane_reach = 0.75f, stereo_pane_far = 6.0f;
+inline bool stereo_ui2d_pane_box(const float c1[16], const float pane[30], float ui_uv[4], float reach = stereo_pane_reach) {
     if (!(c1[0] > 1e-5f && c1[0] < 0.01f && c1[5] > 1e-5f && c1[5] < 0.01f)) return false;
     const float pw = std::fabs(pane[28]), ph = std::fabs(pane[29]);
     const float tx = pane[3], ty = pane[7];
@@ -413,7 +437,7 @@ inline bool stereo_ui2d_pane_box(const float c1[16], const float pane[30], float
     if (!std::isfinite(u0) || !std::isfinite(u1v) || !std::isfinite(v0) || !std::isfinite(v1v)) return false;
     if (u1v - u0 < 0.002f || v1v - v0 < 0.002f) return false;
     if (u1v <= 0.0f || u0 >= 1.0f || v1v <= 0.0f || v0 >= 1.0f) return false;
-    if (u0 <= -0.75f || u1v >= 1.75f || v0 <= -0.75f || v1v >= 1.75f) return false;
+    if (u0 <= -reach || u1v >= 1.0f + reach || v0 <= -reach || v1v >= 1.0f + reach) return false;
     ui_uv[0] = u0, ui_uv[1] = v0, ui_uv[2] = u1v, ui_uv[3] = v1v;
     return true;
 }

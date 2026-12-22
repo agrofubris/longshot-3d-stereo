@@ -97,7 +97,7 @@ const StereoBox heart = {0.055f, 0.038f, 0.093f, 0.105f}, item = {0.88f, 0.04f, 
 StereoHudXform draw(const StereoBox& b, bool right) {
     stereo_eye_right = right;
     const float uv[4] = {b.u0, b.v0, b.u1, b.v1};
-    return stereo_eyes_hud_xform(&picture, W, H, uv);
+    return stereo_eyes_hud_xform(&picture, W, H, uv, nullptr);
 }
 // Where a pane's point u lands in the eye's own picture, pixels (dynamic_state's viewport: ox + x sx)
 double at(const StereoHudXform& x, double u) { return x.active ? x.ox + u * W * x.sx : u * W; }
@@ -168,7 +168,7 @@ int main(int argc, char** argv) {
     // a draw with no box of its own: as it was
     frame(true), frame(true), cur_frame++;
     stereo_eye_right = false;
-    CHECK(stereo_eyes_hud_xform(&picture, W, H, nullptr).ox == 58.0f);
+    CHECK(stereo_eyes_hud_xform(&picture, W, H, nullptr, nullptr).ox == 58.0f);
     // a subtitle (its shadow's two panes, then its text's): centred in the two windows at any depth, from its first frame, the
     // eyes' apart by its depth alone; nothing else moves with it
     const StereoBox lines[2][2] = {{{0.365f, 0.825f, 0.637f, 0.892f}, {0.373f, 0.839f, 0.629f, 0.879f}}, {{0.250f, 0.800f, 0.752f, 0.920f}, {0.258f, 0.814f, 0.744f, 0.907f}}};

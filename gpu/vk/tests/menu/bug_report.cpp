@@ -144,16 +144,18 @@ TEST_CASE("the Bug report's wiring: the press, the picture, the map line, the sw
     const std::string report = read_repo_file("builder/crates/build-driver/src/bug_report.rs");
     REQUIRE(std::regex_search(report, m, std::regex(R"(const PREFIXES: \[&str; \d+\] = \[([^\]]*)\])")));
     CHECK_MESSAGE(all(m[1].str(), R"rx("([A-Z]+_)")rx") == allowed, "the report lists switches by other prefixes than longshot_env.txt takes");
-    // (every field the link fills is one of the game problem form's, by the name Forgejo reads: field:<id>)
-    const std::string form = read_repo_file(".forgejo/ISSUE_TEMPLATE/1-game-problem.yml");
-    CHECK_MESSAGE(!std::filesystem::exists(repo_path(".github/ISSUE_TEMPLATE")), "the GitHub issue forms are back beside Forgejo's");
-    for (const char* label : {"Longshot version", "Where in the game", "Graphics card and driver version", "CPU, RAM and operating system",
+    // (stereo port: the 3D edition's own form, on GitHub. Every field the link fills is one of it, by the name GitHub reads: <id>)
+    const std::string form = read_repo_file(".github/ISSUE_TEMPLATE/game-problem.yml");
+    const std::string names = read_repo_file("builder/crates/crash/src/names.rs");
+    CHECK_MESSAGE((src_has(names, "https://github.com/agrofubris/longshot-3d-stereo/issues/new?template=game-problem.yml\"") && src_has(report, "{ISSUE_FORM}&version=")),
+                  "the report's link does not open the 3D edition's form");
+    for (const char* label : {"Longshot version", "Where in the game", "Graphics card and driver version", "CPU, RAM and Windows version",
                               "Changes from the defaults", "longshot_log.txt", "Screenshots or video"})
         CHECK_MESSAGE(src_has(form, std::string("label: ") + label + "\n"), "the issue form has no field ", label);
-    auto filled = all(report, R"(&field:([a-z]+)=)");
+    auto filled = all(until(report.substr(src_at(report, "{ISSUE_FORM}&version=")), "link += &part;"), R"([}"]&([a-z]+)=)");
     std::sort(filled.begin(), filled.end());
     CHECK(filled == std::vector<std::string>{"gpu", "settings", "system", "version", "where"});
-    CHECK_MESSAGE(!std::regex_search(report, std::regex(R"rx([{}"]&[a-z]+=)rx")) , "the link has a part Forgejo does not fill a field from");
+    CHECK_MESSAGE(!std::regex_search(report, std::regex(R"rx(&field:)rx")), "the link has a part GitHub does not fill a field from");
     for (const auto& field : filled) CHECK_MESSAGE(src_has(form, "id: " + field + "\n"), "the issue form has no field id ", field);
     const std::string game = read_repo_file("gpu/vk/vk_bug_report.cpp");
     for (const char* gone : {"copy_log", "fill_here", "bug-reports", "longshot_redact", "environ"})

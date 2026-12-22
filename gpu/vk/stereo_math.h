@@ -646,7 +646,11 @@ static inline int stereo_fog_cull_wanted(int mode, int right_eye, unsigned long 
 #define STEREO_LIGHT_LISTS_AT 0x10u            /* (where the lists start) */
 #define STEREO_LIGHT_CELLS_AT 0x48u
 #define STEREO_LIGHT_LIST_WORDS_AT 0x4cu       /* (the room for them: a list past it is dropped, its count written 0) */
-#define STEREO_LIGHT_HEADS_MAX (1u << 20)      /* (46656 cells of 4 words are 0xb6400 bytes) */
+/* The most bytes of heads kept. 46656 cells of 4 words are 0xb6400 bytes at the Deku Tree, but a zoomed camera's grid is finer:
+   72576 to 154368 cells in Ruto's scene in Jabu-Jabu, in the same buffer (run jabu-ruto-7). Up to 2026-12-22 this was 1 MB: past
+   65536 cells the right eye's lists stayed in the twin, and as the camera moved the light went and came back in that eye. The
+   buffer (0x980000) less the lists' room (0x500000) leaves 0x480000 */
+#define STEREO_LIGHT_HEADS_MAX (5u << 20)
 static inline unsigned long long stereo_light_heads(unsigned cell_words, unsigned lists_at, unsigned cells, unsigned list_words,
                                                     unsigned long long size) {
     const unsigned long long heads = 4ull * lists_at;
