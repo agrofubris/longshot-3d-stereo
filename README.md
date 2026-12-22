@@ -145,8 +145,9 @@ the same percentage is a wider physical separation on a big screen.
 The game weaves the picture with `longshot_leia_sr.dll`, built from Leia's MIT-licensed SR SDK and
 [SR-lib](https://github.com/bo3b/SR-lib); Leia's own SR Platform runtime is not included. Without the SR Platform or an
 SR display, the mode shows both eyes side by side instead. The picture is shown at a steady two frames behind the game
-to keep camera motion smooth; this pacing hasn't been tested on a real SR display yet. If camera motion feels worse,
-start the game with `HOS_LEIA_STEADY=0` set, and please report it.
+to keep camera motion smooth. masterotaku tested it on his 4K SR display (Acer SpatialLabs) and found the picture sharp
+and the motion smooth. If camera motion feels worse on yours, start the game with `HOS_LEIA_STEADY=0` set, and please
+report it.
 
 ## 3D cutscene movies
 
@@ -169,9 +170,10 @@ share them.
   from Stereo 3D: use one or the other. **Coming in a later version:** our 3D on that big screen, each eye with its own
   picture, like a 3D cinema in the headset. It stays a screen in a room: this is a stereo 3D edition, not a VR port.
 - Over 60 fps is experimental (Longshot's own limit): a few cutscenes and bosses can misbehave.
-- **Not tested yet:** AMD and Intel graphics cards, and a real Leia SR display. Reports are very welcome.
+- **Not tested yet:** AMD and Intel graphics cards. Reports are very welcome.
 
-Tested on an NVIDIA GeForce RTX 3080 with an AMD Ryzen 9 7950X, on Windows.
+Tested on an NVIDIA GeForce RTX 3080 with an AMD Ryzen 9 7950X, on Windows, with a passive interlaced 3D monitor; and by
+masterotaku on a 4K Leia SR display, through the 4.1 test builds.
 
 ## Reporting a bug
 
@@ -225,8 +227,8 @@ continuation of NotRexed's Hookshot, and exists thanks to the work of many peopl
 Eden and Eglantine, suyu, EvilBoyce, and every contributor named in [Longshot's own README](README-LONGSHOT.md#credits).
 Without their recompiler, renderer and builder there would be nothing to see in 3D.
 
-**A big thank you to masterotaku**, who tested build after build on his own setup and
-sent the reports that shaped this one: the side crop made optional (now Full view), things vanishing at the right eye's
+**A big thank you to masterotaku**, who tested build after build on his own Leia SR display
+and sent the reports that shaped this one: the soft picture and the uneven camera motion on Leia SR, the side crop made optional (now Full view), things vanishing at the right eye's
 edges, the smoke of broken pots and crates, the frozen picture behind the pause menus, the Deku Tree's light shafts, the
 fog of the upstairs room, Death Mountain's heat haze and the haze of a big chest's treasure. His eye for stereo made this edition
 far better than it would otherwise be.
