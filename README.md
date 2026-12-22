@@ -173,7 +173,7 @@ share them.
 - **Not tested yet:** AMD and Intel graphics cards. Reports are very welcome.
 
 Tested on an NVIDIA GeForce RTX 3080 with an AMD Ryzen 9 7950X, on Windows, with a passive interlaced 3D monitor; and by
-masterotaku on a 4K Leia SR display, through the 4.1 test builds.
+masterotaku on a 4K Leia SR display, this release included.
 
 ## Reporting a bug
 
