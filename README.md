@@ -44,7 +44,7 @@ high resolutions and frame rates, saves and settings. On top of it:
   cuts so a new shot never starts at the old one's depth.
 - **Text at its own depth.** Subtitles and dialogue boxes keep one depth per line, step in front of whatever stands
   behind them, glide instead of jumping, and stay centred between the eyes. Speech bubbles sit at the speaker's depth,
-  the slingshot's crosshair on what you aim at, and the HUD at a depth of your choice.
+  the slingshot's and the boomerang's crosshairs on what you aim at, and the HUD at a depth of your choice.
 - **Live hotkeys** for separation, convergence and HUD depth, with the value shown on screen.
 - **3D cutscene movies**, converted once on your own PC from your own copy (optional; see [below](#3d-cutscene-movies)).
 - **A launcher window** before each start, with the game's main settings and a **Stereo 3D** tab, in English and Spanish.
@@ -230,7 +230,8 @@ Without their recompiler, renderer and builder there would be nothing to see in 
 **A big thank you to masterotaku**, who tested build after build on his own Leia SR display
 and sent the reports that shaped this one: the soft picture and the uneven camera motion on Leia SR, the side crop made optional (now Full view), things vanishing at the right eye's
 edges, the smoke of broken pots and crates, the frozen picture behind the pause menus, the Deku Tree's light shafts, the
-fog of the upstairs room, Death Mountain's heat haze and the haze of a big chest's treasure. His eye for stereo made this edition
+fog of the upstairs room, Death Mountain's heat haze, the haze of a big chest's treasure, the largest dungeons' minimaps, the
+boomerang's crosshair and the light in Princess Ruto's scene. His eye for stereo made this edition
 far better than it would otherwise be.
 
 The 3D edition:
