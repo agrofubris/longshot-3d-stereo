@@ -1,8 +1,8 @@
 // A page's rows, each drawn as the game declares it (longshot/settings-host), from the store's rows
 // (longshot/settings-host/store): a line reads its own row (useRow) and is drawn again only when that row changes.
 
-import { Text, memo, styles, useHost, useMemo, useState } from "longshot/ui";
-import type { StyleRef, UiNode } from "longshot/ui";
+import { Canvas, Text, memo, styles, useHost, useMemo, useState } from "longshot/ui";
+import type { Draw, StyleRef, UiNode } from "longshot/ui";
 import { BindingRow as KitBindingRow, Button, Checkbox, Checklist, Choice, Column, Field, Keybind, Link, Note, PickList, Progress, Row, Section, Slider,
   TextInput } from "longshot/ui/kit";
 import type { ChecklistItem } from "longshot/ui/kit";
@@ -14,10 +14,10 @@ import { keptRow, useDecls, useRow, useRows, useStatus, useStatusOf } from "long
 import { t } from "longshot/i18n";
 import { BIND, takesKey, CHOICES, CHOICE_OPTIONS, choiceMost, CUSTOM_OUTPUT_SIZE, FIXED_RESOLUTION_DEFAULT, OUTPUT_RES, RECORDING_ROWS, UPSCALER, askingOf,
   bindValue, fitKey, modLabel, namedLabel,
-  countPageOf, fitHelp, helpOf, isFullScaleUpscaler, micTexts, nativeUpscalerOf, ownedOf, pageKeys, pageLines, pickPage,
-  modBindingOf, resolutionChoices, resolutionStopValues, rowState, shownOrder, snapRenderResolution, swapOf, upscalerEngine,
+  countPageOf, drsMinChoices, drsMinStops, effectiveDrsMin, fitHelp, helpOf, micTexts, modBindingOf, ownedOf, pageKeys,
+  pageLines, pickPage, resolutionChoices, resolutionStopValues, rowState, shownOrder, snapRenderResolution, swapOf,
   upscalerEngines, upscalerLabels, valueKeyOf, valuesOf } from "./view.ts";
-import { lay, set, settle, st, textsOf, withNote } from "./shared.ts";
+import { lay, modRuns, set, settle, st, textsOf, withNote } from "./shared.ts";
 import type { Go } from "./shared.ts";
 import { isModsKeybind } from "./mods.ts";
 
@@ -67,59 +67,69 @@ function ResolutionRow({ d, s, style, focus }: RowProps) {
   if (!dlssRow)
     return <ChoiceRow d={d} s={s} style={style} focus={focus} go={() => {}} />;
   const upscaler = dlssRow.value;
-  const fullScale = isFullScaleUpscaler(upscaler);
-  const dlssLocked = dlssRow.fixed || dlssRow.locked !== "";
-  const stops = fullScale && dlssLocked ? [] : resolutionStopValues(d, upscaler, s.value);
-  const rawLabels = stops.length ? textsOf(d, stops) : [];
-  const labels = fullScale ? rawLabels : rawLabels.map((text, i) => withNote(d, s, stops[i]!, text));
-  const { choices, index } = resolutionChoices(d, upscaler, s.value, t, labels, !dlssLocked);
-  const options = choices.map((c) => fullScale && c.resolution === null ? withNote(d, s, 12, c.label) : c.label);
+  const stops = resolutionStopValues(d, upscaler, s.value);
+  const labels = textsOf(d, stops).map((text, i) => withNote(d, s, stops[i]!, text));
+  const { choices, index } = resolutionChoices(d, upscaler, s.value, labels);
+  const options = choices.map((c) => c.label);
   const help = helpOf(d, s);
-  const disabled = s.fixed || s.locked !== "" || (fullScale && dlssLocked);
+  const disabled = s.fixed || s.locked !== "";
   const fixedReset = snapRenderResolution(upscaler, FIXED_RESOLUTION_DEFAULT);
   return (
     <Field label={d.label} style={style}>
       <Choice label={d.label} focusKey={d.key} autoFocus={focus} help={help} disabled={disabled}
         options={options} value={index}
-        onReset={() => {
-          if (fullScale && dlssLocked)
-            return;
-          set(d, fixedReset);
-          if (fullScale)
-            settle("dlss", host.set("dlss", upscalerEngine(upscaler)));
-        }}
+        onReset={() => set(d, fixedReset)}
         onChange={(i) => {
           const picked = choices[i];
-          if (!picked)
-            return;
-          if (picked.resolution !== null)
+          if (picked)
             set(d, picked.resolution);
-          if (picked.upscaler !== null && picked.upscaler !== upscaler && !dlssLocked)
-            settle("dlss", host.set("dlss", picked.upscaler));
         }} />
     </Field>
   );
 }
 
-/** The Upscaler row: the engines alone (upscalerEngines), the engine shown while its native AA runs (DLAA shows NVIDIA
- *  DLSS: its 100% is on the Render resolution row). Choosing the engine that runs keeps its native AA; another engine
- *  is set as it is (its own, scaled from a smaller 3D), or its native AA where that alone runs here. */
+function DrsMinRow({ d, s, style, focus }: RowProps) {
+  const dlssRow = useRow("dlss");
+  const runningUpscaler = useStatusOf((st) => st.runningUpscaler);
+  if (!dlssRow)
+    return <ChoiceRow d={d} s={s} style={style} focus={focus} go={() => {}} />;
+  const upscaler = runningUpscaler ?? dlssRow.value;
+  const stops = drsMinStops(upscaler);
+  const labels = textsOf(d, stops).map((text, i) => withNote(d, s, stops[i]!, text));
+  const { values, options, index } = drsMinChoices(d, upscaler, s.value, s, labels);
+  const help = helpOf(d, s);
+  const disabled = s.fixed || s.locked !== "";
+  const resetOpt = effectiveDrsMin(upscaler, d.default);
+  return (
+    <Field label={d.label} style={style}>
+      <Choice label={d.label} focusKey={d.key} autoFocus={focus} help={help} disabled={disabled}
+        options={options} value={index}
+        onReset={() => set(d, resetOpt)}
+        onChange={(i) => {
+          const picked = values[i];
+          if (picked !== undefined)
+            set(d, picked);
+        }} />
+    </Field>
+  );
+}
+
+/** The Upscaler row: Off first, then the engines (`upscalerEngines`). Native AA at 100% is simply `{engine, 12}` on
+ *  the Render resolution row. */
 function UpscalerRow({ d, s, style, focus }: RowProps) {
   const values = upscalerEngines(d, s.value);
-  const engine = upscalerEngine(s.value);
   const help = helpOf(d, s);
   const disabled = s.fixed || s.locked !== "";
   return (
     <Field label={d.label} style={style}>
       <Choice label={d.label} focusKey={d.key} autoFocus={focus} help={help} disabled={disabled}
-        options={upscalerLabels(d, values, textsOf(d, values), t)} value={Math.max(values.indexOf(engine), 0)}
+        options={upscalerLabels(d, values, textsOf(d, values), t)} value={Math.max(values.indexOf(s.value), 0)}
         onReset={() => resetRow(d)}
         onChange={(i) => {
           const v = values[i];
-          if (v === undefined || v === engine)
+          if (v === undefined || v === s.value)
             return;
-          const native = nativeUpscalerOf(v);
-          set(d, d.notPickable.includes(v) && native !== null && !d.notPickable.includes(native) ? native : v);
+          set(d, v);
         }} />
     </Field>
   );
@@ -272,8 +282,11 @@ function ChoiceRow({ d, s, style, focus }: RowProps) {
   const index = Math.max(shown.indexOf(s.value), 0);
   // Auto and Custom describe the closed control. The dropdown always names the preset it selects. The Aspect ratio's
   // names the picture drawn while it is locked (graphics mod.toml's textWhen: HOS_ASPECT's).
-  const valueText = (d.page === "sim_turf_settings" || d.key === "ultrawide") && s.text ? s.text : undefined;
   const texts = textsOf(d, values).map((text, i) => withNote(d, s, values[i]!, text));
+  // (a preset whose option's values were changed since says so: "Beginner (changed)")
+  const changed = s.presetChanged && texts[values.indexOf(s.value)] !== undefined
+    ? t("{option} (changed)", { option: texts[values.indexOf(s.value)]! }) : undefined;
+  const valueText = (d.page === "sim_turf_settings" || d.key === "ultrawide") && s.text ? s.text : changed;
   return (
     <Field label={d.label} style={style}>
       <Choice label={d.label} focusKey={d.key} autoFocus={focus} help={help} disabled={disabled}
@@ -293,6 +306,62 @@ function bindSlot(d: SettingsHostDecl, go: Go, slot: number, input: number | str
     settle(d.key, host.bind(d.key, slot, input, false));
 }
 
+/** Whether a binding takes a way of the right stick as its button: an ocarina note's, the only control that does. */
+const takesWays = (key: string): boolean => key.startsWith("bind_note_");
+
+/** The N64's button an ocarina note row names in its label's brackets, as the N64 played the note (the Switch's L, R, A,
+ *  Y and X as its A and its C buttons' down, right, left and up), for the players who learnt the songs on it: the way
+ *  of its C button's arrow ([x, y], y down), or "a" for the A. Always shown, whatever N64 ocarina button prompts says. */
+const N64_NOTES: Readonly<Record<string, "a" | readonly [number, number]>> = {
+  bind_note_l: "a", bind_note_r: [0, 1], bind_note_a: [1, 0], bind_note_y: [-1, 0], bind_note_x: [0, -1],
+};
+
+/** The N64's A as a note's disc cuts it out (a copy of build-assets prompts/glyphs.rs N64_A and N64_A_COUNTER, kept
+ *  in step by hand: x right, y up, in the disc's radii from its centre). */
+const N64_A = [[-0.08, 0.55], [0.08, 0.55], [0.41, -0.55], [0.23, -0.55], [0.155, -0.3], [-0.155, -0.3], [-0.23, -0.55],
+  [-0.41, -0.55]] as const;
+const N64_A_COUNTER = [[0, 0.217], [0.107, -0.14], [-0.107, -0.14]] as const;
+
+/** A note's disc as the ocarina's hint and staff draw it (glyphs.rs `disc`): the row's ink, its C button's arrow or the
+ *  N64's A in the row's sunken colour (Draw cuts no holes: on a lit row, focused or under the pointer, the shape stays
+ *  the unlit row's colour, a little darker than the row round it). */
+function drawNote(d: Draw, note: "a" | readonly [number, number]) {
+  // (the disc inside the canvas by a pixel and a half: its rim drawn whole, not cut at the canvas's edge)
+  const c = (d.width ?? NOTE_SIDE) / 2, r = c - 1.5, side = 2 * r;
+  d.circle({ x: c, y: c, r, fill: "$ink" });
+  if (note === "a") {
+    const at = (ps: readonly (readonly [number, number])[]) => ps.map(([x, y]) => [c + x * r, c - y * r] as const);
+    d.path({ points: at(N64_A), closed: true, fill: "$surfaceSunken" });
+    d.path({ points: at(N64_A_COUNTER), closed: true, fill: "$ink" });
+    return;
+  }
+  // (a triangle toward its way, a little off centre toward its tip, as glyphs.rs's)
+  const [tx, ty] = note, a = side * 0.26, [sx, sy] = [-ty, tx], [ox, oy] = [c + tx * a / 6, c + ty * a / 6];
+  d.path({ points: [[ox + tx * a, oy + ty * a], [ox - tx * a + sx * a, oy - ty * a + sy * a],
+    [ox - tx * a - sx * a, oy - ty * a - sy * a]], closed: true, fill: "$surfaceSunken" });
+}
+
+/** A note disc's side, virtual px: a little over the label's text, in its line. */
+const NOTE_SIDE = 26;
+
+/** A note row's N64 button ([`N64_NOTES`]) after a slash, inside its label's closing bracket ("Ocarina note (L / "
+ *  disc ")"; a translation's full-width one too), else at its end; none for another row. Its button's letter before
+ *  the bracket is drawn in a box of one width (n64Letter), so the discs of the rows one under another line up whatever
+ *  the letters' widths. */
+function n64Note(key: string, label: string): { icon?: UiNode; iconAt?: number; iconSpan?: number } {
+  const n = N64_NOTES[key];
+  if (n === undefined)
+    return {};
+  const disc = <Canvas style={own.n64} onDraw={(d) => drawNote(d, n)} />;
+  if (!/[)）]$/.test(label) || label.length < 2)
+    return { icon: <><Text>{" / "}</Text>{disc}</>, iconAt: label.length };
+  const at = label.length - 2;
+  return {
+    icon: <><Text style={own.n64Letter}>{label.charAt(at)}</Text><Text>{" / "}</Text>{disc}</>,
+    iconAt: at, iconSpan: 1,
+  };
+}
+
 /** A binding's own page's address (bindingOf): its … opens it. */
 const bindingPage = (binding: string, label: string): Parameters<Go>[0] =>
   ({ kind: "open", id: `binding:${binding}`, label });
@@ -307,8 +376,8 @@ function BindingRow({ d, s, go, focus }: RowProps) {
     return null;
   const disabled = s.fixed || s.locked !== "";
   return (
-    <KitBindingRow label={d.label} focusKey={d.key} autoFocus={focus} help={helpOf(d, s)} disabled={disabled}
-      keyValue={b.keys[0] ?? ""} padValue={b.pad?.[0] ?? ""} pad="one" padOff={!b.pad}
+    <KitBindingRow label={d.label} {...n64Note(d.key, d.label)} focusKey={d.key} autoFocus={focus} help={helpOf(d, s)}
+      disabled={disabled} keyValue={b.keys[0] ?? ""} padValue={b.pad?.[0] ?? ""} pad="one" ways={takesWays(d.key)} padOff={!b.pad}
       onKey={(name) => bindSlot(d, go, BIND.keys[0], name === "" ? null : name)}
       onPad={(name) => bindSlot(d, go, BIND.pad[0], name === "" ? null : name)}
       onReset={() => press(d, go)} onMore={() => go(bindingPage(d.key, d.label))} moreLabel={`${d.label}: ${t("More")}`} />
@@ -396,7 +465,7 @@ function ControlPage({ d, s, go }: { d: SettingsHostDecl; s: SettingsHostRow; go
         <Field label={t("Buttons")}>
           {BIND.pad.map((slot, k) => (
             <Keybind key={`pad${slot}`} style={st.bindInput} label={`${d.label}: ${t("Buttons")}`} focusKey={`${d.key}:pad${slot}`}
-              pad="one" disabled={disabled} value={b.pad?.[k] ?? ""} onReset={reset}
+              pad="one" ways={takesWays(d.key)} disabled={disabled} value={b.pad?.[k] ?? ""} onReset={reset}
               onChange={(name) => bindSlot(d, go, slot, name === "" ? null : name)} />
           ))}
         </Field>
@@ -423,6 +492,10 @@ const editModKey = (tab: ModsHostTab, modId: string, action: string, key: string
 
 /** A manifest id's row id in the Mods tab's list (what an edit names), system/mods-tab's view.ts rowIdOf. */
 const modRowIdOf = (tab: ModsHostTab, id: string) => tab.mods.find((m) => m.page?.id === id)?.id ?? id;
+
+/** Whether a mod's keybind may be a notch of the wheel: a mod's own action's (it reads presses), never Open debug page's
+ *  (`$debugKey`: read from the renderer's key queue, which the wheel never reaches). */
+const takesWheel = (action: string) => action !== "$debugKey";
 
 /** A keybind's label: one the game gives a mod (its action `$debugKey`: Open debug page) in the menu's language, a
  *  mod's own as the mod wrote or translated it (system/mods-tab's view.ts hostWord), cut to its manifest's 128 bytes
@@ -465,7 +538,7 @@ function ModBindings({ go, skip }: { go: Go; skip: ReadonlySet<string> }) {
         const focus = fitKey(at, ":more");
         return k.setting ? (
           <KitBindingRow key={at} label={label} focusKey={focus} help={help} disabled={!writable}
-            keyValue={k.key ?? ""} padValue={k.pad ?? ""}
+            wheel={takesWheel(k.action)} keyValue={k.key ?? ""} padValue={k.pad ?? ""}
             onKey={(key) => editModKey(tab, k.modId, k.action, key === "" ? null : key, k.pad)}
             onPad={(pad) => editModKey(tab, k.modId, k.action, k.key, pad === "" ? null : pad)}
             onMore={() => go(bindingPage(at, label))} moreLabel={`${label}${more}`} />
@@ -500,7 +573,8 @@ function ModBindingPage({ modId, action }: { modId: string; action: string; go: 
   return (
     <>
       <Field label={t("Key")}>
-        <Keybind label={`${keybindLabel(k)}: ${t("Key")}`} focusKey={`${at}:key`} autoFocus disabled={!writable} value={k.key ?? ""}
+        <Keybind label={`${keybindLabel(k)}: ${t("Key")}`} focusKey={`${at}:key`} autoFocus wheel={takesWheel(action)}
+          disabled={!writable} value={k.key ?? ""}
           onChange={(key) => editModKey(tab, modId, action, key === "" ? null : key, k.pad)} />
       </Field>
       <Field label={t("Button")}>
@@ -565,6 +639,7 @@ function SettingLineOf(props: RowProps): UiNode {
         }} />;
     case "choice": {
       const RowComp = props.hasDlss && d.key === "resolution" && d.lo === 4 && d.hi === 12 ? ResolutionRow
+        : props.hasDlss && d.key === "drs_min_scale" ? DrsMinRow
         : d.key === "dlss" && d.lo === 0 ? UpscalerRow : d.key === OUTPUT_RES ? OutputResRow : ChoiceRow;
       if (d.verb) {
         // (a choice a press acts on: its verb a row of its own under it)
@@ -766,12 +841,18 @@ function RowLineOf({ d, go, hasDlss, focus, custom, customFocus }: { d: Settings
 const RowLine = memo(RowLineOf);
 
 // (a heading's own room over it parts it from the rows before: a page that starts with one has none to part)
-const own = styles({ firstSection: { margin: { top: "$space.1" } } });
+// (a note row's N64 button, n64Note: the hint's disc, in the label's line)
+const own = styles({
+  firstSection: { margin: { top: "$space.1" } },
+  n64: { size: { width: NOTE_SIDE, height: NOTE_SIDE }, flexShrink: 0 },
+  // (a note row's button letter before its disc: one width for every letter, so the discs line up)
+  n64Letter: { size: { width: 18 }, textAlign: "center", flexShrink: 0 },
+});
 
 /** A page's rows, its headings made sections; a section with no row shown is left out. Laid out again only when
- *  `layout` (what of the rows is shown: the menu's useRows) or the microphone test changed; each line reads its own
- *  row. */
-function PageRowsOf({ decls, page, go, target }: { decls: readonly SettingsHostDecl[]; layout: string;
+ *  `layout` (what of the rows is shown: the menu's useRows), `up` (which mods its links show with run: shared.ts
+ *  modsNow) or the microphone test changed; each line reads its own row. */
+function PageRowsOf({ decls, page, go, target }: { decls: readonly SettingsHostDecl[]; layout: string; up: string;
   page: string; go: Go; target?: string }) {
   const out: UiNode[] = [];
   let section: UiNode[] | null = null;
@@ -792,7 +873,7 @@ function PageRowsOf({ decls, page, go, target }: { decls: readonly SettingsHostD
   const hasDlss = decls.some((d) => d.key === "dlss");
   // (the Bindings page's Mods section leaves out the keybinds that are rows of the page: the shortcuts)
   const rowKeys = new Set(decls.filter((d) => d.kind === "keybind").map((d) => `${d.mod}:${d.key}`));
-  for (const l of pageLines(decls, page, keptRow)) {
+  for (const l of pageLines(decls, page, keptRow, modRuns)) {
     if ("heading" in l) {
       flush();
       section = [];

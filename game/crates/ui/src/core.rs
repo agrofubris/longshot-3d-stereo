@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 use crate::anim::{Group, Look, Motion, NodeAnim, prop};
 use crate::atlas::{Atlas, Miss};
+use crate::canvas::CanvasCache;
 use crate::doc::{ImageRef, ModDoc, Node};
 use crate::draw::{DrawList, Frame, ImageInfo, RootGroup, Texture, Transform, root};
 use crate::events::{Event, Kind as Ev, Payload};
@@ -422,6 +423,7 @@ pub struct Core {
     pause_footer: Footer,
     pause_selections: Vec<pause_input::Selection>,
     texts: TextCache,
+    canvases: CanvasCache,
     mods: BTreeMap<u32, ModDoc>,
     roots: HashMap<Key, Root>,
     /// Windows front last.
@@ -489,6 +491,8 @@ pub struct Core {
     glyphs: u32,
     /// The corresponding glyphs for roots outside Insert.
     gameplay_glyphs: u32,
+    /// The game's icons of the controls the `gameIcon` ButtonPrompts show and are laid out for (`Input::prompt_icons`).
+    prompt_icons: Option<Arc<crate::input::PromptIcons>>,
     last: Input,
     caret_t: f32,
     out: Output,
@@ -817,6 +821,7 @@ impl Core {
             pause_footer: Footer::default(),
             pause_selections: Vec::new(),
             texts: TextCache::new(),
+            canvases: CanvasCache::new(),
             mods: BTreeMap::new(),
             roots: HashMap::new(),
             z: Vec::new(),
@@ -858,6 +863,7 @@ impl Core {
             clicked_at: f64::NEG_INFINITY,
             glyphs: 0,
             gameplay_glyphs: 0,
+            prompt_icons: None,
             last: Input::default(),
             caret_t: 0.0,
             out: Output::default(),
@@ -1503,6 +1509,7 @@ impl Core {
                 if self.fonts.set_language(&code) {
                     self.pause_footer.invalidate_metrics();
                     self.texts.clear();
+                    self.canvases.clear();
                     for d in self.mods.values_mut() {
                         d.all_dirty = true;
                     }
@@ -1524,6 +1531,7 @@ impl Core {
                 self.fonts.add(bytes);
                 self.pause_footer.invalidate_metrics();
                 self.texts.clear();
+                self.canvases.clear();
                 for d in self.mods.values_mut() {
                     d.all_dirty = true;
                 }
@@ -1702,6 +1710,7 @@ impl Core {
         self.unpark(|k| k.0 == s);
         self.roots_gone |= self.roots.len() != shown;
         self.texts.retain(|k, _| k.0 != s);
+        self.canvases.prune();
         self.z.retain(|k| k.0 != s);
         self.widgets.forget_mod(s);
         for k in [&mut self.window_focus, &mut self.focus, &mut self.hover, &mut self.press, &mut self.help_over] {
@@ -1999,10 +2008,16 @@ impl Core {
             }
         }
         let gameplay_glyphs = input.gameplay_glyphs.unwrap_or(input.glyphs & 0xff);
-        if input.glyphs != self.glyphs || gameplay_glyphs != self.gameplay_glyphs {
-            // (each ButtonPrompt is as wide as its cap's text, which the glyphs choose)
+        let same_icons = match (&input.prompt_icons, &self.prompt_icons) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b) || a == b,
+            (None, None) => true,
+            _ => false,
+        };
+        if input.glyphs != self.glyphs || gameplay_glyphs != self.gameplay_glyphs || !same_icons {
+            // (each ButtonPrompt is as wide as its cap's text, which the glyphs choose, or as the game's icons it shows)
             self.glyphs = input.glyphs;
             self.gameplay_glyphs = gameplay_glyphs;
+            self.prompt_icons.clone_from(&input.prompt_icons);
             for d in self.mods.values_mut() {
                 d.all_dirty = true;
             }
@@ -2904,12 +2919,14 @@ impl Core {
         Some([f[2] - 2.0 * TITLE_BAR * s, f[1], f[2] - TITLE_BAR * s, f[1] + TITLE_BAR * s])
     }
 
-    /// Window `w` has its title bar (and its close box): not the hosted page (its host draws its frame), not one laid
-    /// out with `titleBar={false}`. As it was last laid out and painted, so a click that comes in the same tick as a
-    /// change of the prop is tested against the bar the player saw.
+    /// Window `w` has its title bar (and its close box): not one laid out with `titleBar={false}`, and of the hosted
+    /// pages only one that is a Window drawn with its bar (a mod's debug page; the Insert menu's page is none, its host
+    /// draws its frame). As it was last laid out and painted, so a click that comes in the same tick as a change of
+    /// the prop is tested against the bar the player saw.
     #[must_use]
     pub fn has_title_bar(&self, w: Key) -> bool {
-        !self.hosted.is_some_and(|h| h.0 == w) && self.roots.get(&w).is_some_and(|r| r.titled)
+        let Some(r) = self.roots.get(&w) else { return false };
+        (!self.hosted.is_some_and(|h| h.0 == w) || r.painted.title_bar.is_some()) && r.titled
     }
 
     /// Window `w` has a grip the player resizes it by: mounted as a window and open, `resizable`, not `fullscreen`, not
@@ -3774,17 +3791,16 @@ impl Core {
             return c::POINTER; // (an open dropdown's options)
         }
         let Some(w) = self.window_at(p) else { return self.map_cursor_at(p) };
-        if !self.hosted.is_some_and(|h| h.0 == w) {
+        // (a window's frame; of the hosted pages, a debug page's title bar and close box alone)
+        let hosted = self.hosted.is_some_and(|h| h.0 == w);
+        if !hosted || self.has_title_bar(w) {
             let s = self.scale_of(w);
             let frame = self.window_frame(w).unwrap_or_default();
-            let bar = self.has_title_bar(w);
-            if bar
-                && (inside([frame[2] - TITLE_BAR * s, frame[1], frame[2], frame[1] + TITLE_BAR * s], p)
-                    || self.pop_box(w).is_some_and(|b| inside(b, p)))
-            {
+            let bar = self.title_bar(w).filter(|_| self.has_title_bar(w));
+            if bar.is_some_and(|b| inside(Self::close_of(b), p)) || self.pop_box(w).is_some_and(|b| inside(b, p)) {
                 return c::POINTER; // (its close box, its pop-out box)
             }
-            if bar && inside([frame[0], frame[1], frame[2], frame[1] + TITLE_BAR * s], p) {
+            if bar.is_some_and(|b| inside(b, p)) {
                 return c::DEFAULT;
             }
             if self.has_grip(w) && inside([frame[2] - GRIP * s, frame[3] - GRIP * s, frame[2], frame[3]], p) {
@@ -3905,6 +3921,10 @@ impl Core {
             // prevent the game from receiving the tab turns and the button that closes the pause menu.
             let pause_routes_input = pause == Some(k) && self.editor.is_none() && self.widgets.listening.is_none();
             f |= if pause_routes_input || self.passes_input(k) { out::PASS_INPUT } else { out::FOCUS };
+            // (the player plays on beside a popped-out window: a click in it takes the keys, never the controller)
+            if self.popped_out(k) && !self.listens_pad() {
+                f |= out::LEAVES_PAD;
+            }
         }
         let mut ime = [0.0; 4];
         if let Some((k, e, _)) = &self.editor {
@@ -4181,6 +4201,7 @@ impl Core {
             bar_tabs,
             sizing: &sizing,
             glyphs,
+            prompt_icons: self.prompt_icons.as_deref(),
             pending: &pending,
             resized,
             root_size,
@@ -4338,6 +4359,7 @@ impl Core {
             fonts: &mut self.fonts,
             atlas: &mut self.atlas,
             texts: &mut self.texts,
+            canvases: &mut self.canvases,
             scale: s * r.density,
             origin: [r.at[0] * s, r.at[1] * s],
             widgets: &self.widgets,
@@ -4349,6 +4371,7 @@ impl Core {
             editor,
             caret_on,
             glyphs,
+            prompt_icons: self.prompt_icons.as_deref(),
             title,
             popout,
             bar,
@@ -4680,6 +4703,24 @@ impl Core {
         })
     }
 
+    /// Window `w`'s title bar, target px (left, top, right, bottom; its close box is its last square): across its
+    /// frame's top. The hosted page's is the bar as it was drawn ([`Painted::title_bar`]): its frame is its host's rect,
+    /// and a debug page's Window may be narrower than that rect, wider than it, or moved or scaled by its own style, its
+    /// close box where the player sees it; none when no bar is drawn.
+    fn title_bar(&self, w: Key) -> Option<[f32; 4]> {
+        let r = self.roots.get(&w)?;
+        if self.hosted.is_some_and(|h| h.0 == w) {
+            return r.painted.title_bar;
+        }
+        let f = r.frame(self.scale);
+        Some([f[0], f[1], f[2], f[1] + TITLE_BAR * self.scale_of(w)])
+    }
+
+    /// The close box of a title bar: its last square.
+    fn close_of(bar: [f32; 4]) -> [f32; 4] {
+        [bar[2] - (bar[3] - bar[1]), bar[1], bar[2], bar[3]]
+    }
+
     fn window_at(&self, p: [f32; 2]) -> Option<Key> {
         // (the pointer in a popped-out window's system window: that window, in its pixels; a popped-out window is never
         //  under the game picture's pointer)
@@ -4688,6 +4729,9 @@ impl Core {
         }
         let hosted = self.hosted.map(|h| h.0).filter(|&h| {
             self.window_frame(h).is_some_and(|f| inside(f, p))
+                // (a debug page's title bar too, which a Window wider than its host's rect, or moved by its style,
+                //  draws past it: its close box is clicked where it shows)
+                || (self.has_title_bar(h) && self.title_bar(h).is_some_and(|b| inside(b, p)))
                 || self.widgets.banner.as_ref().is_some_and(|b| inside(b.bounds, p))
                 || self.hosted_action.is_some_and(|a| inside(a, p))
         });
@@ -5158,9 +5202,17 @@ impl Core {
     }
 
     fn close_window(&mut self, w: Key) {
-        // (the hosted page's close box: its host closes it, as its "@close" control asks)
+        // (the hosted page: its host closes it, as its "@close" control asks. A debug page stays as it is until its
+        //  host lets it go, and its mod hears onClose then, once, as from its close box; a field typed into or a
+        //  Keybind listening lets the keys go now, as a window's own close does)
         if self.hosted.is_some_and(|h| h.0 == w) {
             self.host_asks |= out::CLOSE;
+            if self.mods.get(&w.0).and_then(|d| d.nodes.get(&w.1)).and_then(|n| n.mount) == Some(Surface::Debug) {
+                self.editor = None;
+                self.set_listening(None);
+                self.serial += 1;
+                return;
+            }
         }
         self.cancel_resize(w);
         self.widgets.closed.insert(w, true);
@@ -5322,7 +5374,8 @@ impl Core {
         self.pointer_at = p;
         // (a Keybind that listened before this tick takes a mouse button pressed now as its key, and the click does
         //  nothing else; the click that started it is never its key: it began in an earlier tick's pointer. A pad
-        //  Keybind takes no mouse button: the click stops it and is a click)
+        //  Keybind takes no mouse button: the click stops it and is a click. With wheel (a mod's action's), a notch of
+        //  the wheel is its key too, and scrolls nothing)
         if let Some(k) = self.widgets.listening
             // During playback any live clicks left by pause_controls belong to independent windows.
             && !(inp.pause_pointer_isolated() && self.in_pause_body(k))
@@ -5334,8 +5387,19 @@ impl Core {
         } else if let Some(k) = self.widgets.listening
             // During playback any live clicks left by pause_controls belong to independent windows.
             && !(inp.pause_pointer_isolated() && self.in_pause_body(k))
-            && let Some(name) =
-                key_names::MOUSE.iter().find(|(b, _)| inp.pressed & b != 0).and_then(|(_, code)| key_name(*code))
+            && let Some(name) = key_names::MOUSE
+                .iter()
+                .find(|(b, _)| inp.pressed & b != 0)
+                .map(|(_, code)| *code)
+                .or_else(|| {
+                    let wheel = self.listening_node().is_some_and(|n| n.props.wheel && !n.props.pad);
+                    (wheel && inp.wheel[1] != 0.0).then_some(if inp.wheel[1] > 0.0 {
+                        key_names::WHEEL_UP
+                    } else {
+                        key_names::WHEEL_DOWN
+                    })
+                })
+                .and_then(key_name)
         {
             self.set_listening(None);
             self.post_if(k, want::CHANGE, Ev::Change, Payload::Text(name));
@@ -6029,20 +6093,26 @@ impl Core {
                     self.focus_window(w);
                 }
                 let frame = self.window_frame(w).unwrap_or_default();
-                let bar = [frame[0], frame[1], frame[2], frame[1] + TITLE_BAR * s];
-                let close = [frame[2] - TITLE_BAR * s, frame[1], frame[2], bar[3]];
+                let bar = self.title_bar(w).unwrap_or_default();
+                let close = Self::close_of(bar);
                 let grip = [frame[2] - GRIP * s, frame[3] - GRIP * s, frame[2], frame[3]];
                 let resizable = self.has_grip(w);
-                // (the hosted page has no title bar, close box or grip of its own: its host draws its frame, and a
-                //  click at its top is its first row's)
+                // (the hosted page is laid out by its host: never moved by a bar or resized by a grip. The Insert
+                //  menu's page has no title bar either, its host draws its frame, and a click at its top is its first
+                //  row's; a debug page, a Window, has its bar and its close box, tested where they were drawn)
                 let chrome = !self.hosted.is_some_and(|h| h.0 == w);
                 // (a window with `titleBar={false}`: no close box or bar to drag, a click at its top is its contents')
-                let titled = chrome && self.has_title_bar(w);
-                if titled && inside(close, p) {
+                let titled = self.has_title_bar(w);
+                if titled && !chrome && inside(close, p) {
+                    // (a debug page's close box: its host closes it, as Esc asks; its mod hears onClose when its host
+                    //  lets it go, once)
+                    self.host_asks |= out::CLOSE;
+                } else if titled && inside(close, p) {
                     self.close_box(w);
                 } else if titled && self.pop_box(w).is_some_and(|b| inside(b, p)) {
                     self.toggle_pop(w);
                 } else if titled
+                    && chrome
                     && inside(bar, p)
                     && !self.popped_out(w) // (its system window is moved by its host: `PopoutAsk::drag`)
                     && !self.fills_screen(w)
@@ -6316,14 +6386,17 @@ impl Core {
             self.dirty_root_of(k);
             return;
         }
-        // (one input's Keybind, a game control's: its first input, by its place on the controller)
-        let one = self.listening_node().is_some_and(|n| n.props.pad_one);
+        // (one input's Keybind, a game control's: its first input, by its place on the controller; an ocarina note's
+        // takes the right stick's ways too, `ways`)
+        let (one, ways) =
+            self.listening_node().map_or((false, false), |n| (n.props.pad_one, n.props.pad_one && n.props.ways));
+        let inputs = if ways { binds::chord::NOTE_INPUTS } else { binds::chord::INPUTS };
         let faces = if one { [0; 4] } else { inp.pad_faces.unwrap_or(binds::chord::NINTENDO_FACES) };
         // (each present merged since the last tick in its order, then this one's: the chord ends at the first that let
         // every input it took go)
         let mut quiet = true;
         for pad in inp.pad_trail.iter().chain([inp.pad]) {
-            let pad = pad & binds::chord::INPUTS;
+            let pad = pad & inputs;
             let [was, held_before] = self.chord;
             let held_before = held_before & pad;
             let held = pad & !held_before;
@@ -6337,7 +6410,7 @@ impl Core {
             quiet &= pad == 0;
             if got != 0 && held == 0 {
                 self.set_listening(None);
-                self.post_if(k, want::CHANGE, Ev::Change, Payload::Text(binds::chord::name(got, faces)));
+                self.post_if(k, want::CHANGE, Ev::Change, Payload::Text(binds::chord::name_of(got, faces, inputs)));
                 self.dirty_root_of(k);
                 return;
             }
@@ -7063,6 +7136,7 @@ impl Core {
                 ("passInput", p.pass_input),
                 ("banner", p.banner),
                 ("focusEnter", p.focus_enter),
+                ("ways", p.ways),
             ] {
                 if on {
                     props.insert(k.into(), true.into());
@@ -7251,13 +7325,25 @@ impl Core {
     pub fn window_handles(&self, k: Key) -> Option<[[f32; 2]; 3]> {
         let f = self.window_frame(k)?;
         let s = self.scale_of(k);
-        let bar = TITLE_BAR * s;
+        // (its bar as a press tests it: the hosted page's as it was drawn; with none, where one would be)
+        let b = self.title_bar(k).unwrap_or([f[0], f[1], f[2], f[1] + TITLE_BAR * s]);
+        let side = b[3] - b[1];
         Some([
-            [(f[0] + f[2] - bar) * 0.5, f[1] + bar * 0.5],
-            [f[2] - bar * 0.5, f[1] + bar * 0.5],
+            [(b[0] + b[2] - side) * 0.5, (b[1] + b[3]) * 0.5],
+            [b[2] - side * 0.5, (b[1] + b[3]) * 0.5],
             // (the middle of the grip's part on the frame: a window smaller than the grip has the whole of it)
             [(f[2] - GRIP * s).max(f[0]) * 0.5 + f[2] * 0.5, (f[3] - GRIP * s).max(f[1]) * 0.5 + f[3] * 0.5],
         ])
+    }
+
+    /// A window's close box as the player sees it, target px `[x0, y0, x1, y1]`: the square at its title bar's right
+    /// end (the hosted page's bar as it was drawn); none until it is drawn.
+    #[must_use]
+    pub fn close_box_rect(&self, k: Key) -> Option<[f32; 4]> {
+        let f = self.window_frame(k)?;
+        let s = self.scale_of(k);
+        let b = self.title_bar(k).unwrap_or([f[0], f[1], f[2], f[1] + TITLE_BAR * s]);
+        Some([b[2] - (b[3] - b[1]), b[1], b[2], b[3]])
     }
 
     /// A point of the target that no open window (nor the hosted page) covers, for a test's click outside them all.

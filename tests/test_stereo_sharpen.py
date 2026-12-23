@@ -1,15 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The Sharpness row in both eyes (stereo; gpu/vk/vk_draw.cpp sharpen_right_eye, gpu/vk/vk_sharpen.cpp sharpen_run).
+"""The Sharpness row in both eyes (stereo; gpu/vk/vk_draw.cpp finish_right_eye_picture, gpu/vk/vk_sharpen.cpp sharpen_run).
 
 The row sharpens the gameplay upscale's picture right after the upscale writes it (finish_upscale_picture). In a stereo
 frame the right eye's upscale is a stand-in written into the picture's twin, and its dispatch returned before anything ran
 over it: the left eye was sharpened, the right was not, so the eyes differed (the 3D monitor shows a sharp eye and a soft
 one; play.cmd set the row to 0 for that). Now the right eye's dispatch finds its picture as the left eye's does
-(upscale_picture with right_eye; the left eye's request alone otherwise) and sharpen_right_eye draws the row over its twin
+(upscale_picture with right_eye; the left eye's request alone otherwise) and finish_right_eye_picture draws the row over its twin
 on both of the ways the right eye's upscale is written: a stand-in's early return, and the game's own network.
 
 The source: upscale_picture refuses the right eye unless asked for it; the dispatch asks only in the right eye with the row
-on; both right-eye paths reach sharpen_right_eye, which takes the picture under finish_upscale_picture's own condition
+on, or with a mods' world layer (tests/test_stereo_world_layer.py); both right-eye paths reach finish_right_eye_picture, which takes the picture under finish_upscale_picture's own condition
 (its format pair, level 0, the row on, not MAKO's) in the right eye alone. sharpen_run with right_eye copies from and
 stores into the twin (stereo_eyes_image, a storage view of the twin), refuses when the picture has none, reads the twin of
 the scene's depth in GENERAL (never the left eye's depth, a disparity away), and leaves texture_written to the left eye.
@@ -53,24 +53,24 @@ def check_draw(draw):
     need("if (p.stages.empty() || (stereo_eye_right && !right_eye) ||" in pic,
          "upscale_picture refuses the right eye unless it is asked for it")
 
-    fn = flat(section(draw, "static void sharpen_right_eye(", "\n}\n"))
+    fn = flat(section(draw, "static void finish_right_eye_picture(", "\n}\n"))
     in_order(fn, ["const bool takes = !sharpen_only || (picture && in && temporal_sharpen_pair(in->format, picture->format));",
                   "if (stereo_eye_right && picture && takes && !level && sharpen_on() && !temporal_mako_drew(picture) &&",
                   "sharpen_run(cmd, picture, in, true))", "bound().reset();"],
-             "sharpen_right_eye (finish_upscale_picture's condition, the right eye alone, its twin)")
+             "finish_right_eye_picture (finish_upscale_picture's condition, the right eye alone, its twin)")
     fin = flat(section(draw, "static void finish_upscale_picture(", "\n}\n"))
     need("if (picture && takes && !level && sharpen_on() && !temporal_mako_drew(picture) && sharpen_run(cmd, picture, in))" in fin,
          "finish_upscale_picture still sharpens the left eye's picture as before")
 
     disp = flat(section(draw, "void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x", "\n}\n"))
     in_order(disp, ["Texture* const picture = upscale_picture(s, p, &picture_level, &scene_in, &scene_format, &sharpen_only,",
-                    "Texture* const right_picture = stereo_eye_right && sharpen_on()",
+                    "Texture* const right_picture = stereo_eye_right && (sharpen_on() || world_layer_any())",
                     "? upscale_picture(s, p, &right_level, &right_in, nullptr, &right_sharpen_only, nullptr, true, true)",
                     ": nullptr;",
                     "if (stereo_eye_right && (temporal_stand_in(cmd, s, p) || taau_stand_in(cmd, s, p)))",
-                    "return sharpen_right_eye(cmd, right_picture, right_level, right_in, right_sharpen_only), void(st_dispatches++);",
+                    "return finish_right_eye_picture(cmd, right_picture, right_level, right_in, right_sharpen_only), void(st_dispatches++);",
                     "finish_upscale_picture(cmd, picture, picture_level, scene_in, !sharpen_only, !sharpen_only);",
-                    "sharpen_right_eye(cmd, right_picture, right_level, right_in, right_sharpen_only);",
+                    "finish_right_eye_picture(cmd, right_picture, right_level, right_in, right_sharpen_only);",
                     "st_dispatches++;"],
              "dispatch (the right eye's picture asked for, sharpened after a stand-in and after the game's network)")
     # (and a third: a network that does not translate, drawn by upscale_stub in each eye since its right eye's run is armed,
@@ -78,10 +78,10 @@ def check_draw(draw):
     # (Longshot 4.2: the stand-in's condition named, `stub`, for its memory admission first)
     in_order(disp, ["const bool stub = !cp || cp->failed || slow_network;", "if (stub && upscale_stub(cmd, s, stub_key)) {",
                     "const bool pair = temporal_colour_pair(stub_input->format, stub_picture->format);",
-                    "if (stereo_eye_right) sharpen_right_eye(cmd, stub_picture, 0, stub_input, !pair);",
+                    "if (stereo_eye_right) finish_right_eye_picture(cmd, stub_picture, 0, stub_input, !pair);",
                     "else finish_upscale_picture(cmd, stub_picture, 0, stub_input, pair, pair);"],
              "dispatch (the stub's picture: the right eye sharpened, the left eye's takers)")
-    need(disp.count("sharpen_right_eye(") == 3, "dispatch sharpens the right eye on exactly its three upscale paths")
+    need(disp.count("finish_right_eye_picture(") == 3, "dispatch sharpens the right eye on exactly its three upscale paths")
 
 
 def check_sharpen(src):

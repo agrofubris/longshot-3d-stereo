@@ -37,10 +37,10 @@ typedef struct LsSettings {
     int32_t invert_camera_y;                 /* invert_camera_y (controls: host) */
     int32_t invert_aim_x;                    /* invert_aim_x (controls: host) */
     int32_t invert_aim_y;                    /* invert_aim_y (controls: host) */
-    int32_t ocarina_controls;                /* ocarina_controls (controls: host) */
     int32_t camera_speed;                    /* camera_speed (controls: host) */
     int32_t menu_confirm_button;             /* menu_confirm_button (controls: host) */
     int32_t menu_back_button;                /* menu_back_button (controls: host) */
+    int32_t ocarina_n64_prompts;             /* ocarina_n64_prompts (controls: host) */
     int32_t controller_in_background;        /* controller_in_background (controls: host) */
     int32_t keyboard;                        /* keyboard (controls: host) */
     int32_t stick_dead_zone_percent;         /* stick_dead_zone_percent (controls: host) */
@@ -385,10 +385,10 @@ typedef struct LsSettings {
     "invert_camera_y int32_t 0\n" \
     "invert_aim_x int32_t 0\n" \
     "invert_aim_y int32_t 0\n" \
-    "ocarina_controls int32_t 0\n" \
     "camera_speed int32_t 0\n" \
     "menu_confirm_button int32_t 0\n" \
     "menu_back_button int32_t 0\n" \
+    "ocarina_n64_prompts int32_t 0\n" \
     "controller_in_background int32_t 0\n" \
     "keyboard int32_t 0\n" \
     "stick_dead_zone_percent int32_t 0\n" \
@@ -506,7 +506,7 @@ typedef struct LsSettings {
     "memory_budget int32_t 0\n" \
     "reshade_preset int32_t 0\n" \
     "reshade_user_pick int32_t 0\n" \
-    "dlss int32_t 0\n" \
+    "dlss int32_t 0 upscaler\n" \
     "dlss_model int32_t 0\n" \
     "fsr4_model int32_t 0\n" \
     "dlss_pre_bloom int32_t 0\n" \
@@ -747,10 +747,10 @@ extern "C++" { template <uint64_t V> struct LsSettingsLayout { static constexpr 
     X(invert_camera_y, "invert_camera_y") \
     X(invert_aim_x, "invert_aim_x") \
     X(invert_aim_y, "invert_aim_y") \
-    X(ocarina_controls, "ocarina_controls") \
     X(camera_speed, "camera_speed") \
     X(menu_confirm_button, "menu_confirm_button") \
     X(menu_back_button, "menu_back_button") \
+    X(ocarina_n64_prompts, "ocarina_n64_prompts") \
     X(controller_in_background, "controller_in_background") \
     X(keyboard, "keyboard") \
     X(stick_dead_zone_percent, "stick_dead_zone_percent") \

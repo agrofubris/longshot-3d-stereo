@@ -122,6 +122,23 @@ void hos_mem_init(uint64_t image_end) {
 #endif
 }
 
+/* (longshot, #4278) A render-target pool past 900 MB (outputs above 4K, widened 4K, or HOS_RT_POOL_MB) grows the game's
+   Graphics child heap inside ModuleSystem byte for byte; under the 9809 MB default total, 1000+ MB left ModuleSystem
+   short of save-slots' caption reserve at boot. Grow the automatic total by the excess, rounded up to AllocateMemoryBlock's
+   2 MB alignment so odd-MB pools (1373 MB at 7680x2160, 915 MB at 5120x2160) never leave ModuleSystem 1 MB tighter. */
+void hos_mem_fit_rt_pool(uint64_t pool) {
+#ifndef A64_MEM_ZERO
+    const uint64_t cap = 900ULL << 20;
+    const uint64_t top = HOS_SPACE_END < 0x3000000000ULL ? HOS_SPACE_END : 0x3000000000ULL;   /* below VAMM (hos_svc.c) */
+    const uint64_t max_total = top > HOS_HEAP_BASE ? top - HOS_HEAP_BASE : 0;
+    if (HOS_SETTING_START(memory_mb, 0) <= 0 && pool > cap && hos_total_memory + 0x1FFFFFULL < max_total &&
+        pool - cap <= max_total - hos_total_memory - 0x1FFFFFULL)
+        hos_total_memory += ((pool - cap) + 0x1FFFFFULL) & ~0x1FFFFFULL;
+#else
+    (void)pool;
+#endif
+}
+
 uint64_t hos_region_floor(void) { return region_floor; }
 
 /* (longshot, the control bridge: host/control.c) Whether [addr, addr + size) is wholly inside memory the runtime has
@@ -356,8 +373,6 @@ static void discard_pages(uint64_t addr, uint64_t size) {
     }
 #endif
 #if defined(_WIN32) && !defined(__EMSCRIPTEN__)
-    extern int hos_large_pages;   /* (hos_main.c: large pages cannot be discarded) */
-    if (hos_large_pages) return;
     typedef DWORD(WINAPI * DiscardFn)(PVOID, SIZE_T);
     static DiscardFn discard;
     static int looked;
@@ -459,16 +474,18 @@ void hos_mark_written(const void *p, size_t n) {
     const uintptr_t a = (uintptr_t)p - (uintptr_t)A64_MEM;
     if (!n || (uintptr_t)p < (uintptr_t)A64_MEM || a >= HOS_GUEST_SPACE) return;
     if (n > HOS_GUEST_SPACE - a) n = (size_t)(HOS_GUEST_SPACE - a);   /* (longshot: a range past the window's end clamped) */
+    uint8_t *const dirty = A64_DIRTY;
     uintptr_t q = a >> 12, last = (a + n - 1) >> 12;
     if (last >= A64_DIRTY_PAGES) last = A64_DIRTY_PAGES - 1;
     /* (group by group, each group of the range from its first page's to its last's: the marks of the pages its window
        holds, up to the next group's first page, then its summary byte, rt/a64.h A64_DIRTY_SUM, before any later page's
        mark. A walk that takes the byte then sees no mark of this range that the window does not read: host/rx_backend.c
        collect_sum. A range that ends on a group's first page sets that group's byte too, as A64_MARK does) */
-    for (uintptr_t g = q >> A64_DIRTY_SUM_SHIFT; g <= last >> A64_DIRTY_SUM_SHIFT && g < A64_DIRTY_SUMS; g++) {
-        const uintptr_t next = (g + 1) << A64_DIRTY_SUM_SHIFT, end = next < last ? next : last;
-        for (; q <= end; q++) __atomic_store_n(&A64_DIRTY[q], 1, __ATOMIC_RELEASE);
-        __atomic_store_n(&A64_DIRTY[A64_DIRTY_PAGES + g], 1, __ATOMIC_RELEASE);
+    const uintptr_t last_group = last >> A64_DIRTY_SUM_SHIFT;   /* (last is clamped, so its group fits too) */
+    for (uintptr_t g = q >> A64_DIRTY_SUM_SHIFT; g <= last_group; g++) {
+        const uintptr_t end = g == last_group ? last : (g + 1) << A64_DIRTY_SUM_SHIFT;
+        for (; q <= end; q++) __atomic_store_n(&dirty[q], 1, __ATOMIC_RELEASE);
+        __atomic_store_n(&dirty[A64_DIRTY_PAGES + g], 1, __ATOMIC_RELEASE);
     }
 }
 #endif

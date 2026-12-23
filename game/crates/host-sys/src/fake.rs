@@ -84,6 +84,7 @@ struct Host {
     key_taps: std::collections::HashSet<c_int>,
     input_taken: bool,
     ui_focus: bool,
+    popout_focus: bool,
     romfs: BTreeMap<String, Vec<u8>>,
     files: HashMap<PathBuf, Vec<u8>>,
     version: String,
@@ -581,6 +582,8 @@ struct PadHost {
     given: Option<u32>,
     torn: bool,
     set: Option<(Option<HosPad>, u32)>,
+    /// The transform handed to the host (`hos_pad_transform`): `None` none (null).
+    transform: Option<crate::ffi::HosPadTransform>,
     presses: [i64; 16],
     item_use: u8,
     menu_button: i32,
@@ -590,6 +593,8 @@ struct PadHost {
     rumbles: Vec<(f64, i32)>,
     motion: Option<crate::input::Motion>,
     device: i32,
+    /// How `hos_pad_device` answers instead of [`Self::device`] ([`set_pad_device_read`]).
+    device_read: Option<fn() -> i32>,
 }
 
 /// Sets the player's controller as the game last read it (`hos_pad_last`'s record: the HID's bits, sticks of
@@ -639,6 +644,13 @@ pub fn set_pad_device(device: i32) {
     with(|h| h.pad.device = device);
 }
 
+/// Has `hos_pad_device` answer by `read`, called at each ask outside the stand-in's own state (so it may ask the host
+/// or the game anything, as the real host's does: since #4182 its answer with no pad read reads the start's Headset
+/// row, host/headset_pad.c hos_headset_gamepad).
+pub fn set_pad_device_read(read: fn() -> i32) {
+    with(|h| h.pad.device_read = Some(read));
+}
+
 /// Makes every read of the last record torn (`hos_pad_last`'s -1), or not.
 pub fn set_pad_torn(torn: bool) {
     with(|h| h.pad.torn = torn);
@@ -655,6 +667,12 @@ pub fn pad_watching() -> bool {
 #[must_use]
 pub fn published_pad() -> Option<(Option<HosPad>, u32)> {
     with(|h| h.pad.set)
+}
+
+/// The transform the code under test last handed the host (`hos_pad_transform`): `None` none.
+#[must_use]
+pub fn published_transform() -> Option<crate::ffi::HosPadTransform> {
+    with(|h| h.pad.transform)
 }
 
 /// A press of A as the host takes one on a mod's pause menu button: counted for the button the cursor is on, true when
@@ -736,6 +754,11 @@ pub fn set_input_taken(taken: bool) {
 /// Sets whether a UI window has the focus (and the player's input with it), as the renderer's UI tells the host.
 pub fn set_ui_focus(focus: bool) {
     with(|h| h.ui_focus = focus);
+}
+
+/// Sets whether the UI window with the focus is popped out beside the game, which keeps its controllers.
+pub fn set_popout_focus(focus: bool) {
+    with(|h| h.popout_focus = focus);
 }
 
 /// A file of the game's RomFS.

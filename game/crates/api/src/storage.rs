@@ -45,7 +45,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use game_sites::MainThread;
@@ -81,7 +81,7 @@ pub const STAGED_MAX: usize = 4;
 /// How long a request can wait for a progress file to open. Once claimed, its snapshot follows
 /// that write through close and commit. Hosts without identified opens use the first close or
 /// completion. Compare event times so a late frame cannot make a timely request expire (#3718).
-pub const REQUEST_WAIT_NS: i64 = game_core::save_now::WAIT_NS;
+pub const REQUEST_WAIT_NS: i64 = game_core::save_now::CONFIRM_TIMEOUT_NS;
 /// A data version's highest.
 pub const DATA_VERSION_MAX: i64 = 2_147_483_647;
 /// A value's JSON text, at most (`LSAPI_VALUE_BYTES`).
@@ -116,6 +116,8 @@ pub fn file_max(s: Scope) -> usize {
 pub enum Note {
     /// Take each mod's `storage.save` snapshot when the next frame handles this request.
     Request,
+    /// The latest request was withdrawn before any write: its snapshot must not go to another save.
+    Withdrawn,
     /// The game opened a slot's `progress.sav` to read it: it loads that slot.
     Read(i32),
     /// Progress opened through an alias, so the host cannot identify its slot.
@@ -715,6 +717,8 @@ struct WriterShared {
     /// The global and profile scopes whose write failed, (mod, scope): made dirty again at the next hand-over, so
     /// a failed write is tried again (a second later), not lost until the mod's next change.
     failed: Mutex<Vec<(String, Scope)>>,
+    /// Per-save writes and removals that failed.
+    save_failures: AtomicU32,
 }
 
 /// A job done: `false` when a write failed.
@@ -755,13 +759,16 @@ fn run_job(disk: &dyn Disk, j: &Job) -> bool {
 impl WriterShared {
     /// A job run; a global or profile write that failed noted for the next hand-over.
     fn ran(&self, j: &Job) {
-        if !run_job(self.disk.as_ref(), j)
-            && let Job::Write { id, sc: sc @ (Scope::Global | Scope::Profile), .. } = j
-        {
-            let mut f = self.failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if !f.iter().any(|(i, s)| i == id && s == sc) {
-                f.push((id.clone(), *sc));
-            }
+        if run_job(self.disk.as_ref(), j) {
+            return;
+        }
+        let Job::Write { id, sc: sc @ (Scope::Global | Scope::Profile), .. } = j else {
+            self.save_failures.fetch_add(1, Ordering::Relaxed);
+            return;
+        };
+        let mut f = self.failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !f.iter().any(|(i, s)| i == id && s == sc) {
+            f.push((id.clone(), *sc));
         }
     }
 
@@ -831,6 +838,11 @@ impl WriterShared {
         self.work.notify_one();
     }
 
+    fn idle(&self) -> bool {
+        let q = self.lock();
+        !q.busy && q.jobs.is_empty()
+    }
+
     /// What the writer will leave in `path`, when a job for it waits: `Some(Some(data))` a write, `Some(None)` a
     /// delete, `None` nothing waits (the disk has it).
     fn peek(&self, path: &Path) -> Option<Option<Data>> {
@@ -868,10 +880,15 @@ struct Inner {
     cfg: StorageConfig,
     stores: Vec<Store>,
     cur_slot: Option<i32>,
+    /// The working data is a slot's read (a load) since the playthrough began; a slot the game only saved to, as a
+    /// new game's first save on the title screen, is not.
+    slot_read: bool,
     unknown_load: bool,
     waiting: Option<(i64, Snapshot)>,
     writes: Vec<Attempt>,
     last_started: u64,
+    /// The highest write whose commit was handled.
+    published: u64,
     /// Pin the account for all file paths derived from this batch, even if the mount changes mid-frame.
     account: Option<String>,
     mount: u64,
@@ -1189,11 +1206,24 @@ impl Inner {
         self.writes[i].staged = true;
     }
 
+    /// A save was committed without the mods' data of it.
+    fn lost_save(&self, writer: &WriterShared) {
+        if !self.stores.is_empty() {
+            writer.save_failures.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
     fn publish(&mut self, writer: &Arc<WriterShared>, write: u64, slot: i32, journal: Option<&mut Journal>) {
-        let Some(i) = self.writes.iter().position(|w| w.write == write && w.slot == slot) else { return };
+        self.published = self.published.max(write);
+        let Some(i) = self.writes.iter().position(|w| w.write == write && w.slot == slot) else {
+            // (its open was lost: the mods' data of this save was not kept)
+            self.lost_save(writer);
+            return;
+        };
         let mut attempt = self.writes.remove(i);
         if !attempt.staged {
             host_sys::log::warn("mod storage: ignoring publication without the matching close");
+            self.lost_save(writer);
             return;
         }
         let Some(snapshot) = attempt.snapshot.take() else { return };
@@ -1230,6 +1260,7 @@ impl Inner {
             Note::Request => {
                 self.waiting = Some((at_ns, self.snapshot(journal)));
             }
+            Note::Withdrawn => self.waiting = None,
             // Only act_on_notes switches accounts. A stray mount cannot change the loaded slot.
             Note::Mount(_) => (),
             Note::Read(slot) => {
@@ -1243,6 +1274,7 @@ impl Inner {
                     self.work_from_slot(writer, k, slot);
                 }
                 self.cur_slot = Some(slot);
+                self.slot_read = true;
                 self.loaded(Some(slot), observed_at);
             }
             Note::Write(event) => {
@@ -1290,6 +1322,7 @@ impl Inner {
                     self.work_empty(k);
                 }
                 self.cur_slot = None;
+                self.slot_read = false;
                 self.loaded(None, observed_at);
             }
             Note::AccountDeleted(uid, slot) => {
@@ -1308,6 +1341,7 @@ impl Inner {
                 }
                 if self.cur_slot == Some(slot) {
                     self.cur_slot = None;
+                    self.slot_read = false;
                 }
             }
         }
@@ -1349,6 +1383,7 @@ impl Inner {
             self.work_empty(k);
         }
         self.cur_slot = None;
+        self.slot_read = false;
         self.waiting = None;
         self.loaded(None, order);
     }
@@ -1518,15 +1553,18 @@ impl Storage {
             #[cfg(test)]
             synchronous: false,
             failed: Mutex::default(),
+            save_failures: AtomicU32::new(0),
         });
         let inner = Inner {
             cfg,
             stores: Vec::new(),
             cur_slot: None,
+            slot_read: false,
             unknown_load: false,
             waiting: None,
             writes: Vec::new(),
             last_started: 0,
+            published: 0,
             account: None,
             mount: 0,
             title_was: false,
@@ -1580,6 +1618,15 @@ impl Storage {
         self.notes.shared.watching.store(true, Ordering::Relaxed);
     }
 
+    /// How far the mods' part of the game's saves has come, for the power menu ([`game_core::save_now`]).
+    pub fn save_receipt(&mut self) -> game_core::save_now::StorageReceipt {
+        let write = self.lock().published;
+        // (the failures after the queue: the worker counts one before it is idle again)
+        let idle = self.writer.idle();
+        let failures = self.writer.save_failures.load(Ordering::Relaxed);
+        game_core::save_now::StorageReceipt { write, idle, failures }
+    }
+
     /// At the acquire phase, before the mods' frame event: the title screen seen (`on_title`: the game's state says
     /// so, `None` when the game cannot tell), the notes acted on (the journal following the save's moments), and the
     /// global and profile data quiet for a second handed to the writer.
@@ -1594,6 +1641,43 @@ impl Storage {
             inner.title_seen = false;
         }
         if let Some(title) = on_title {
+            if !title && inner.title_was && !inner.slot_read {
+                // (the title left with no slot loaded: a new game, whose data starts empty. What a mod set on the
+                // title belongs to no playthrough and is not carried into it; a load from the title has made the
+                // working data its slot's, and a load noted only now replaces it below. A slot the new game's first
+                // save made while the title was still reported is not a load: what that save wrote of the mods' data
+                // was the title's, so it goes, as a save of empty data leaves none)
+                for k in 0..inner.stores.len() {
+                    inner.work_empty(k);
+                }
+                if let Some(slot) = inner.cur_slot {
+                    let dir = inner.slot_dir(slot);
+                    for st in &mut inner.stores {
+                        st.base.take_if(|b| b.0 == slot);
+                        st.base_refused.take_if(|b| b.0 == slot);
+                        self.writer.enqueue(Job::DeleteFile(dir.join(&st.file)));
+                    }
+                }
+                // (a save asked while the title was still reported keeps no snapshot of the title's data: one still
+                // open takes the new game's at its close, as a save without a request does; one already closed takes
+                // the emptied data now, the new game's as it starts. A write of the playthrough before the title keeps
+                // that one's, frozen as the title came. And the new game's data is new to the mods: `save.loaded` with
+                // no slot, as a load tells it, so a mod sets its data up there, its dataVersion the first)
+                inner.waiting = None;
+                let serial = inner.save_serial;
+                for w in inner.writes.iter_mut().filter(|w| w.playthrough == serial && !w.staged) {
+                    w.snapshot = None;
+                }
+                for i in 0..inner.writes.len() {
+                    if inner.writes[i].playthrough == serial && inner.writes[i].staged {
+                        inner.writes[i].snapshot = None; // (its journal mark is not held while the new one is taken)
+                        let snapshot = inner.snapshot(Some(journal));
+                        inner.writes[i].snapshot = Some(snapshot);
+                    }
+                }
+                inner.loaded_pending = true;
+                inner.loaded_slot = None;
+            }
             let entering = title && !inner.title_was;
             inner.title_was = title;
             if title {
@@ -1874,10 +1958,23 @@ impl Storage {
         Ok(true)
     }
 
+    /// Each write made as it is handed over, on this thread: a test sees every one, none replaced by a later one.
+    #[cfg(test)]
+    pub(crate) fn write_at_once_for_tests(&mut self) {
+        Arc::get_mut(&mut self.writer).expect("no other handle").synchronous = true;
+    }
+
     /// Up to `timeout_ns` waiting for everything handed over to be written (the tests', and the close's after its
     /// flush).
     pub fn wait_written(&self, timeout_ns: i64) -> bool {
         self.writer.wait(timeout_ns)
+    }
+
+    /// Whether a global or profile file handed over could not be written, and has not been written since: the disk has
+    /// its last copy ([`Self::wait_written`] first).
+    #[must_use]
+    pub fn write_failed(&self) -> bool {
+        !self.writer.failed.lock().unwrap_or_else(std::sync::PoisonError::into_inner).is_empty()
     }
 }
 
@@ -2096,6 +2193,68 @@ mod tests {
         n.host_write(Published, 2, 5, 20, 6);
         s.flush_handle().flush(SECOND, None);
         assert_eq!(disk.text(&path).as_deref(), Some(original));
+    }
+
+    #[test]
+    fn the_receipt_follows_the_commit_and_the_mods_files() {
+        use SaveWriteKind::{Published, Staged, Started};
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        Arc::get_mut(&mut s.writer).unwrap().synchronous = true;
+        s.watch(&main);
+        let mut j = Journal::new();
+        let n = s.notes();
+        n.mounted(10, Some(1));
+        n.note_on(Note::Read(4), 10);
+        let mut save = |s: &mut Storage, write, slot, kinds: &[SaveWriteKind]| {
+            for &kind in kinds {
+                n.host_write(kind, write, slot, 10, write as i64);
+            }
+            at(s, &main, &mut j, 0);
+            let r = s.save_receipt();
+            (r.write, r.idle, r.failures)
+        };
+        assert_eq!(save(&mut s, 1, 5, &[Started, Staged]), (0, true, 0), "not committed");
+        assert_eq!(save(&mut s, 1, 5, &[Published]), (1, true, 0), "no mod has data");
+        assert_eq!(save(&mut s, 2, 5, &[Published]), (2, true, 0), "nor loses any");
+
+        s.attach(&main, "a/b", Version::new(1, 0, 0));
+        assert_eq!(save(&mut s, 3, 5, &[Started, Staged, Published]), (3, true, 0), "no file to remove");
+        s.set(&main, "a/b", Scope::Save, "k", "101").unwrap();
+        assert_eq!(save(&mut s, 4, 5, &[Started, Staged, Published]), (4, true, 0));
+        assert_eq!(save(&mut s, 5, 5, &[Published]), (5, true, 1), "its open was never seen");
+        // (a file stands where the slot's folder goes)
+        disk.put(format!("/u/modstore/save/{:032x}/slot_07", 1), b"x".to_vec());
+        assert_eq!(save(&mut s, 6, 7, &[Started, Staged, Published]), (6, true, 2));
+    }
+
+    #[test]
+    fn a_withdrawn_request_leaves_no_old_data_to_the_next_save() {
+        use SaveWriteKind::{Published, Staged, Started};
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        Arc::get_mut(&mut s.writer).unwrap().synchronous = true;
+        s.attach(&main, "a/b", Version::new(1, 0, 0));
+        let mut j = Journal::new();
+        let n = s.notes();
+        n.mounted(10, Some(1));
+        n.note_on(Note::Read(4), 10);
+        at(&mut s, &main, &mut j, 0);
+        s.set(&main, "a/b", Scope::Save, "k", "101").unwrap();
+        n.note_on(Note::Request, 10);
+        at(&mut s, &main, &mut j, 0);
+        n.note_on(Note::Withdrawn, 10);
+        s.set(&main, "a/b", Scope::Save, "k", "202").unwrap();
+        // (the pause menu's Save, which asks for nothing)
+        for kind in [Started, Staged, Published] {
+            n.host_write(kind, 1, 5, 10, 1);
+        }
+        at(&mut s, &main, &mut j, 0);
+        let kept = disk.text(format!("/u/modstore/save/{:032x}/slot_05/a~b.json", 1)).unwrap();
+        assert!(kept.contains("202") && !kept.contains("101"), "{kept}");
     }
 
     #[test]
@@ -2772,6 +2931,193 @@ mod tests {
         s.frame(&main, 0, Some(false), &mut j);
         assert_eq!(s.get(&main, "a/b", Scope::Save, "k").unwrap(), None, "a new game's data starts empty");
         assert_eq!(s.take_loaded(&main), Some(None));
+    }
+
+    #[test]
+    fn a_write_on_the_title_screen_is_not_carried_into_the_new_game() {
+        // (the title screen has no playthrough: a new game started from it begins with empty data, so what a mod set
+        // there, the flags included, belongs to no game; a write once the new game plays is its own and is saved)
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        Arc::get_mut(&mut s.writer).unwrap().synchronous = true;
+        let mut j = Journal::new();
+        s.attach(&main, "a/b", Version::new(1, 0, 0));
+        let notes = s.notes();
+        s.frame(&main, 0, Some(true), &mut j); // (the title screen)
+        s.set(&main, "a/b", Scope::Save, "k", "1").unwrap();
+        s.frame(&main, 0, Some(true), &mut j);
+        s.frame(&main, 0, Some(false), &mut j); // (a new game)
+        assert_eq!(s.get(&main, "a/b", Scope::Save, "k").unwrap(), None, "a new game's data starts empty");
+        s.set(&main, "a/b", Scope::Save, "m", "2").unwrap();
+        notes.note(Note::Written(0)); // (the new game's autosave)
+        s.frame(&main, 0, Some(false), &mut j);
+        assert_eq!(s.get(&main, "a/b", Scope::Save, "m").unwrap().as_deref(), Some("2"), "the game's own write kept");
+        let saved = disk.text("/u/modstore/save/0001/slot_00/a~b.json").unwrap();
+        assert!(saved.contains("\"m\":2") && !saved.contains("\"k\""), "{saved}");
+    }
+
+    #[test]
+    fn a_save_asked_on_the_title_screen_keeps_none_of_its_data() {
+        // (the game can ask the new game's first save while it still reports the title: the request's snapshot is of
+        // the title's data, which the new game does not carry, so the save writes the new game's)
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        Arc::get_mut(&mut s.writer).unwrap().synchronous = true;
+        let mut j = Journal::new();
+        s.attach(&main, "a/b", Version::new(1, 0, 0));
+        let notes = s.notes();
+        s.frame(&main, 0, Some(true), &mut j); // (the title screen)
+        s.set(&main, "a/b", Scope::Save, "k", "1").unwrap();
+        notes.note(Note::Request); // (the new game's autosave asked, the title still reported)
+        s.frame(&main, 0, Some(true), &mut j);
+        s.frame(&main, 0, Some(false), &mut j); // (the new game)
+        s.set(&main, "a/b", Scope::Save, "m", "2").unwrap();
+        notes.note(Note::Written(0));
+        s.frame(&main, 0, Some(false), &mut j);
+        let saved = disk.text("/u/modstore/save/0001/slot_00/a~b.json").unwrap();
+        assert!(
+            saved.contains("\"m\":2") && !saved.contains("\"k\""),
+            "the new game's data, none of the title's: {saved}"
+        );
+    }
+
+    #[test]
+    fn a_save_opened_on_the_title_screen_writes_the_new_games_data() {
+        // (the new game's first save can open its file while the game still reports the title: the write has taken
+        // the request's snapshot of the title's data by then, and the new game does not carry it)
+        use SaveWriteKind::{Published, Staged, Started};
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        Arc::get_mut(&mut s.writer).unwrap().synchronous = true;
+        let mut j = Journal::new();
+        s.attach(&main, "a/b", Version::new(1, 0, 0));
+        let notes = s.notes();
+        s.frame(&main, 0, Some(true), &mut j); // (the title screen)
+        s.set(&main, "a/b", Scope::Save, "k", "1").unwrap();
+        notes.note(Note::Request);
+        notes.note_save_write(Started, 1, 0); // (its file opened, the title still reported)
+        s.frame(&main, 0, Some(true), &mut j);
+        s.frame(&main, 0, Some(false), &mut j); // (the new game)
+        s.set(&main, "a/b", Scope::Save, "m", "2").unwrap();
+        notes.note_save_write(Staged, 1, 0);
+        notes.note_save_write(Published, 1, 0);
+        s.frame(&main, 0, Some(false), &mut j);
+        let saved = disk.text("/u/modstore/save/0001/slot_00/a~b.json").unwrap();
+        assert!(
+            saved.contains("\"m\":2") && !saved.contains("\"k\""),
+            "the new game's data, none of the title's: {saved}"
+        );
+    }
+
+    #[test]
+    fn a_save_closed_on_the_title_screen_writes_none_of_the_titles_data() {
+        // (the new game's first save can open and close its file while the game still reports the title, and be
+        // published only once the new game plays: the title's data it took at its close is not the new game's)
+        use SaveWriteKind::{Published, Staged, Started};
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        Arc::get_mut(&mut s.writer).unwrap().synchronous = true;
+        let mut j = Journal::new();
+        s.attach(&main, "a/b", Version::new(1, 0, 0));
+        let notes = s.notes();
+        s.frame(&main, 0, Some(true), &mut j); // (the title screen)
+        s.set(&main, "a/b", Scope::Save, "k", "1").unwrap();
+        notes.note(Note::Request);
+        notes.note_save_write(Started, 1, 0);
+        notes.note_save_write(Staged, 1, 0); // (its file opened and closed, the title still reported)
+        s.frame(&main, 0, Some(true), &mut j);
+        s.frame(&main, 0, Some(false), &mut j); // (the new game)
+        notes.note_save_write(Published, 1, 0);
+        s.frame(&main, 0, Some(false), &mut j);
+        let saved = disk.text("/u/modstore/save/0001/slot_00/a~b.json").unwrap_or_default();
+        assert!(!saved.contains("\"k\""), "none of the title's data: {saved}");
+    }
+
+    #[test]
+    fn a_save_published_on_the_title_screen_keeps_none_of_its_data() {
+        // (the new game's first save can open, close and be published while the game still reports the title: that
+        // makes the slot the game's, not a load of it, and the new game it plays still starts with empty data)
+        use SaveWriteKind::{Published, Staged, Started};
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        Arc::get_mut(&mut s.writer).unwrap().synchronous = true;
+        let mut j = Journal::new();
+        s.attach(&main, "a/b", Version::new(1, 0, 0));
+        let notes = s.notes();
+        s.frame(&main, 0, Some(true), &mut j); // (the title screen)
+        s.set(&main, "a/b", Scope::Save, "k", "1").unwrap();
+        notes.note(Note::Request);
+        notes.note_save_write(Started, 1, 0);
+        notes.note_save_write(Staged, 1, 0);
+        notes.note_save_write(Published, 1, 0); // (the whole save, the title still reported)
+        s.frame(&main, 0, Some(true), &mut j);
+        let _ = s.take_loaded(&main);
+        s.frame(&main, 0, Some(false), &mut j); // (the new game)
+        assert_eq!(s.get(&main, "a/b", Scope::Save, "k").unwrap(), None, "a new game's data starts empty");
+        assert_eq!(s.take_loaded(&main), Some(None), "`save.loaded` with no slot: the data is new");
+        let saved = disk.text("/u/modstore/save/0001/slot_00/a~b.json").unwrap_or_default();
+        assert!(!saved.contains("\"k\""), "the slot keeps none of the title's data: {saved}");
+        s.set(&main, "a/b", Scope::Save, "m", "2").unwrap();
+        notes.note(Note::Request);
+        notes.note_save_write(Started, 2, 0);
+        notes.note_save_write(Staged, 2, 0);
+        notes.note_save_write(Published, 2, 0);
+        s.frame(&main, 0, Some(false), &mut j);
+        let saved = disk.text("/u/modstore/save/0001/slot_00/a~b.json").unwrap();
+        assert!(saved.contains("\"m\":2") && !saved.contains("\"k\""), "the new game's next save: {saved}");
+    }
+
+    #[test]
+    fn a_new_game_from_the_title_screen_tells_the_mods_its_data_is_new() {
+        // (`save.loaded` with no slot as the new game starts, as after a load: a mod sets its data up there)
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        let mut j = Journal::new();
+        s.attach(&main, "a/b", Version::new(1, 0, 0));
+        s.frame(&main, 0, Some(true), &mut j); // (the title screen)
+        let _ = s.take_loaded(&main); // (the title's own, taken as each frame takes it)
+        s.set(&main, "a/b", Scope::Save, "k", "1").unwrap();
+        s.frame(&main, 0, Some(true), &mut j);
+        assert_eq!(s.take_loaded(&main), None, "nothing new on the title");
+        s.frame(&main, 0, Some(false), &mut j); // (the new game)
+        assert_eq!(s.take_loaded(&main), Some(None), "the new game's data: new, with no slot");
+        assert_eq!(s.take_loaded(&main), None, "once");
+    }
+
+    #[test]
+    fn a_slot_loaded_from_the_title_screen_keeps_its_data() {
+        // (leaving the title screen by a load: the working data is the slot's, whatever the title frames held)
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let mut s = storage(&disk);
+        Arc::get_mut(&mut s.writer).unwrap().synchronous = true;
+        let mut j = Journal::new();
+        s.attach(&main, "a/b", Version::new(1, 0, 0));
+        let notes = s.notes();
+        s.frame(&main, 0, Some(false), &mut j);
+        s.set(&main, "a/b", Scope::Save, "k", "1").unwrap();
+        notes.note(Note::Written(2));
+        s.frame(&main, 0, Some(false), &mut j);
+        s.frame(&main, 0, Some(true), &mut j); // (back to the title screen)
+        assert_eq!(s.get(&main, "a/b", Scope::Save, "k").unwrap(), None);
+        notes.note(Note::Read(2)); // (Continue: the file read while the title is still up)
+        s.frame(&main, 0, Some(true), &mut j);
+        s.frame(&main, 0, Some(false), &mut j);
+        assert_eq!(s.get(&main, "a/b", Scope::Save, "k").unwrap().as_deref(), Some("1"), "the slot's data");
+        assert_eq!(s.slot(&main), Some(2));
     }
 
     /// The host's clock and the frame's both at `t` (a note is stamped with the host's clock as it is queued).

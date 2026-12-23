@@ -88,8 +88,8 @@ pub struct Game {
     pub ui: Arc<super::ui::FakeUi>,
     /// The content stage's result (`game.content`), `None` before it ran or with no content module.
     pub content: Option<serde_json::Value>,
-    /// What the content stage's result was made with: the mod's grants and the values of its settings marked
-    /// `restart`. A start with others runs the module again, as the game's kept plan is made again.
+    /// What the content stage's result was made with: the mod's grants, the Longshot and the values of its settings
+    /// marked `restart`. A start with others runs the module again, as the game's kept plan is made again.
     pub content_key: Option<String>,
     /// The game's data `content.read` reads (`game.contentData`), the content stage's texts over it.
     pub reader: Arc<super::reader::FakeReader>,
@@ -109,6 +109,8 @@ pub struct Game {
     pub post: Arc<super::gfx::FakePost>,
     /// The fake renderer's program hooks (`game.gfx.constants`).
     pub programs: Arc<super::gfx::FakePrograms>,
+    /// The fake renderer's coat (`game.gfx.coat`).
+    pub coat: Arc<super::gfx::FakeCoat>,
     /// The game's memory as the host maps it (`game.memory`).
     pub memory: Arc<super::memory::FakeMemory>,
     /// Every voice the mod started (`game.audio.plays`), and the voices seen so far.
@@ -122,12 +124,9 @@ pub struct Game {
     pub disk: Arc<TestDisk>,
     /// The game restarted (`game.fresh()`): the mod's runtime is stopped and its start made anew before the next step.
     pub restart_wanted: bool,
-    /// The stores have seen this session's title screen: at the mod's first start in it (a game starts there, its mods
-    /// with it, before the play a test's first steps set up). A later start (`game.turnOn()`) is a restart in the same
-    /// playthrough, which sees the game's phase as it is.
-    pub title_told: bool,
-    /// This session's new game has begun (its save closed, its run's settings ended): at the first start of any mod in
-    /// it, the tested mod's even when its switch is off then, so a later turnOn() does not begin it again.
+    /// This session's new game has begun (its save closed, the stores shown the title and, after a test's first steps in
+    /// play, the title left, its run's settings ended): at the first start of any mod in it, the tested mod's even when
+    /// its switch is off then, so a later turnOn() does not begin it again.
     pub new_game_begun: bool,
     /// A hot reload the test asked for (`game.hotReload`), at the next step.
     pub reload_wanted: Option<api::watch::Reason>,
@@ -226,7 +225,6 @@ impl Game {
         self.camera = super::camera::Camera::default();
         self.net = super::net::Net::default();
         self.restart_wanted = true;
-        self.title_told = false;
         self.new_game_begun = false;
         self.log_from = self.rings.lines(&api::ModId::new(self.id.as_str()), 0).len();
     }
@@ -296,6 +294,7 @@ impl Session {
         let drawn = Arc::new(super::gfx::FakeWorld::default());
         let post = Arc::new(super::gfx::FakePost::default());
         let programs = Arc::new(super::gfx::FakePrograms::default());
+        let coat = Arc::new(super::gfx::FakeCoat::default());
         let memory = Arc::new(super::memory::FakeMemory::default());
         let reader = Arc::new(super::reader::FakeReader::default());
         // (the pouch's add takes none of a name the test's PouchActorInfo has no row of, as the game's)
@@ -307,6 +306,7 @@ impl Session {
             post: Some(Arc::clone(&post) as Arc<dyn api::services::host::PostSink>),
             // (the renderer's side of gfx.programs: the hooks kept, nothing drawn)
             programs: Some(Arc::clone(&programs) as Arc<dyn api::services::host::ProgramSink>),
+            coat: Some(Arc::clone(&coat) as Arc<dyn api::services::host::CoatSink>),
             memory: Some(Arc::clone(&memory) as Arc<dyn api::services::host::GameMemory>),
             decode: Some(Arc::new(api::services::ogg::Ogg)),
             streams: Some(Arc::new(api::services::ogg::Ogg)),
@@ -328,6 +328,7 @@ impl Session {
                 world: true,
                 models: true,
                 programs: true,
+                coat: true,
                 map: true,
             },
             ..Default::default()
@@ -407,13 +408,13 @@ impl Session {
             drawn,
             post,
             programs,
+            coat,
             memory,
             plays: Vec::new(),
             voices_seen: BTreeSet::new(),
             script_ns: Vec::new(),
             disk: Arc::clone(&disk),
             restart_wanted: false,
-            title_told: false,
             new_game_begun: false,
             reload_wanted: None,
             reloads: 0,
@@ -533,15 +534,25 @@ impl Session {
         self.scripts.tests_step(&self.main, &mut self.services, kind, info, STEP_NS);
     }
 
-    /// What the content stage's result is kept by, besides the mod's files (which a test does not change): its grants
-    /// and its settings marked `restart`, each id with its value now (the game's plan key, `api::loader::stage`).
+    /// What the content stage's result is kept by, besides the mod's files (which a test does not change): its grants,
+    /// the Longshot and the game build, and its settings marked `restart`, each id with its value now (the game's plan
+    /// key and the plan's stamp, `api::loader::stage`).
     fn content_key(&self, id: &ModId, manifest: &ModManifest, grants: &Grants) -> String {
         use api::bindings::Permission;
         let s = &self.services;
         // (the grants the declarations need, as the game's key holds them: content.add, content.patch and save.flags;
         // the game's also asks that the run plays in the mod's flags profile, which the fake game's stage does not)
         let held = [Permission::ContentAdd, Permission::ContentPatch, Permission::SaveFlags].map(|p| grants.holds(p));
-        let mut key = format!("{held:?}");
+        // (a test's other Longshot is `setVersion`'s, or one with other features: `removeFeature`, `allowTextShown`)
+        let (version, build) = (host_sys::info::version(), host_sys::info::build_id());
+        // (in one order, whichever the test named them in: has() answers the same)
+        let sorted = |names: &[String]| {
+            let mut names = names.to_vec();
+            names.sort_unstable();
+            names
+        };
+        let g = self.game.borrow();
+        let mut key = format!("{held:?} {version} {build} {:?} {:?}", sorted(&g.removed), sorted(&g.previews));
         for r in manifest.settings.iter().filter(|r| r.restart) {
             let v = s.settings.borrow().value(&s.storage.borrow(), id.as_str(), manifest, &r.id);
             key.push_str(&format!("\n{}={}", r.id, v.as_deref().unwrap_or("(none)")));
@@ -603,8 +614,19 @@ impl Session {
             // (a new game's start, as the game's: on the title, no save open (a save's settings at their defaults), a
             // new run (a run's settings at theirs), before any mod starts: the system and added mods' settings the test
             // gave are set at their starts below, the mod's own before its content stage)
+            // (the game starts on the title screen, where its mods start: the stores see it there before any mod's
+            // entry runs. When the test's first steps (enterMap) came before this start, that new game has begun: the
+            // stores see the title left at once, still before any entry, so what every mod's start writes, the mods
+            // that start before the tested one too, is the new game's and stays)
             let s = &self.services;
-            s.storage.borrow_mut().frame(&self.main, host_sys::time::now_ns(), Some(true), &mut s.journal.borrow_mut());
+            let in_play = game_core::state::read().is_some_and(|state| state.mode != game_core::state::Mode::Title);
+            let mut storage = s.storage.borrow_mut();
+            storage.watch(&self.main);
+            storage.frame(&self.main, host_sys::time::now_ns(), Some(true), &mut s.journal.borrow_mut());
+            if in_play {
+                storage.frame(&self.main, host_sys::time::now_ns(), Some(false), &mut s.journal.borrow_mut());
+            }
+            drop(storage);
             s.settings.borrow_mut().run_end();
         }
         self.start_systems();
@@ -630,8 +652,9 @@ impl Session {
         // (the content stage: before the entry, as the loader runs it at the game's start; its module runs with the
         // mod's grants, every permission it requires among them, and its manifest known, so its settings.get reads the
         // mod's settings as in the game. Once a game: a later game's start (game.fresh()) keeps what it made while the
-        // grants and the settings marked restart are the same, as the game keeps its plan, and runs it again when one
-        // changed; a start in the same game (turnOn) keeps it, as the game makes its content at its own start only)
+        // grants, the Longshot and the settings marked restart are the same, as the game keeps its plan, and runs it
+        // again when one changed; a start in the same game (turnOn) keeps it, as the game makes its content at its own
+        // start only)
         self.services.set_manifest(&id, Some(Arc::clone(&manifest)));
         // (the settings the test gave before this start are the player's, stored before the game starts: the content
         // stage and its key read them, as the game's do; one not to be set yet (a save's, with no save open) is set
@@ -689,18 +712,12 @@ impl Session {
             self.game.borrow_mut().sites = sites;
         }
         self.services.mod_starting(&self.main, &id, &manifest, &grants, system);
-        // (the game starts on the title screen, where its mods start: at the mod's first start of a session the stores
-        // see it there before any play, as a new game's playthrough begins after it, though the test's first steps
-        // (enterMap) ran before this start. A later start in the session (turnOn) is a restart in the same playthrough:
-        // the stores see the game's phase as it is, so a restart in play does not end the playthrough)
+        // (the stores see the game's phase as it is: the session's new game set it before any mod started, and a
+        // later start in the session (turnOn) is a restart in the same playthrough, so a restart in play does not end
+        // the playthrough)
         {
             let s = &self.services;
-            let first = !std::mem::replace(&mut self.game.borrow_mut().title_told, true);
-            let on_title = if first {
-                Some(true)
-            } else {
-                game_core::state::read().map(|state| state.mode == game_core::state::Mode::Title)
-            };
+            let on_title = game_core::state::read().map(|state| state.mode == game_core::state::Mode::Title);
             s.storage.borrow_mut().frame(&self.main, host_sys::time::now_ns(), on_title, &mut s.journal.borrow_mut());
         }
         for (key, json) in settings {

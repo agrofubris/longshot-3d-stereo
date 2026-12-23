@@ -667,7 +667,7 @@ builder {"event":"progress","id":7,"fraction":0.4,"text":"..."}
   |---|---|---|---|
   | `hello` | none: `v` and `stamp` are keys of the request itself | the first request ([above](#the-games-channel-to-its-builder)) | `v`, `builder`, `ops`, `start`; `refused` for another builder's stamp, or none, in `play` |
   | `profile` | none | | the folder, `name`, `color`, `version`, `game`, `start_slot`, `upscalers`, `mods` |
-  | `set_mods` | `mods`, a list of `{id, on}` | changes the order of the profile's mod entries and each one's `on`, nothing else: every other key of an entry (`granted`, `version`, `hash`, `path`, ...) stays as it is whatever the request carries; never touches `trust.json`; under the profile's edit lock | `not_found` for a mod not in the profile (adding one is an install); `busy` while the lock is held |
+  | `set_mods` | `mods`, a list of `{id, on}` | changes the order of the profile's mod entries and each one's `on`, nothing else: every other key of an entry (`granted`, `version`, `hash`, `path`, ...) stays as it is whatever the request carries; never touches `trust.json`; under the profile's edit lock | `not_found` for a mod not in the profile (adding one is an install), but for a built-in mod of this build: its first switch writes its entry, `{id, on}`, with the built-in mods' at the top (an entry a request leaves out stays there too); `system_required` for a required one switched off, its entry there or not (an entry sent as it is passes); `busy` while the lock is held |
   | `restart` | `build`, true or false | notes it; the game then exits normally and the builder starts it again ([as above](#building-again-for-the-game)) | `build`: whether it builds first |
   | `cancel` | `id` | stops that pending request, which answers `cancelled` | whether one was pending |
   | `open` | `what` alone | a link, or a log's or a bug report's file or folder, opened on the desktop by [the sandbox's rule](sandbox.md#what-the-builder-does-for-the-game) | `refused`, `busy` within a second of the last, `failed` |
@@ -1293,19 +1293,33 @@ cache, its shader caches among it, with room for a second (a version switched ba
 | `objects` | an object of the object store (`<store>/compile/v1/objects/`) | its time, made new by each build that uses it (a day at most behind) |
 | `lifts` | a whole lift (`<store>/lifts/<key>/`) | its `complete`, made new when a build takes it |
 | `shaders` | a shader cache folder (`<cache>/shaders/<translator stamp>/<driver>/`) | its `.used`, at each play and preparation |
+| `shader-store` | the whole store (`<cache>/shader-store/`): counted, never let go, as every shader cache points into it (the renderer keeps it to a size) | its folder's time |
 | `runtimes` | a vendor's file or SDK folder (`<cache>/runtimes/`) | its time, made new by each build that uses it |
 | `tools`, `sources` | an unpacked tool or tree (`<cache>/tools/`, `<cache>/sources/`) | its `.used`, at each build |
 | `work` | a work folder (`<cache>/work/<name>/`) | its `build.log`, `build_times.json` or `game_folder.txt` |
 | `mods` | a folder or file of the Mod API's store (`<cache>/mods/`) | its `.used`, else its time; the Mod API registers its own rule (`storage::register`) |
 
-A file hard-linked elsewhere counts its share (a work folder's objects are links of the store's). While the whole is
-over the budget the least recently used entry goes, whatever its kind, but never one used in the last hour, one held
+A file hard-linked elsewhere counts its share (a work folder's objects are links of the store's). What has no use left
+goes first, whatever the budget (below). While the rest is over the budget the least recently used entry goes, whatever its kind, but never one used in the last hour, one held
 (a work folder a build holds, a lift a build uses, a shader cache folder a running game holds, and while any build
 runs, the tools, sources and vendors' files) nor the most recently used of each kind. What a stopped write left (a
-`.part`, a `.tmp`, a work folder's `.gone-`) goes once it is a day old, whatever the budget. A build prunes at
-its end, and play at its end at most once an hour (`<cache>/.pruned`: measuring the whole cache is slow on a hard
-drive); `the cache: ... let go` in the log; the stores are the build's own (`LONGSHOT_STORE`, `dev`'s `--store`: a
-developer's shared store is under the same budget).
+`.part`, a `.tmp`, a work folder's `.gone-`) goes once it is a day old, whatever the budget.
+
+What a newer version replaced goes too, whatever the budget, as each update leaves about 2 GB of it:
+
+- **A shader cache folder** once no game folder uses it, and an hour after its last use. Each game folder that prepares
+  its shaders in it or plays from it is noted there (`.users/`, `shaders::note_user`), and uses it while it exists and
+  its build is of that translator (a runtime's: and of that program cache format), or while the drive it is on is not
+  there. So a version still installed doesn't lose its shaders to an update, however long ago it was played. Over the
+  budget they can still go, as the least recently used, and its next start prepares them again. One whose users may
+  not all be noted (an earlier builder made it or used it since, or a note can't be read) goes two weeks after its last
+  use, when a newer one is there.
+- **An unpacked tree or tool** a day after its last use, when a newer one of its name was used since. The program it
+  came in unpacks it again if it is needed.
+
+A build prunes at its end, once it holds no lock, and play at its end at most once an hour (`<cache>/.pruned`: measuring the whole cache is
+slow on a hard drive); `the cache: ... let go` in the log; the stores are the build's own (`LONGSHOT_STORE`, `dev`'s
+`--store`: a developer's shared store is under the same budget).
 
 `longshot-builder dev storage [--output json|text]` says each kind's size and how many entries it has, against the
 budget, and with `--prune` prunes to it first: a [`storage` event](build-events.md#the-events). `--store` names the

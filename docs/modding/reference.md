@@ -57,6 +57,7 @@ finite: NaN and the infinities are refused as arguments and never returned (and 
 - [longshot/settings-host/store](#longshotsettings-hoststore)
 - [longshot/mods-host](#longshotmods-host)
 - [longshot/benchmark](#longshotbenchmark)
+- [longshot/progress-host](#longshotprogress-host)
 - [longshot/stats](#longshotstats)
 - [longshot/progress](#longshotprogress)
 - [longshot/map](#longshotmap)
@@ -255,7 +256,7 @@ An [event](#event). A map finished loading, with its name: the first frame the g
 saveWriting.on(listener: (e: SaveWriting) => void, options?: SubscribeOptions) -> Subscription
 ```
 
-An [event](#event). The game asked for a save: the player's, an autosave, or a Transition autosave the Insert menu leaves on. Told at the first frame after the request, while the game writes it. `storage.save`'s data went with the save as it was when that frame began, so what belongs in this save is put there before (at `update`), not here. Whether the write then succeeds is not told.
+An [event](#event). Signals an observed save request, including power menu saves during play and while paused. Fires at the next event poll, once per observation, even if the save never reaches disk. The game's built-in System Save can write without this event. The storage service snapshots `storage.save` separately when it processes the request before script callbacks. Keep per-save data current during play. See [save timing](storage.md#save-timing).
 
 | | |
 |---|---|
@@ -398,7 +399,7 @@ Whether `get` can read this switch, counter or enum. Use `exists` to check other
 flags.exists(name: string) -> bool
 ```
 
-Whether the name identifies a supported flag. See `kind` for the supported kinds. False for missing names and unsupported kinds such as arrays. Before the game's flags are made, only a BoolExp can return true.
+Whether the name identifies a supported flag. See `kind` for the supported kinds. False for missing names and unsupported kinds such as a float array. Before the game's flags are made, only a BoolExp can return true.
 
 | | |
 |---|---|
@@ -416,7 +417,7 @@ Whether the name identifies a supported flag. See `kind` for the supported kinds
 flags.kind(name: string) -> GameFlagKind?
 ```
 
-What kind of flag the game keeps under a name, and so which read takes it: `boolean`, `integer`, `natural` and `enumeration` are `get`'s (an enum's name is `enumValue`'s), `text` is `text`'s, `boolExp` is `evaluate`'s, and `floatingPoint` is `getFloat`'s. Null for a missing name, an unsupported kind or before the game's flags are made. A BoolExp is known once the game's list is read.
+What kind of flag the game keeps under a name, and so which read takes it: `boolean`, `integer`, `natural` and `enumeration` are `get`'s (an enum's name is `enumValue`'s), `text` is `text`'s, `boolExp` is `evaluate`'s, `floatingPoint` is `getFloat`'s, and the arrays (`booleanArray`, `integerArray`, `naturalArray` and `enumerationArray`) are `getArray`'s (an enum array's names are `enumArray`'s). Null for a missing name, an unsupported kind or before the game's flags are made. A BoolExp is known once the game's list is read.
 
 | | |
 |---|---|
@@ -434,7 +435,7 @@ What kind of flag the game keeps under a name, and so which read takes it: `bool
 flags.evaluate(name: string) -> bool?
 ```
 
-One of the game's BoolExp flags, worked out now: a flag the game never stores, a rule over other flags that the game's checks ask (`SageOfForest_IsCompleted_Exp` is "`Step_SageOfForest` is `Complete`"; the event flows ask them with `GameDataActor`'s `EventQueryIsGameDataBoolExp`). `get` reads only stored flags, so it does not find these. The rules come from the player's own game (its `GameDataList`). Null when it cannot be answered now: in the game's first frames, while the list is read; a flag it reads is not there yet (before the title screen); or it reads a kind Longshot does not (a BoolArray). Read-only.
+One of the game's BoolExp flags, worked out now: a flag the game never stores, a rule over other flags that the game's checks ask (`SageOfForest_IsCompleted_Exp` is "`Step_SageOfForest` is `Complete`"; the event flows ask them with `GameDataActor`'s `EventQueryIsGameDataBoolExp`). `get` reads only stored flags, so it does not find these. The rules come from the player's own game (its `GameDataList`). Null when it cannot be answered now: in the game's first frames, while the list is read; a flag it reads is not there yet (before the title screen); or it reads an element of a BoolArray, which `evaluate` does not read (`getArray` reads the whole array). Read-only.
 
 | | |
 |---|---|
@@ -452,7 +453,7 @@ One of the game's BoolExp flags, worked out now: a flag the game never stores, a
 flags.enumValue(name: string) -> string?
 ```
 
-An Enum flag's value by its name in the game's list: a challenge's step (`Step_SageOfForest` reads `"Complete"`), a quest's state. `get` gives the same value as the name's hash. Null when the game's flags are not made yet (or the list is still being read, in the game's first frames) or the value is none of the enum's.
+An Enum flag's value by its name in the game's list: a challenge's step (`Step_SageOfForest` reads `"Complete"`), a quest's state. `get` gives the same value as the name's hash. Null when the game's flags are not made yet (or the list is still being read, in the game's first frames) or the value is none of the enum's. An EnumArray's values are `enumArray`'s.
 
 | | |
 |---|---|
@@ -470,7 +471,7 @@ An Enum flag's value by its name in the game's list: a challenge's step (`Step_S
 flags.enumValues(name: string) -> list<string>
 ```
 
-An Enum flag's values' names, in the game's order: a challenge's steps from first to last, so a mod can tell whether a step is reached or passed (`indexOf`), as the game's own "after" checks (strictly after) do. Empty in the game's first frames, while the list is read.
+An Enum or EnumArray flag's values' names, in the game's order: a challenge's steps from first to last, so a mod can tell whether a step is reached or passed (`indexOf`), as the game's own "after" checks (strictly after) do. Empty in the game's first frames, while the list is read.
 
 | | |
 |---|---|
@@ -478,8 +479,44 @@ An Enum flag's values' names, in the game's order: a challenge's steps from firs
 | Context | `mod` |
 | Since | 0.1 |
 | Feature | `game.flags.enumValues` |
-| `name` | `string`: The Enum flag's name (`"Step_SageOfForest"`). |
+| `name` | `string`: The Enum or EnumArray flag's name (`"Step_SageOfForest"`). |
 | Returns | list<`string`>: Its values' names, in order. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `UnknownNameError` |
+
+### flags.getArray()
+
+```
+flags.getArray(name: string) -> list<int>?
+```
+
+An array flag's values (a BoolArray, IntArray, UIntArray or EnumArray in the game's list), each as `get` reads one of its kind: a switch 0 or 1, a number, an enum value's hash (`enumArray` gives their names). The game keeps some records as arrays side by side, one element a slot: `PoeBigInfoData.FenceId[i]` is the Hyrule Field Big Poe spot (1 to 10) of slot `i`, -1 for none yet, and `PoeBigInfoData.IsCompleted[i]` whether that Big Poe was sold ([flag-names.md](flag-names.md) lists them). An array's length is fixed for the run. Read at the call, all at once. Null when the game's flags are not made yet (before the title screen) or the values cannot be read now. Read-only.
+
+| | |
+|---|---|
+| Permission | `state.read` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `game.flags.getArray` |
+| `name` | `string`: The array flag's name (`"PoeBigInfoData.FenceId"`). |
+| Returns | list<`int`>?: Its values, in order; null when not known. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `UnknownNameError` |
+
+### flags.enumArray()
+
+```
+flags.enumArray(name: string) -> value
+```
+
+An EnumArray flag's values by their names in the game's list, as `enumValue` names an Enum's (`PoeBigInfoData.BottleType[i]` is the bottle holding slot `i`'s Big Poe, `"Empty"` when none). Null when the game's flags are not made yet, the list is still being read (in the game's first frames) or the values cannot be read now, and an element null when its value is none of the enum's.
+
+| | |
+|---|---|
+| Permission | `state.read` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `game.flags.enumArray` |
+| `name` | `string`: The EnumArray flag's name (`"PoeBigInfoData.BottleType"`). |
+| Returns | [`value`](#values): Its values' names, in order (a string each, or null); null when not known. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `UnknownNameError` |
 
 ### flags.getFloat()
@@ -506,7 +543,7 @@ Reads a floating-point flag by name, preserving its fractional part and the game
 flags.text(name: string) -> string?
 ```
 
-A text flag's value (a String64 in the game's list): what Link has equipped, by the game's own actor name (`PlayerStatus.EquipHeadArmor` names the mask on the D-pad's up, worn or not: the switch `PlayerStatus.IsActiveHeadArmor` says whether it is on; `PlayerStatus.EquipBoot` the boots on its down, `PlayerStatus.EquipOcarina` the ocarina on its left; `PlayerStatus.EquipWeapon`, `PlayerStatus.EquipShield` and `PlayerStatus.EquipArmor`, by their names the sword, shield and tunic: a new game reads `""` for these three, its Kokiri tunic included). An empty string means the flag holds no text (for `PlayerStatus.EquipHeadArmor`: no mask on the D-pad's up). `get` reads numbers and switches only, so it does not find these. Read at the call: the flag's bytes up to its first NUL, at most 63 of them, as text; a byte that is not UTF-8 (or a character cut at the 63rd byte) becomes U+FFFD, so the string can be a little longer than 63 bytes. Null when the game's flags are not made yet (before the title screen) or the text cannot be read now. Read-only.
+A text flag's value (a String64 in the game's list): what Link has equipped, by the game's own actor name (`PlayerStatus.EquipHeadArmor` names the mask or Lens of Truth on D-pad Up, worn or not. The switch `PlayerStatus.IsActiveHeadArmor` says whether it is on; `PlayerStatus.EquipBoot` the boots on its down, `PlayerStatus.EquipOcarina` the ocarina on its left; `PlayerStatus.EquipWeapon`, `PlayerStatus.EquipShield` and `PlayerStatus.EquipArmor`, by their names the sword, shield and tunic: a new game reads `""` for these three, its Kokiri tunic included). An empty string means the flag holds no text (for `PlayerStatus.EquipHeadArmor`, no accessory on D-pad Up). `get` reads numbers and switches only, so it does not find these. Read at the call: the flag's bytes up to its first NUL, at most 63 of them, as text; a byte that is not UTF-8 (or a character cut at the 63rd byte) becomes U+FFFD, so the string can be a little longer than 63 bytes. Null when the game's flags are not made yet (before the title screen) or the text cannot be read now. Read-only.
 
 | | |
 |---|---|
@@ -601,7 +638,7 @@ A namespace: `pauseMenu` and its members. For a tab with automatic body and foot
 pauseMenu.addButton(options: PauseMenuButtonOptions) -> PauseMenuButton
 ```
 
-Adds a button to the pause menu's System page, until it is released or the mod stops. The page is made with the buttons there are when the game makes its pause menu: add the button as the mod starts (one added later shows from the next time the game makes the menu). A mod has 1 button; the page has room for 2, all mods together: past either, LimitError. Choosing the button does nothing in the game: the mod hears `pressed`, and the pause menu stays open.
+Adds a button to the pause menu's System page, until it is released or the mod stops. The page is made with the buttons there are when the game makes its pause menu: add the button as the mod starts (one added later takes a slot the page already made, if one is free, and shows at once, as a mod switched off and on again does; with no such slot it shows from the next time the game makes the menu). A mod has 1 button; the page has room for 2, all mods together: past either, LimitError. Choosing the button does nothing in the game: the mod hears `pressed`, and the pause menu stays open.
 
 | | |
 |---|---|
@@ -1101,7 +1138,7 @@ Custom UI (spec 11) includes components and hooks over the game's primitives (Bo
 JavaScript Longshot ships (`modapi/ui/runtime.js`), not schema functions: its exports and their rules are in
 [ui.md](ui.md), and their types in `modapi/ui/longshot-ui.d.ts`, included in the API's `longshot.d.ts`.
 
-Features (`has()`): `ui.surface.map`, `ui.surface.minimap`, `ui.hud.lockOn`.
+Features (`has()`): `ui.surface.map`, `ui.surface.minimap`, `ui.hud.lockOn`, `ui.buttonPrompt.gameIcon`, `ui.icon.commonTexture`.
 
 ## longshot/ui/jsx-runtime
 
@@ -1123,7 +1160,7 @@ JavaScript Longshot ships (`modapi/ui/kit.tsx`), not schema functions: its expor
 import storage from "longshot/storage";
 ```
 
-The mod's own data: a key-value store with string keys and [structured values](reference.md#values), in three scopes that are each a `Store` (the same functions). `global` lives with the mod, `profile` with the mod list it was started with, and `save` with the game's save slot: it is committed when the game writes its save, and goes back with the game's when the game loads it again. There are no paths: a mod reaches only its own data. Writes go to the disk in the background; nothing here waits for the disk but the reads of the mod's data when it starts and of a slot's data when the game loads that slot. A key is 1 to 256 bytes of UTF-8 text; a scope holds at most 8192 keys and its quota of bytes (each key's bytes and its value's JSON text, added up). See the [storage guide](storage.md). Since 0.1.
+The mod's key-value store with string keys and [structured values](reference.md#values). All three scopes use the same `Store` functions. `global` lives with the mod, `profile` with its mod list, and `save` with the game's save slot. Longshot queues per-save mod files after it publishes the game's save files, and reads the slot's stored mod data when the game loads it again. A mod can access only its own data by key. Writes run in the background. The mod's data is read from disk as needed when it starts or the game loads a slot. Keys are 1 to 256 bytes of UTF-8 text. A scope holds at most 8192 keys, up to its quota in bytes. The size includes the keys and the values' JSON text. See the [storage guide](storage.md). Since 0.1.
 
 Exports: `global`, `profile`, `save`, `saves`, and `default`.
 
@@ -1141,7 +1178,7 @@ A [Store](#store-interface): `profile.get()`, `profile.has()`, `profile.set()`, 
 
 ### save
 
-A namespace: `save` and its members. Data that lives with the game's save slot, for anything that is part of a playthrough (Modding API spec 9.6). Changes are kept in memory and **committed when the game writes its save**: the data as it was when the game asked to save goes to that slot together with the game's own file. When the game reads a slot's save (loading it from the file select, or reading it again to go back to it), the mod sees that slot's committed data, and changes made since the last save are dropped with the game's; `loaded` says so. Copied and deleted with the slot. Kept beside the save folder, never in the game's own files, which stay as the unmodded game writes them. Quota: 4 MB (4194304 bytes) a mod and a slot. Since 0.1. Feature `storage.save`.
+A namespace: `save` and its members. The mod's working data for the current playthrough (Modding API spec 9.6). Longshot takes a snapshot when it processes a save request before script callbacks. This includes power menu saves during play and while paused. If the write has no matching request snapshot, Longshot uses the data when it processes the progress file's close, or preserves the outgoing data if a load or return to title comes first. After the game files are published, Longshot queues the mod files for the destination slot. A save into another slot carries the playthrough's data there. When the game loads or reloads a slot, the mod sees that slot's stored data. Slot copies and deletions include the mod files. Longshot stores them beside the game's files. Each mod has a quota of 4 MB (4194304 bytes) per slot. See [save timing](storage.md#save-timing). Since 0.1. Feature `storage.save`.
 
 A [Store](#store-interface): `save.get()`, `save.has()`, `save.set()`, `save.remove()`, `save.keys()`, `save.usedBytes()`, `save.dataVersion()`, `save.setDataVersion()`, each with its own feature (`storage.save.get`...).
 
@@ -1151,7 +1188,7 @@ A [Store](#store-interface): `save.get()`, `save.has()`, `save.set()`, `save.rem
 save.slot() -> int?
 ```
 
-Which save slot the data belongs to: the one the game loaded or last saved to. Null on a new game the game has not saved yet, and on the title screen (`game.state()`'s mode `title`), where the data starts empty.
+The current playthrough's slot, which the game loaded or last saved to. Null on the title screen or until a new playthrough's first save.
 
 | | |
 |---|---|
@@ -1168,7 +1205,7 @@ Which save slot the data belongs to: the one the game loaded or last saved to. N
 save.loaded.on(listener: (e: SaveLoaded) => void, options?: SubscribeOptions) -> Subscription
 ```
 
-An [event](#event). A slot's data became current: the game loaded a slot (from the file select, or again to go back to its last save), a new game started in a slot, or the game went back to the title screen (no slot: the data is empty). Fires at the acquire phase of the frame it happened in, after `frame` and before `update`, so a mod migrates or reads the slot's data here and its `update` sees the result. Not fired when the game saves: saving keeps the data as it is.
+An [event](#event). The working data was replaced after a load or reload, a new game, or a return to the title screen. The event fires after `frame` and before `update`, so a listener can migrate or read the current data before `update` runs. Saving preserves the working data, so the event only reports loads and playthrough changes.
 
 | | |
 |---|---|
@@ -1181,7 +1218,7 @@ An [event](#event). A slot's data became current: the game loaded a slot (from t
 
 ### flags
 
-A namespace: `flags` and its members. The mod's own flags, kept with the save slot: switches (0 or 1) and counters (whole numbers in a range) the mod declares in mod.toml's `saveFlags`, read and written by name as the game's own flags are (`game.flags`). They are part of `storage.save`'s data: committed when the game writes its save, back to the slot's values when the game reads it again, empty on the title screen, counted in its quota, and refused with it (`NewerDataError`). A flag never set reads its declared default. The game's own code never reads them: a flag of the game's own save is a content module's saved flag, under the permission `save.flags` (docs/modding/content.md#saved-flags). Since 0.1. Feature `storage.save.flags`.
+A namespace: `flags` and its members. The mod's own switches and counters, declared in mod.toml's `saveFlags` and stored as part of `storage.save`. They use the same snapshots, slot copies, quota and version checks (`NewerDataError`) as the rest of that store. Each flag reads its declared default until set in the current playthrough. The mod reads and writes these flags by name. The game's state uses a separate flag API (`game.flags`). See the [storage guide](storage.md#save-flags). Since 0.1. Feature `storage.save.flags`.
 
 ### flags.get()
 
@@ -1225,7 +1262,7 @@ Whether mod.toml's `saveFlags` declares a flag of that id.
 flags.set(name: string, value: int) -> void
 ```
 
-Changes a declared flag in the current slot's data, at once: `get` reads it back in the same frame, and the game's next save commits it with the rest of `storage.save`. A switch takes 0 or 1, a counter a whole number within its declared `min` and `max`; anything else is refused (`ArgumentError`), never clamped, and nothing changes.
+Changes a declared flag in the current playthrough's working data. `get` reads the new value immediately, and the flag is included in subsequent `storage.save` snapshots. A switch accepts 0 or 1. A counter accepts a whole number within its declared `min` and `max`. Any other value raises `ArgumentError` and leaves the flag unchanged.
 
 | | |
 |---|---|
@@ -1434,7 +1471,7 @@ Takes items from Link, at the call: a pouch content through the game's own actio
 equipmentEligible(slot: EquipmentSlot, item: string) -> bool?
 ```
 
-Checks whether the game's Equipment list allows this actor in the requested slot right now.
+Checks whether Link can assign this actor now. Swords, shields and tunics use the game's Equipment list. Boots require Adult Link to carry the Iron or Hover Boots he wants to assign. At either age, the accessory slot accepts the Lens of Truth (`Armor_GlassTruth`) in Link's pouch or a standard mask he carries or has unlocked. Either the mask's acquisition flag or Happy Mask Shop progress can prove an unlock. After the final payment all eight masks qualify. If neither source confirms an unlock and one is unavailable, a mask outside the pouch returns null.
 
 | | |
 |---|---|
@@ -1704,7 +1741,7 @@ An [event](#event). An item reached Link's inventory, whatever gave it: a chest,
 equipmentChanged.on(listener: (e: EquipmentChangedEvent) => void, options?: SubscribeOptions) -> Subscription
 ```
 
-An [event](#event). What Link wears changed: his sword, shield or tunic equipped, a mask put on or taken off (the accessory, on D-pad Up), his boots put on or off (on D-pad Down). Once for each slot that changed, at the frame's serial point after the game shows the change in his `PlayerStatus` flags (a frame or so after it), whoever made it (the player, the game, a mod's `setEquipment`). Read from the frame a mod first listens: what he wears then is not told, and a save loaded from the title is not a change (read it with `game.flags.text` and `equipmentWorn`).
+An [event](#event). What Link wears changed: his sword, shield or tunic equipped, a mask or the Lens of Truth put on or taken off (the accessory on D-pad Up), his boots put on or off (on D-pad Down). Once for each slot that changed, at the frame's serial point after the game shows the change in his `PlayerStatus` flags (a frame or so after it), whoever made it (the player, the game, a mod's `setEquipment`). Read from the frame a mod first listens: what he wears then is not told, and a save loaded from the title is not a change (read it with `game.flags.text` and `equipmentWorn`).
 
 | | |
 |---|---|
@@ -1748,7 +1785,7 @@ Exports: `get`, `set`, `setHints`, `setLocked`, `changed`, `readChanged`, and `d
 get(id: string) -> value
 ```
 
-A setting's value now: its default while nothing is stored. The content module reads them too (read only: `set` and `changed` are the entry's): its plan is kept by the mod's files and the values of its settings marked `restart`, so a change of one of those runs the content module again at the next start (a setting of scope `save` reads its default there: no save is loaded yet). A toggle is a boolean, a choice its option's index, a slider and a number a number, a text and a color a string (`"#rrggbb"`), a keybind `{ key, pad }` (each a name or null).
+A setting's value now: its default while nothing is stored. The content module reads them too (read only: `set` and `changed` are the entry's): its plan is kept by the mod's files and the values of its settings marked `restart`, so a change of one of those runs the content module again at the next start (a setting of scope `save` reads its default there: no save is loaded yet). A toggle is a boolean, a choice its option's index, a slider and a number a number, a text and a color a string (`"#rrggbb"`), a keybind `{ key, pad }` (each a name or null). A mod whose settings page needs a launcher's layout (a setting's `group`, `developer` and `experimental`: the [settings guide](settings.md#a-launchers-layout)) names `settings.get.layout` in its manifest's `requires`; one whose preset setting fills in its rows (a setting's `presetValues`: [Set by a preset](settings.md#set-by-a-preset)) names `settings.get.presetValues`.
 
 | | |
 |---|---|
@@ -2223,7 +2260,7 @@ Rumbles the controller the player uses, scaled by their Vibration setting (nothi
 
 ### pad
 
-A namespace: `pad` and its members. The controller as the game reads it: its state each frame, and a filter on what the game reads. Since 0.1. Feature `input.pad`.
+A namespace: `pad` and its members. The controller as the game reads it: its state each frame, a filter on what the game reads, and a transform of it. Since 0.1. Feature `input.pad`.
 
 ### pad.state()
 
@@ -2259,6 +2296,24 @@ The kind of controller the player plays with, as `state().device` gives it, with
 | Feature | `input.pad.device` |
 | Returns | [PadDevice](#paddevice-enum): The kind of controller now. |
 | Throws | `ArgumentError`, `ContextError`, `NotAvailableError` |
+
+### pad.transform()
+
+```
+pad.transform(options: PadTransformOptions) -> PadTransform
+```
+
+Transforms what the game reads at every read of the controller, from the next one, with no frame of delay (unlike `intercept`): each stick axis times a factor (`left`, `right`), the controller's motion sensor as a mirror shows it (`motion`: the axes it reverses), and the native mouse camera's motion times a factor (`mouse`; the mouse as the right stick is the right stick). `when: "play"` applies it only while Link is in play: not on the title, the file select, the pause menu and its pages, or the ocarina's staff, which keep their own left and right. It applies after the filters (`intercept`), to the game's reads only: `state()` and a filter's draft are the controller as the player holds it. Several transforms (of one mod or of several) multiply, the product held to -4 to 4. A mod has at most 8 at once. A mirrored world is `{ left: { x: -1 }, right: { x: -1 }, mouse: { x: -1 }, motion: { x: true }, when: "play" }`.
+
+| | |
+|---|---|
+| Permission | `input.write` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `input.pad.transform` |
+| `options` | [PadTransformOptions](#padtransformoptions-record): What it changes; each part left out is as read. |
+| Returns | [PadTransform](#padtransform-handle): The transform, live until it is released, the mod stops or the player takes back its `input.write`. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
 ### pad.intercept()
 
@@ -2423,7 +2478,7 @@ A [DamageRules](#damagerules-interface): `damageDealt.add()`, each with its own 
 
 ### rewards
 
-A namespace: `rewards` and its members. What a placement gives: a chest's item, by the place's `location` (as `items.checked` names it). One mod at a time sets rewards, under the claim `items.rewards` (a randomizer's). Applied by the game where the placement's actor makes its item (a chest's) or sets up its drop, as the actor is created: a reward added while the chest is already there applies once its map is loaded again, so a mod sets them at its start, before Link enters the map. An event's give (`where.gives`: an NPC's gift, a prize, a song, a sale) is changed where the event's action gives it, each time: the item reaches the pouch, while the event's own text and the item it shows stay the game's. Since 0.1. Feature `rules.rewards`.
+A namespace: `rewards` and its members. What a placement gives: a chest's item, by the place's `location` (as `items.checked` names it). Several mods may set rewards at once (a campaign's chests, its minigames' prizes), each place one mod's, under the shared claim `items.rewards`; a mod that lists it in its manifest's `claims` (a randomizer) sets them alone. Applied by the game where the placement's actor makes its item (a chest's) or sets up its drop, as the actor is created: a reward added while the chest is already there applies once its map is loaded again, so a mod sets them at its start, before Link enters the map. An event's give (`where.gives`: an NPC's gift, a prize, a song, a sale) is changed where the event's action gives it, each time: the item reaches the pouch, while the event's own text and the item it shows stay the game's. Since 0.1. Feature `rules.rewards`.
 
 ### rewards.add()
 
@@ -2431,7 +2486,7 @@ A namespace: `rewards` and its members. What a placement gives: a chest's item, 
 rewards.add(rule: RewardRule) -> Rule
 ```
 
-Adds a reward: the placement at `where.location` gives `give.item` in place of its own, from the next frame (the rewards are handed to the game at the frame's serial point, after `update`) until it is removed or the mod stops. The first reward takes the claim `items.rewards` for the mod, and the last one removed gives it back. A later reward for the same place wins. The item is the chest's or the drop itself (its model, a chest's get animation and text, and what reaches the pouch with the item's own count); a mod has at most 4,096 rewards at once, the mods together 4,096. A placement's item must be an actor of the game (its actor table) or one a mod's content declared, by its game name, or a dungeon's item by Longshot's name (`Item_Dungeon_SmallKey_ForestTemple`): the chest then makes the game's own item of the kind (`Item_Dungeon_SmallKey`), and its give counts for the dungeon the name says, wherever the chest is. Any other is an ArgumentError, since a chest given an item the game cannot make stays shut, and so is a dungeon's item of a dungeon the game has no flags of. An event's give (`where.gives`) of a dungeon's item by Longshot's name, in place of any item, gives the game's own item of the kind and the named dungeon's: its `give.count` of small keys when given; with no `give.count`, one, or the event's own count when it replaces the game's own item of the kind. A map, compass or Boss Key is one whatever the count.
+Adds a reward: the placement at `where.location` gives `give.item` in place of its own, from the next frame (the rewards are handed to the game at the frame's serial point, after `update`) until it is removed or the mod stops. The first reward takes the claim `items.rewards` for the mod, beside the other mods that hold it (alone when the mod declares it), and the last one removed gives it back. A reward at a place another running mod's reward has (the same `location`, or the same `gives`, `map` and `giver`) is a ClaimError naming both mods; a later reward of the mod's own for the same place wins. The item is the chest's or the drop itself (its model, a chest's get animation and text, and what reaches the pouch with the item's own count); a mod has at most 4,096 rewards at once, the mods together 4,096, of them at most 1,024 events' gives. A placement's item must be an actor of the game (its actor table) or one a mod's content declared, by its game name, or a dungeon's item by Longshot's name (`Item_Dungeon_SmallKey_ForestTemple`): the chest then makes the game's own item of the kind (`Item_Dungeon_SmallKey`), and its give counts for the dungeon the name says, wherever the chest is. Any other is an ArgumentError, since a chest given an item the game cannot make stays shut, and so is a dungeon's item of a dungeon the game has no flags of. An event's give (`where.gives`) of a dungeon's item by Longshot's name, in place of any item, gives the game's own item of the kind and the named dungeon's: its `give.count` of small keys when given; with no `give.count`, one, or the event's own count when it replaces the game's own item of the kind. A map, compass or Boss Key is one whatever the count.
 
 | | |
 |---|---|
@@ -2489,7 +2544,7 @@ Adds a rule: from the next frame (rules are handed to the game at the frame's se
 
 ### prices
 
-A namespace: `prices` and its members. What a shop asks: the price of an item a shopkeeper offers, by the item, the map and the shopkeeper's placement. One mod at a time sets prices, under the claim `items.prices`. Applied by the game where it reads each offer's price as it sets the shop's offers up, so a price added while a shop is open applies the next time it is opened. Preview: read from the game's code, not confirmed by a run yet (whether the price shown is the one paid). Since 0.1. Feature `rules.prices`.
+A namespace: `prices` and its members. What a shop asks: the price of an item a shopkeeper offers, by the item, the map and the shopkeeper's placement. Several mods may set prices at once, each set of offers one mod's, under the shared claim `items.prices`; a mod that lists it in its manifest's `claims` sets them alone. Applied by the game where it reads each offer's price as it sets the shop's offers up, so a price added while a shop is open applies the next time it is opened. Preview: confirmed by a run in one shop so far (the price shown is the one paid). Since 0.1. Feature `rules.prices`.
 
 ### prices.add()
 
@@ -2497,7 +2552,7 @@ A namespace: `prices` and its members. What a shop asks: the price of an item a 
 prices.add(rule: PriceRule) -> Rule
 ```
 
-Adds a price: every shop's offer the rule's `where` matches asks `price` rupees in place of its own, from the next frame (the prices are handed to the game at the frame's serial point, after `update`) until it is removed or the mod stops. The first price takes the claim `items.prices` for the mod, and the last one removed gives it back. When several match an offer, one naming the shopkeeper wins over one naming the item, which wins over one naming the map only; among equals the later. A mod has at most 4,096 prices at once, the mods together 4,096.
+Adds a price: every shop's offer the rule's `where` matches asks `price` rupees in place of its own, from the next frame (the prices are handed to the game at the frame's serial point, after `update`) until it is removed or the mod stops. The first price takes the claim `items.prices` for the mod, beside the other mods that hold it (alone when the mod declares it), and the last one removed gives it back. A price with the same `where` as another running mod's is a ClaimError naming both mods. When several match an offer, one naming the shopkeeper wins over one naming the item, which wins over one naming the map only; among equals the mod's later. A mod has at most 4,096 prices at once, the mods together 4,096.
 
 | | |
 |---|---|
@@ -3666,7 +3721,7 @@ import gfx from "longshot/gfx";
 
 Graphics of the mod's own (spec 10): screen effects, GLSL fragment shaders the renderer runs as a pass over the picture at a point the mod names (`effect`), or as a chain of passes over the finished picture at present (`outputEffect`). A shader sees the picture and its params, nothing else, and nothing reads its output back; and the mod's own glTF models (`model`), which its world layer (`gfx.world`) draws inside the scene with its shapes. Since 0.1.
 
-Exports: `effect`, `outputEffect`, `renderer`, `screenshot`, `setReShadeSplit`, `model`, `world`, `programs`, and `default`.
+Exports: `effect`, `outputEffect`, `coat`, `renderer`, `screenshot`, `setReShadeSplit`, `model`, `world`, `programs`, `particles`, and `default`.
 
 ### effect()
 
@@ -3702,6 +3757,24 @@ Runs a chain of the mod's shaders over the finished picture from the next frame 
 | Feature | `gfx.outputEffect` |
 | `options` | [`value`](#values): `{ passes, hdr?, order?, when? }`. |
 | Returns | [Effect](#effect-handle): The effect, live until it is released or the mod stops. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### coat()
+
+```
+coat(options: value) -> Coat
+```
+
+Lays a coat over whatever faces the sky, snow for one: the ground, the roofs, the treetops, the ledges of a cliff. It is drawn inside the game's own materials, so it is lit as they are (the sun, the shadows, a lamp) and lies on what the game draws, whatever its shape. It does not lie on what moves on bones (Link, people, animals), on water, or under a roof, an arch or a cave's: the game finds what is over the 128 m around the camera by its own collision, the nearest first, over the first seconds on a map; `options.shelters` names the places the mod knows to be under a roof, bare from the first frame. The first coat of a session builds its graphics programs in the background: a surface takes it once its own is ready. The mod's one coat (LimitError for a second); of several mods' coats, the last made lies. Where the renderer cannot draw one, the picture is the game's.
+
+| | |
+|---|---|
+| Permission | `gfx.coat` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `gfx.coat` |
+| `options` | [`value`](#values): `{ amount?, color?, fade?, shelters? }`: how much lies (0 to 1; left out, 1), its colour (`#rrggbb`; left out, white), the seconds the amount takes to change (0 to 60; left out, 1) and the places it stays out of (at most 512). |
+| Returns | [Coat](#coat-handle): The coat, until it is released or the mod stops. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
 ### renderer()
@@ -3778,7 +3851,7 @@ Reads one of the mod's glTF 2.0 models, a `.glb` or a `.gltf` (with its `.bin` a
 
 ### world
 
-A namespace: `world` and its members. The world layer: simple shapes and the mod's own glTF models the renderer draws inside the 3D scene, hidden (or dimmed) where the scene is in front of them, under the game's HUD. Each shape is a handle the mod moves, restyles or releases; nothing is sent again unless it changes, and a shape that follows an actor is moved by the game each frame with no script running. They are drawn as overlay objects in their own colours, not lit by the game. Limits: 2,000 shapes a mod, 16,384 primitives (a line is 1, a box 12, a circle 48, a billboard 1, a text 1 a byte and 1 for its background, a model 1), and 200,000 triangles of models. Since 0.1. Feature `gfx.world`.
+A namespace: `world` and its members. The world layer: simple shapes and the mod's own glTF models the renderer draws inside the 3D scene, hidden (or dimmed) where the scene is in front of them, under the game's HUD. Each shape is a handle the mod moves, restyles or releases; nothing is sent again unless it changes, and a shape that follows an actor is moved by the game each frame with no script running. They are drawn as overlay objects in their own colours, not lit by the game. Limits: 16,384 shapes a mod, 16,384 primitives (a line is 1, a box 12, a circle 48, a billboard 1, a text 1 a byte and 1 for its background, a model 1), and 200,000 triangles of models. Since 0.1. Feature `gfx.world`.
 
 ### world.line()
 
@@ -4011,6 +4084,47 @@ Scales one float word of a uniform buffer of the program each time it is uploade
 | `program` | `string`: The program's key, 16 hex digits. |
 | `options` | [`value`](#values): `{ buffer, word, factor, reciprocal? }`. |
 | Returns | [ProgramHook](#programhook-handle): The hook, live until it is released or the mod stops. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### particles
+
+A namespace: `particles` and its members. The game's own particle effects (sparks, dust, smoke, magic, a sword's swing), replaced by another or hidden, by name (`"RctHit_Damage"`), as the game's effect links name them. A name may hold `*`, any run of characters (`"Enm_*_Die_Smoke"`). The game reads an effect's name each time it plays one, so a rule holds from the next play: one already playing (a loop) goes on until it ends. A rule lives until it is released or the mod stops. Every mod's rules stand together: for an effect two rules take, the later mod in the load order wins, and of one mod's, the one made later. A mod has at most 256 rules, the mods 1,024 together. Effects the game makes some other way than through its effect links are not seen. Since 0.1. Feature `gfx.particles`.
+
+### particles.replace()
+
+```
+particles.replace(from: string, to: string) -> ParticleRule
+```
+
+Plays another effect wherever the game plays `from`: the effect the game has loaded by the name `to`. The other effect shows only where the game has it loaded: the effects every map loads (a hit's sparks, a sword's swing, an enemy's smoke) everywhere, an area's or an enemy's own only where they are loaded. Elsewhere the game's own effect plays: the rule's `unplayed()` counts those plays, and the mod's log says so once a map. A `to` that never ends by itself (a flame that burns on), played for a short effect, stays where it was made until Link leaves the area, one more at each play. An ArgumentError for a `from` that is not 1 to 63 printable ASCII characters with no spaces (at most 8 `*`, not only `*`), or a `to` that is not a name (1 to 63 printable ASCII characters with no spaces, no `*`, and not beginning with `@Blank`, which the game plays nothing for: `hide` is the call for that). The game keeps 512 replacement names a session (LimitError past that: the same name again is no more).
+
+| | |
+|---|---|
+| Permission | `gfx.particles` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `gfx.particles.replace` |
+| `from` | `string`: The effects to replace: a name, or a pattern with `*`. |
+| `to` | `string`: The effect played in their place, by name. |
+| Returns | [ParticleRule](#particlerule-handle): The rule, live until it is released or the mod stops. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
+
+### particles.hide()
+
+```
+particles.hide(name: string) -> ParticleRule
+```
+
+Plays nothing wherever the game plays `name`: the game is given an empty name, its effect links' own "no effect", so whatever plays it goes on as with an effect that has none (a sound linked beside it still plays). An ArgumentError for a name that is not 1 to 63 printable ASCII characters with no spaces (at most 8 `*`, not only `*`).
+
+| | |
+|---|---|
+| Permission | `gfx.particles` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `gfx.particles.hide` |
+| `name` | `string`: The effects to hide: a name, or a pattern with `*`. |
+| Returns | [ParticleRule](#particlerule-handle): The rule, live until it is released or the mod stops. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError`, `LimitError` |
 
 ## longshot/memory
@@ -4288,7 +4402,7 @@ import content from "longshot/content";
 
 What a mod adds to the game: new items, actors, models, placements in maps, paths and patrols, texts and flags, declared once by the mod's `content` module while the game starts (before its first file is read) and made into the game's own kinds of files on this PC. Every new thing has a mod-owned id (`owner/name:local`) and a game name made of it that no other mod and no game file has, the same at every start. The declarations are callable only from the content module, which has no game and no frames; a mod's entry imports this module for `read` (the game's data, `content.read`). Since 0.1.
 
-Exports: `item`, `actor`, `model`, `modelOf`, `place`, `change`, `changeActor`, `text`, `flag`, `tree`, `messages`, `sound`, `alias`, `path`, `patrol`, `schedule`, `patch`, `read`, and `default`.
+Exports: `item`, `actor`, `model`, `modelOf`, `prop`, `place`, `change`, `changeActor`, `text`, `flag`, `tree`, `messages`, `sound`, `alias`, `path`, `patrol`, `schedule`, `patch`, `particleLimit`, `read`, and `default`.
 
 ### item()
 
@@ -4304,7 +4418,7 @@ A new item: an actor copied from an existing item (`from`) with its own paramete
 | Context | `content` |
 | Since | 0.1 |
 | Feature | `content.item` |
-| `def` | [`value`](#values): The item: `{ id, from, lateName?, name?, description?, params?, rows?, pouch?, model?, skin?, animations?, icon?, slot? }` (docs/modding/content.md#items) |
+| `def` | [`value`](#values): The item: `{ id, from, lateName?, name?, description?, params?, rows?, pouch?, model?, skin?, mesh?, animations?, icon?, slot? }` (docs/modding/content.md#items) |
 | Returns | `string`: The item's game name, such as `Obj_M1a2b3c4d_Rupee7`. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
@@ -4314,7 +4428,7 @@ A new item: an actor copied from an existing item (`from`) with its own paramete
 actor(def: value) -> string
 ```
 
-A new actor (an enemy, a character, an object): a copy of an existing actor's pack (`from`) under a new name, with the component parameters, table rows and model the mod changes, or the copied model with the mod's images as its textures (`skin`). Its behaviour is the actor it copies.
+A new actor (an enemy, a character, an object): a copy of an existing actor's pack (`from`) under a new name, with the component parameters, table rows and model the mod changes, or the copied model with the mod's images as its textures (`skin`). Its behaviour is the actor it copies. `animations` gives it animation files: the mod's own, or the game's (`content.actor.gameAnimations`: `{ game }` one of them, `{ from }` another game actor's). A character's `name`, what it `holds` and how far away it lives (`range`) are `content.actor.character`'s.
 
 | | |
 |---|---|
@@ -4322,7 +4436,7 @@ A new actor (an enemy, a character, an object): a copy of an existing actor's pa
 | Context | `content` |
 | Since | 0.1 |
 | Feature | `content.actor` |
-| `def` | [`value`](#values): The actor: `{ id, from, params?, rows?, model?, skin?, animations?, components?, add?, remove?, scripts? }` (docs/modding/content.md#actors) |
+| `def` | [`value`](#values): The actor: `{ id, from, name?, holds?, range?, params?, rows?, model?, skin?, mesh?, animations?, components?, add?, remove?, scripts? }` (docs/modding/content.md#actors) |
 | Returns | `string`: The actor's game name, such as `Enemy_M1a2b3c4d_RedOctorok`. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
@@ -4362,6 +4476,24 @@ A model of the game's, for an item's or actor's `model`: the model an actor uses
 | Returns | `string`: The name given, the handle a `model` field takes. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
+### prop()
+
+```
+prop(def: value) -> string
+```
+
+A prop: a static mesh of the mod's as a plain object of the world (a table, a crate, a statue), with its own textures and a box collision fitted to it, and no behaviour (it does nothing until the mod's `scripts` or entry give it some). Its model and pack are made on the player's PC from their game, as a skin's are; no game actor is named and none of one's behaviour comes with it. Place it with `place` (docs/modding/content.md#props).
+
+| | |
+|---|---|
+| Permission | `content.add` |
+| Context | `content` |
+| Since | 0.1 |
+| Feature | `content.prop` |
+| `def` | [`value`](#values): The prop: `{ id, mesh, textures, collision?, material?, scripts? }` (docs/modding/content.md#props) |
+| Returns | `string`: The prop's game name, an actor's (`Obj_M1a2b3c4d_PicnicTable`), for `place` and `actors`. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
 ### place()
 
 ```
@@ -4376,7 +4508,7 @@ An actor placed in a map: the game's own or the mod's, at a position, with a rot
 | Context | `content` |
 | Since | 0.1 |
 | Feature | `content.place` |
-| `def` | [`value`](#values): The placement: `{ id, map, actor, position, rotation?, scale?, params?, age?, layer? }` (docs/modding/content.md#placements) |
+| `def` | [`value`](#values): The placement: `{ id, map, actor, position, rotation?, scale?, params?, age?, layer?, createRange? }` (docs/modding/content.md#placements) |
 | Returns | `string`: The placement id, `0x` and 16 hex digits (the child's, when it is placed for both ages). |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
@@ -4404,7 +4536,7 @@ Changes one of the game's own placements in a map: its actor (what is placed the
 changeActor(def: value) -> string
 ```
 
-Changes one of the game's own actors: `actor()`'s kit (a model, a skin, components changed, added and taken away, its rows, animations) applied to the game's actor's own pack under its own name, so every one the game places changes (docs/modding/content.md#changing-the-games-actors). Not `change.actor`: `change` is the function that changes a placement. Two mods changing one place of one actor (a component's path, a row's field) are a conflict, named in the log and on both mods' lines; the one lower in the list is used. One `changeActor` an actor a mod; a mod's own actor is changed in its `actor()`.
+Changes one of the game's own actors: `actor()`'s kit (a model, a skin, components changed, added and taken away, its rows, animations) applied to the game's actor's own pack under its own name, so every one the game places changes (docs/modding/content.md#changing-the-games-actors); and `sounds`, another game actor's sounds, its own kept for what that one has none of (docs/modding/content.md#sounds-of-another-actor). Not `change.actor`: `change` is the function that changes a placement. Two mods changing one place of one actor (a component's path, a row's field) are a conflict, named in the log and on both mods' lines; the one lower in the list is used. One `changeActor` an actor a mod; a mod's own actor is changed in its `actor()`.
 
 | | |
 |---|---|
@@ -4412,7 +4544,7 @@ Changes one of the game's own actors: `actor()`'s kit (a model, a skin, componen
 | Context | `content` |
 | Since | 0.1 |
 | Feature | `content.changeActor` |
-| `def` | [`value`](#values): The change: `{ actor, model?, skin?, components?, add?, remove?, rows?, animations? }` (docs/modding/content.md#changing-the-games-actors) |
+| `def` | [`value`](#values): The change: `{ actor, model?, skin?, components?, add?, remove?, rows?, animations?, holds?, range?, sounds? }` (docs/modding/content.md#changing-the-games-actors) |
 | Returns | `string`: The actor's name, as given. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
@@ -4548,7 +4680,7 @@ A path through one of the game's maps, from points of the mod's: the game's own 
 patrol(def: value) -> string
 ```
 
-A placed character walks a path of the mod's, at every hour: the placement names the path's rail (and reaches as far as the rail goes), and the actor's schedule becomes the game's own walk along the rail its placement names, in place of its other actions, in every state of the story the game schedules it for. Its talk and its other events stay, each state's own. The schedule is the actor's, so every placement of a game actor follows it: the game names an actor for each place it schedules differently. An actor this mod made of a game actor (`actor({ from })`) gets a schedule of its own, a changed copy of the copied actor's, and a placement of the mod's own may walk (`place` with `layer: "static"` and the path's age). The game's walkers find their own way onto the path and back to it when something moves them off. A game placement the map's file does not have, one that is another actor's, or an actor with no schedule is the stage's error at the start: the mod's content is not added (docs/modding/content.md#paths-and-patrols). **Preview**: a game run has confirmed a game character's patrol; a mod's own actor's is yet to be seen.
+A placed character walks a path of the mod's, at every hour: the placement names the path's rail (and reaches as far as the rail goes), and the actor's schedule becomes the game's own walk along the rail its placement names, in place of its other actions, in every state of the story the game schedules it for. Its talk and its other events stay, each state's own. The schedule is the actor's, so every placement of a game actor follows it: the game names an actor for each place it schedules differently. An actor this mod made of a game actor (`actor({ from })`) gets a schedule of its own, a changed copy of the copied actor's, and a placement of the mod's own may walk (`place` with `layer: "static"` and the path's age). The game's walkers find their own way onto the path and back to it when something moves them off. A game placement the map's file does not have, one that is another actor's, or an actor with no schedule is the stage's error at the start: the mod's content is not added (docs/modding/content.md#paths-and-patrols). **Preview**: a game run has confirmed a game character's patrol, and a mod's own guard (a copy of a villager, with `range: 200`) walking.
 
 | | |
 |---|---|
@@ -4556,7 +4688,7 @@ A placed character walks a path of the mod's, at every hour: the placement names
 | Context | `content` |
 | Since | 0.1 |
 | Feature | `content.patrol` |
-| `def` | [`value`](#values): The patrol: `{ path, actor, placement, gait? }` (docs/modding/content.md#paths-and-patrols) |
+| `def` | [`value`](#values): The patrol: `{ path, actor, placement, gait?, holds? }` (docs/modding/content.md#paths-and-patrols) |
 | Returns | `string`: The placement's id, `0x` and 16 hex digits. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
@@ -4566,7 +4698,7 @@ A placed character walks a path of the mod's, at every hour: the placement names
 schedule(def: value) -> string
 ```
 
-A placed character's day, by the hour: a list of actions, each a path walked (`walk`) or a place gone to (`go`, with the way it stands there and what it does), from its hour (`at`) until the next action's. One action alone holds at every hour. It is the actor's schedule, as `patrol` writes one walk: the game's own actions of each kind, in place of the actor's other actions, in every state of the story the game schedules it for; its talk stays, each state's own. A place gone to is made a placement of the game's own kind for it in the map's static file (an anchor), which the character's placement is linked to; the character walks there by itself when the hour comes. A schedule walks one path and goes to at most 9 places. The actor and the placement are the game's or the mod's own, as `patrol`'s (docs/modding/content.md#a-schedule). **Preview**: read from the game's schedules; a game run has yet to confirm it.
+A placed character's day, by the hour: a list of actions, each a path walked (`walk`) or a place gone to (`go`, with the way it stands there and what it does), from its hour (`at`) until the next action's. One action alone holds at every hour. It is the actor's schedule, as `patrol` writes one walk: the game's own actions of each kind, in place of the actor's other actions, in every state of the story the game schedules it for; its talk stays, each state's own. A place gone to is made a placement of the game's own kind for it in the map's static file (an anchor), which the character's placement is linked to; the character walks there by itself when the hour comes. A schedule walks one path and goes to at most 9 places. It may go `home` (by a door of the map) and `sleep`, and have other days while flags are set (`states`, `content.schedule.states`). The actor and the placement are the game's or the mod's own, as `patrol`'s (docs/modding/content.md#a-schedule). **Preview**: read from the game's schedules; a game run has confirmed a bed, a state's `not` and that the last state that holds is the day; a home through a door (that the character disappears there) and `warp` on a change of state are not confirmed yet.
 
 | | |
 |---|---|
@@ -4574,7 +4706,7 @@ A placed character's day, by the hour: a list of actions, each a path walked (`w
 | Context | `content` |
 | Since | 0.1 |
 | Feature | `content.schedule` |
-| `def` | [`value`](#values): The schedule: `{ actor, placement, map, age, actions }` (docs/modding/content.md#a-schedule) |
+| `def` | [`value`](#values): The schedule: `{ actor, placement, map, age, actions?, states?, home?, bed? }` (docs/modding/content.md#a-schedule) |
 | Returns | `string`: The placement's id, `0x` and 16 hex digits. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
@@ -4584,7 +4716,7 @@ A placed character's day, by the hour: a list of actions, each a path walked (`w
 patch(def: value) -> void
 ```
 
-A typed patch of a file the game reads, as a call: the JSON of a file of the mod's `patches/` folder (docs/modding/files.md: keys of a parameter file, rows of a table, placements and rails of a map, texts of a message file, new flags, new events of an event flow), which the content stage writes as such a file, so it applies, conflicts and is logged exactly as that file would be. Its ops may name rows, placements and rails by `where` (`{ actor: "Obj_Pot*" }`) and set a number by `{ $add: n }` or `{ $mul: n }`, resolved on the player's file as the mods above left it, so a patch need not read the game's data first (docs/modding/files.md#deferred-ops-where-and-relative-values). A patch the file's rules refuse is refused here, with the same reason, and the mod's content is not added; an op that does not apply to the player's file (a path or key it lacks) is left out and logged at the start, as the file's would be. For a patch made at the start from the mod's settings marked `restart` or its own files; what the entry read in an earlier session (`read`) reaches it only through a setting marked `restart` the entry set, of scope `profile` or `global` (one of scope `save` reads its default there, as no save is loaded) and of a type that holds the value (a `text` setting holds up to the `maxLength` it declares, 256 bytes when it declares none, 4096 at most). The content module cannot import `longshot/storage`: reading data an earlier session stored is not in the API yet.
+A typed patch of a file the game reads, as a call: the JSON of a file of the mod's `patches/` folder (docs/modding/files.md: keys of a parameter file, rows of a table, placements and rails of a map, texts of a message file, new flags, new events of an event flow), which the content stage writes as such a file, so it applies, conflicts and is logged exactly as that file would be. Its ops may name rows, placements and rails by `where` (`{ actor: "Obj_Pot*" }`) and set a number by `{ $add: n }`, `{ $mul: n }` or `{ $atLeast: n }`, resolved on the player's file as the mods above left it, so a patch need not read the game's data first (docs/modding/files.md#deferred-ops-where-and-relative-values). A patch the file's rules refuse is refused here, with the same reason, and the mod's content is not added; an op that does not apply to the player's file (a path or key it lacks) is left out and logged at the start, as the file's would be. For a patch made at the start from the mod's settings marked `restart` or its own files; what the entry read in an earlier session (`read`) reaches it only through a setting marked `restart` the entry set, of scope `profile` or `global` (one of scope `save` reads its default there, as no save is loaded) and of a type that holds the value (a `text` setting holds up to the `maxLength` it declares, 256 bytes when it declares none, 4096 at most). The content module cannot import `longshot/storage`: reading data an earlier session stored is not in the API yet.
 
 | | |
 |---|---|
@@ -4593,6 +4725,23 @@ A typed patch of a file the game reads, as a call: the JSON of a file of the mod
 | Since | 0.1 |
 | Feature | `content.patch` |
 | `def` | [`value`](#values): The patch: `{ target, ops | rows | placements | texts | flags | rails | flow, column?, file?, create?, description? }` (docs/modding/content.md#typed-patches) |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### particleLimit()
+
+```
+particleLimit(count: int) -> void
+```
+
+Raises how many of the game's particle effects can play at once, from the game's own 512 to at least `count`: past its limit the game leaves out every new effect, its own too, until others end (docs/modding/gfx.md#the-games-effect-limit). Every limit the game has on it is raised together, as the game starts, for the whole session. Of several mods' calls the highest holds: a call never lowers the limit. Each effect playing still costs its own CPU and GPU time.
+
+| | |
+|---|---|
+| Permission | `content.patch` |
+| Context | `content` |
+| Since | 0.1 |
+| Feature | `content.particleLimit` |
+| `count` | `int`: The effects that can play at once: 512 to 1,024. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### read
@@ -4723,7 +4872,7 @@ A map's place name, as the game names it to the player in its language (`KokiriF
 read.mapFrame(map: string) -> Promise<value>
 ```
 
-What the game's own picture of a map on its map screen shows of the world, to put a point of the world on it (a placement's `position` from `placements`, Link's): `picture` the picture's name, which `<Image map>` shows (`longshot/ui`), and the world's X at the picture's left and right edges (`left`, `right`) and its Z at its top and bottom edges (`top`, `bottom`), in the units of `placements`' positions. A point `[x, y, z]` is at `(x - left) / (right - left)` across the picture and `(z - top) / (bottom - top)` down it, whichever way the picture lies over the world. The capture's `height` is the picture's extent along Z for an area and across X for a dungeon (its width), its pixels square. `location` is the place the map screen shows it as (`KokiriForest`). Read from the map screen's files (`Game/MapMenuInfo/`, `Game/MapCaptureInfo/`, as the layers serve them): the place named as this one, else the first place whose maps name it, its child's or adult's picture by the map's rank among them (an `_Alternative` map the place lists: the map it stands for), the top-down capture that picture was made by. A dungeon's map is drawn floor by floor: `floors` lists them top to bottom, each `{ name, back, main, y, places, rooms }` (`name` as the map screen shows it, `3F`, `B1`; `back` its ground and `main` its rooms, pictures `<Image map>` shows, null when the game has none), the floors the game has pictures of, and `picture` is the whole dungeon's (null when it has none), all over the same edges; an area's `floors` is empty. From the game's dungeon maps file (`Banc/BancBasedResource/MapParam`): `places` the ids of the placements its map screen shows on that floor (chests, Gold Skulltulas, doors: ids as `placements` gives them), `rooms` the dungeon's rooms on it (a placement's `params.DefaultDungeonRoomIndex`; a room on several floors is on each), `y` the height the floor starts at (null, and no places or rooms, when the file says nothing of it): a floor above starts higher. `drawn` is the part of the picture the map is drawn on, its opaque pixels' box (a small area's map fills only its middle), `{ left, top, right, bottom }` as fractions of the picture's width and height (a dungeon's: its whole's picture's, else its first floor's; all of it, 0 to 1, when the picture cannot be decoded): to scale that part up to a box. Null when no place names the map or it has no picture of its own. A map screen's file that cannot be read is HostError.
+What the game's own picture of a map on its map screen shows of the world, to put a point of the world on it (a placement's `position` from `placements`, Link's): `picture` the picture's name, which `<Image map>` shows (`longshot/ui`), and the world's X at the picture's left and right edges (`left`, `right`) and its Z at its top and bottom edges (`top`, `bottom`), in the units of `placements`' positions. A point `[x, y, z]` is at `(x - left) / (right - left)` across the picture and `(z - top) / (bottom - top)` down it, whichever way the picture lies over the world. The capture's `height` is the picture's extent along Z for an area and across X for a dungeon (its width), its pixels square. `location` is the place the map screen shows it as (`KokiriForest`). Read from the map screen's files (`Game/MapMenuInfo/`, `Game/MapCaptureInfo/`, as the layers serve them): the first place whose maps name it, but the place named as this one when it has a picture of the map's rank, its child's or adult's picture by the map's rank among them (an `_Alternative` map the place lists: the map it stands for), the top-down capture that picture was made by. A dungeon's map is drawn floor by floor: `floors` lists them top to bottom, each `{ name, back, main, y, places, rooms }` (`name` as the map screen shows it, `3F`, `B1`; `back` its ground and `main` its rooms, pictures `<Image map>` shows, null when the game has none), the floors the game has pictures of, and `picture` is the whole dungeon's (null when it has none), all over the same edges; an area's `floors` is empty. From the game's dungeon maps file (`Banc/BancBasedResource/MapParam`): `places` the ids of the placements its map screen shows on that floor (chests, Gold Skulltulas, doors: ids as `placements` gives them), `rooms` the dungeon's rooms on it (a placement's `params.DefaultDungeonRoomIndex`; a room on several floors is on each), `y` the height the floor starts at (null, and no places or rooms, when the file says nothing of it): a floor above starts higher. `drawn` is the part of the picture the map is drawn on, its opaque pixels' box (a small area's map fills only its middle), `{ left, top, right, bottom }` as fractions of the picture's width and height (a dungeon's: its whole's picture's, else its first floor's; all of it, 0 to 1, when the picture cannot be decoded): to scale that part up to a box. Null when no place names the map or it has no picture of its own. A map screen's file that cannot be read is HostError.
 
 | | |
 |---|---|
@@ -5655,7 +5804,7 @@ A part of a mod's settings, by its row id: what `tab()` leaves out (its page has
 | `id` | `string`: The mod's row id (`ModsHostMod.id`). |
 | `part` | `int`: The part, from 0. |
 | `setting` | `string`: A setting's id whose part to give, or `""`. |
-| Returns | [`value`](#values): `{ settings, part, parts, from, count }`: the part's settings (`ModsHostSetting[]`), which part it is of how many, its first setting's place in the page and the page's settings in all. |
+| Returns | [`value`](#values): `{ settings, part, parts, from, count }`: the part's settings (`ModsHostSetting[]`; a label at most 256 bytes and a help at most 1,024, a longer translation cut and ended with "…"), which part it is of how many, its first setting's place in the page and the page's settings in all. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### find()
@@ -5676,7 +5825,7 @@ The settings of every mod's page a search finds, searched by the game so the scr
 | `most` | `int`: The most to give, 0 to 64. |
 | `skip` | [`value`](#values): The settings not to give, each `<page>:<setting>` (a row the menu finds itself), or null. |
 | `system` | `bool`: Whether Longshot's own mods' settings are given too. |
-| Returns | [`value`](#values): `{ found: [{ id, page, setting, label, help, system, keybind }], more }`: each its mod's row id, page id, the setting's id, label and help, whether the mod is Longshot's and whether the setting is a keybind (rebound on the Keybinds page). |
+| Returns | [`value`](#values): `{ found: [{ id, page, setting, label, help, system, keybind, rank }], more }`: each its mod's row id, page id, the setting's id, label and help (cut as `settings()` cuts them; the search reads them whole), whether the mod is Longshot's, whether the setting is a keybind (rebound on the Keybinds page), and its rank in that order (0 to 3, as the UI kit's `searchRanks` ranks), so a search of its own merges it in its place. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### options()
@@ -5695,7 +5844,7 @@ A choice setting's options, by its mod's row id and the setting's id: what `tab(
 | Feature | `modsHost.options` |
 | `id` | `string`: The mod's row id (`ModsHostMod.id`). |
 | `setting` | `string`: The setting's id. |
-| Returns | [`value`](#values): Its options, in order (`string[]`). |
+| Returns | [`value`](#values): Its options, in order (`string[]`), in the menu's language: each at most 128 bytes, a longer translation cut and ended with "…". |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
 ### startupFailed()
@@ -5704,7 +5853,7 @@ A choice setting's options, by its mod's row id and the setting's id: what `tab(
 startupFailed() -> int?
 ```
 
-How many of the player's mods with a manifest, on at this start, did not load or start; null until every mod of the start has had its start. Taken once, then the same for the session: a mod switched or added later changes nothing. Not counted: one that waits for the player (permissions, its code's warning, a build), and Longshot's own.
+How many of the player's mods with a manifest, on at this start, did not load or start, or could not add its content; null until every mod of the start has had its start. Taken once, then the same for the session: a mod switched or added later changes nothing. Not counted: one that waits for the player (permissions, its code's warning, a build), and Longshot's own.
 
 | | |
 |---|---|
@@ -5975,6 +6124,159 @@ Where the playback `play` started is: whether it plays, has started (Link's firs
 | Returns | [`value`](#values): `{ playing, started, held, over, clean, diverged, frame, end, corrections, why }`: `over`, a playback ended (or was given up) since the last `play`; `clean`, it reached its route's end and never diverged; `why`, `""` for a clean one. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
 
+## longshot/progress-host
+
+```js
+import progressHost from "longshot/progress-host";
+```
+
+The story's progress and the collectibles of the save being played, for Longshot's own Progress and Collectibles pages (the system mod `system/debug-progress`): what the pages list (`catalog`: the chapters with the quest log's words, the story's parts and the side quests, every chest, Gold Skulltula and piece of heart by area, every text in the player's language), made once from the player's own game files and kept in the game folder's `cache/debug-progress/`; each listed flag's value now and each group's state (`values`); and the changes (`set` one flag, `group` a whole part done or not done). The engine says when any of it moved (`changed`), so the pages never poll. Needs `progress.host`, which only Longshot's own system mods may hold. A change is made only while a save is played (`state().play`); the game takes a switch or a chapter's step at its next update. Since 0.1.
+
+Exports: `state`, `catalog`, `values`, `uses`, `set`, `group`, `watch`, `changed`, and `default`.
+
+### state()
+
+```
+state() -> value
+```
+
+Whether the catalog is ready (`ready`), still being made (`reading`: the first time, about a second after the first ask, from the game files; later from the cache, once those files are read to be the same), or why there is none (`why`, a sentence to show); whether a save is played, so a change can be made (`play`); whether the Debug tools are on, which every change needs (`tools`). Asks for nothing itself, and reads no file: the catalog is first made at `catalog()`, or once the Insert menu is open with the Debug tools on.
+
+| | |
+|---|---|
+| Permission | `progress.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `progressHost.state` |
+| Returns | [`value`](#values): `{ ready, reading, why, play, tools }`. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### catalog()
+
+```
+catalog() -> value
+```
+
+What the pages list (`ProgressHostCatalog`), frozen; null until it is ready (`state()`). The first ask starts making it, on a thread of its own: from the cache when it was made before from these very files (a mod's file of the same size is another) for this language, else from the game files. A file that cannot be read or understood makes none, and `state().why` names it.
+
+| | |
+|---|---|
+| Permission | `progress.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `progressHost.catalog` |
+| Returns | [`value`](#values): The catalog, or null. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### values()
+
+```
+values() -> value
+```
+
+Each listed flag's value now and each group's state, read from the save being played (a change made counts as made until the game has taken it). Null until the catalog is ready. Read it when a page opens, after a change, and when `changed` fires.
+
+| | |
+|---|---|
+| Permission | `progress.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `progressHost.values` |
+| Returns | [`value`](#values): `{ flags, groups, waiting, refused, missed }` (`ProgressHostValues`), or null. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### uses()
+
+```
+uses(flags: value) -> value
+```
+
+What sets each of `flags` at its home and where else the game uses it, in their order: what a page's rows say of them, asked for the rows shown (the catalog leaves it out, to be read in one call).
+
+| | |
+|---|---|
+| Permission | `progress.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `progressHost.uses` |
+| `flags` | [`value`](#values): The flags, by their indices in the catalog's `flags` (4096 at most). |
+| Returns | [`value`](#values): `ProgressHostUse` for each. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### set()
+
+```
+set(flag: int, value: int, gifts: bool) -> bool
+```
+
+One listed flag set: a switch or a placement's flag to 0 or 1, a counter to a count, a chapter to one of its steps by its index; a switch that stands for something (a chest's content, a prize, a Gold Skulltula's token, a piece of heart) gives it as it is set and takes it back as it is cleared, with what comes with it (the Bow's quiver and arrows, the Goron's Bracelet that Bombs need unless the story gave it), unless `gifts` is false. Asked now and made at Link's next update, the flag and what it gives together, on the save and the inventory as they are then, or none of it (`values().refused` says why); until then `values()` gives the value asked. True once asked (or already so); false when no save is played, the Debug tools are off, or too many edits wait. A flag the game's data has no entry of is refused when made, and so is every edit still waiting as a map or a save loads, or as an input recording runs. One asked while another waits is planned as if that one were made, and is refused with it.
+
+| | |
+|---|---|
+| Permission | `progress.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `progressHost.set` |
+| `flag` | `int`: The flag, by its index in the catalog's `flags`. |
+| `value` | `int`: Its value: 0 or 1, a count, or a step's index. |
+| `gifts` | `bool`: Give or take back what it stands for too. False: the flag alone. |
+| Returns | `bool`: True once asked. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### group()
+
+```
+group(group: int, done: bool, gifts: bool) -> int
+```
+
+A part of the story or a side quest made done or not done: its chapters moved on to the step it ends at (never back from a later one) or back to the step before it (never on from an earlier one), its switches, its chests that matter and its rewards' chests set or cleared, each giving or taking back what it stands for as `set` does, its rewards given or taken (a counted one, a bottle, only as the part becomes done or a done part is undone), the chapters that wait for one of its chapters moved as the game's own end of it moves them. With `gifts` false only its flags are changed: nothing is given or taken. A switch a new game starts with on is switched on again not done, and left as it is done. One edit, made at Link's next update as `set`'s is, or refused with none of it made; a gift the game refuses all the same leaves its switch as it was, and `values().missed` counts it. The count of changes asked; 0 when it is as asked already, or the edit could not be asked (the Debug tools off, too many waiting); -1 when no save is played.
+
+| | |
+|---|---|
+| Permission | `progress.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `progressHost.group` |
+| `group` | `int`: The group, by its index in the catalog's `groups`. |
+| `done` | `bool`: Done (else not done). |
+| `gifts` | `bool`: Give or take back what its flags stand for, and its rewards, too. False: its flags alone. |
+| Returns | `int`: The changes asked, 0, or -1. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### watch()
+
+```
+watch(shown: bool) -> void
+```
+
+A page of the mod's is shown (true) or no longer (false): while one is, and the Insert menu is open with the Debug tools on, the game makes the catalog (the first time) and looks for changes to tell (`changed`). Counted for each mod: each true needs its false, and a mod that stops shows none.
+
+| | |
+|---|---|
+| Permission | `progress.host` |
+| Context | `mod` |
+| Since | 0.1 |
+| Feature | `progressHost.watch` |
+| `shown` | `bool`: Shown (else no longer). |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `NotAvailableError` |
+
+### changed
+
+```
+changed.on(listener: (e: ProgressHostChanged) => void, options?: SubscribeOptions) -> Subscription
+```
+
+An [event](#event). The catalog became ready (or could not be made), a save was loaded or left, the Debug tools were turned on or off, an edit was made or refused, or a listed flag's value moved: read `state()`, then `values()` (and `catalog()` the first time) again. Looked at every 15 frames (four times a second at 60 fps) while a page watches (`watch(true)`) and the Insert menu is open: with the Debug tools on (which is also when the catalog is first made), or once as they are turned off, to tell it; nothing otherwise. Delivered at the acquire phase, only to mods holding `progress.host`.
+
+| | |
+|---|---|
+| Phase | [`acquire`](#phases), the main thread, #44 in its order |
+| Permission | `progress.host` |
+| Feature | `progressHost.changed` |
+| Payload | [ProgressHostChanged](#progresshostchanged-record) |
+| Since | 0.1 |
+| on() throws | `PermissionError`, `NotAvailableError`, `ArgumentError`, `LimitError` |
+
 ## longshot/stats
 
 ```js
@@ -6160,7 +6462,7 @@ The catalogue's lists, each in the order a list or a filter shows them, the same
 text(key: string, options?: ProgressTextOptions) -> string?
 ```
 
-A text of the catalogue by its key: a line's name by its id, `<id>.reward`, `<id>.needs`, `<id>.detail`, `chapter.<n>`, `place.<area>`, `kind.<kind>`, `reward.<reward>` or `needs.<word>` (each `lists()` entry's `textKey`). In the menu's language, or the one asked for, and in English where that language has no text for it (the catalogue's texts are in English and French for now). Null for a key the catalogue does not have. An area's name as the game itself writes it is `content.read.mapName`'s.
+A text of the catalogue by its key: a line's name by its id, `<id>.reward`, `<id>.needs`, `<id>.detail`, `chapter.<n>`, `place.<area>`, `kind.<kind>`, `reward.<reward>` or `needs.<word>` (each `lists()` entry's `textKey`). In the menu's language, or the one asked for, and in English where that language has no text for it (the catalogue's texts are in English, French and Spanish for now). Null for a key the catalogue does not have. An area's name as the game itself writes it is `content.read.mapName`'s.
 
 | | |
 |---|---|
@@ -6298,7 +6600,7 @@ Adds one marker to a layer, or changes the one of that `id` (whose handle this r
 gameIcons(page: string) -> list<GameIcon>
 ```
 
-The game's own icons on a page: its chests, Gold Skulltulas' signs, hearts, boss room, tablets and facilities, with their placements, where they are, and whether the game shows them now and draws them done. As the page was last loaded into a map screen: empty for a page not loaded yet this session (open the pause map on it, or walk into its area).
+The game's own icons on a page: its chests, Gold Skulltulas' signs, hearts, boss room, tablets and facilities, with their placements, where they are, and whether the game shows them now (a facility only once found; one of no name, or whose name names no flag the save has, at once) and draws them done. As the page was last loaded into a map screen: empty for a page not loaded yet this session (open the pause map on it, or walk into its area).
 
 | | |
 |---|---|
@@ -6316,7 +6618,7 @@ The game's own icons on a page: its chests, Gold Skulltulas' signs, hearts, boss
 override(select: value, options: MapOverrideOptions) -> void
 ```
 
-Shows or hides the game's own icons, or forces their done look, whatever the game would do: every icon of a kind (`"chest"`), or one placement's (`{ placement: "<16 hex digits>" }`); or with `"counters"` and `{ totals }`, whether the area's counters show the totals there are. An override stands until the mod changes it (`show: "game"` with no `done` lets it go) or stops; a placement's stands over its kind's. What the game cannot draw is an ArgumentError: a chest's show and done; a Gold Skulltula's sign's, a heart's and a boss's show; a tablet's show by its kind only; nothing of a facility's or another icon's (a placement's checked by its icon's kind once a page the game loaded has it). Only one mod changes the game's icons: the mod's manifest names the claim `map.game-icons` in its `claims` (a ClaimError otherwise, or when another mod holds it). Reading them (`gameIcons`) needs no claim.
+Shows or hides the game's own icons, or forces their done look, whatever the game would do: every icon of a kind (`"chest"`), or one placement's (`{ placement: "<16 hex digits>" }`); or with `"counters"` and `{ totals }`, whether the area's counters show the totals there are. An override stands until the mod changes it (`show: "game"` with no `done` lets it go) or stops; a placement's stands over its kind's. What the game cannot draw is an ArgumentError: a chest's show and done; a Gold Skulltula's sign's, a heart's, a boss's and a facility's show; a tablet's show by its kind only; nothing of another icon's (a placement's checked by its icon's kind once a page the game loaded has it). A Gold Skulltula's sign or a heart is drawn only once it is taken, whatever its override: the game draws none not taken. A facility shown always is drawn found or not. Only one mod changes the game's icons: the mod's manifest names the claim `map.game-icons` in its `claims` (a ClaimError otherwise, or when another mod holds it). Reading them (`gameIcons`) needs no claim.
 
 | | |
 |---|---|
@@ -6737,6 +7039,39 @@ released.on(listener: (e: ActionEvent) => void) -> Subscription
 
 An [event](#event) of this handle. The action went up this frame. Phase [`acquire`](#phases), #16 in its order; payload [ActionEvent](#actionevent-record). Since 0.1.
 
+### PadTransform (handle)
+
+A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. A transform of what the game reads from the controller (`input.pad.transform`), applied at every read until it is released, the mod stops or the player takes back its `input.write`. Since 0.1.
+
+#### PadTransform.set()
+
+```
+set(options: PadTransformOptions) -> void
+```
+
+Replaces the transform with these options, from the next read: each part left out is as read again.
+
+| | |
+|---|---|
+| Permission | `input.write` |
+| Since | 0.1 |
+| `options` | [PadTransformOptions](#padtransformoptions-record): What it changes now. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `StaleHandleError` |
+
+#### PadTransform.release()
+
+```
+release() -> void
+```
+
+Gives the game the controller as read again, from the next read. A second release does nothing.
+
+| | |
+|---|---|
+| Permission | `none` |
+| Since | 0.1 |
+| Throws | `ArgumentError`, `ContextError` |
+
 ### PointerCapture (handle)
 
 A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. The mouse's movement, given to the mod instead of the game's mouse look while the mod's own window has the focus or the mod holds the camera (spec 9.9). The mouse's position on the screen is never given. Since 0.1.
@@ -6995,6 +7330,39 @@ release() -> void
 ```
 
 Takes the effect off the picture from the next frame. A second release does nothing.
+
+| | |
+|---|---|
+| Permission | `none` |
+| Since | 0.1 |
+| Throws | `ArgumentError`, `ContextError` |
+
+### Coat (handle)
+
+A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. A coat of the mod's over the world (`gfx.coat`), until it is released or the mod stops: it fades out then. Since 0.1.
+
+#### Coat.set()
+
+```
+set(options: value) -> void
+```
+
+Changes some of the coat from the next frame, the amount over `options.fade`. Nothing is built again for it.
+
+| | |
+|---|---|
+| Permission | `gfx.coat` |
+| Since | 0.1 |
+| `options` | [`value`](#values): What changes: `{ amount?, color?, fade?, shelters? }`, each left out as it was. |
+| Throws | `ArgumentError`, `ContextError`, `PermissionError`, `StaleHandleError` |
+
+#### Coat.release()
+
+```
+release() -> void
+```
+
+Takes the coat off: it fades out. A second release does nothing.
 
 | | |
 |---|---|
@@ -7403,6 +7771,39 @@ Places it at a point of the world from the next frame on: a voice of `play` beco
 | Returns | `bool`: True when it plays; false once it has ended. |
 | Throws | `ArgumentError`, `ContextError`, `PermissionError` |
 
+### ParticleRule (handle)
+
+A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. A rule of the mod's over the game's particle effects (`gfx.particles.replace`, `hide`): a mod's resource. Released (its `release()`, a `using` block's end, the mod's stop), the effects it took play as the game has them from their next play. Since 0.1.
+
+#### ParticleRule.unplayed()
+
+```
+unplayed() -> number
+```
+
+How many plays, since the rule was made, could not take its replacement: the game had no effect of that name loaded where it played (an area's or an enemy's own effects are loaded only there), so the game's own effect played. The mod's log says so once a map too. Rules with the same replacement count the same plays. A hide's is always 0.
+
+| | |
+|---|---|
+| Permission | `none` |
+| Since | 0.1 |
+| Returns | `number`: The plays missed. |
+| Throws | `ArgumentError`, `ContextError`, `StaleHandleError` |
+
+#### ParticleRule.release()
+
+```
+release() -> void
+```
+
+Ends the rule. A second release does nothing.
+
+| | |
+|---|---|
+| Permission | `none` |
+| Since | 0.1 |
+| Throws | `ArgumentError`, `ContextError` |
+
 ### LockOnBlock (handle)
 
 A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. Link kept from locking on (`player.blockLockOn`): a mod's resource. Released (its `release()`, a `using` block's end, the mod's stop), lock-on is the game's again from the next frame, once no other block stands. Since 0.1.
@@ -7515,7 +7916,7 @@ An [event](#event) of this handle. The player chose the button (A, or a click). 
 
 ### PauseMenuButton (handle)
 
-A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. A button of the mod's on the pause menu. Released (`release()`, a `using` block's end, the mod's stop), it is not heard at once and is gone the next time the game makes the menu. Since 0.1.
+A handle: an object a call gives the mod, live until `release()` (also its `[Symbol.dispose]`, so `using` works) or the mod's stop. A released handle's other members throw `StaleHandleError`. A button of the mod's on the pause menu. Released (`release()`, a `using` block's end, the mod's stop), it is not heard and is hidden from the page at once. Since 0.1.
 
 #### PauseMenuButton.setVisible()
 
@@ -8305,12 +8706,21 @@ An enum: one of these strings. The kind of controller the player plays with: whi
 
 | Value | Meaning |
 |---|---|
-| `nintendo` | A Switch controller: a Pro Controller, Joy-Con, or one that names itself a Switch's. |
+| `nintendo` | A Switch controller: a Pro Controller, Joy-Con, or one that names itself a Switch's, unless it is known to send an Xbox controller's buttons. |
 | `xbox` | An Xbox controller, or one laid out as one. |
 | `ps4` | A PlayStation 4 controller (DualShock 4). |
 | `ps5` | A PlayStation 5 controller (DualSense). |
 | `steamDeck` | A Steam Deck's controls, or a Steam Controller. |
 | `keyboard` | No controller: the keyboard and mouse. |
+
+### PadTransformWhen (enum)
+
+An enum: one of these strings. When a transform applies (`input.pad.transform`'s `when`). Since 0.1.
+
+| Value | Meaning |
+|---|---|
+| `always` | At every read of the controller, menus and the title included. The default. |
+| `play` | Only while Link is in play: his update ran in the last quarter second, and no game menu (the pause menu and its pages), title screen, file select or ocarina staff is up. The screens drawn over the world keep their own left and right; a turn of the world's (a mirrored picture) follows play. |
 
 ### CameraAttach (enum)
 
@@ -8539,7 +8949,7 @@ An enum: one of these strings. How an override shows the game's icons. Since 0.1
 | Value | Meaning |
 |---|---|
 | `game` | As the game decides (the compass, the map, what was seen): the override let go. |
-| `always` | Always, whether the game would show it or not. |
+| `always` | Always, whether the game would show it or not; a Gold Skulltula's sign or a heart only once it is taken (the game draws none not taken). |
 | `never` | Never. |
 
 ### MapTargetKind (enum)
@@ -8566,6 +8976,10 @@ An enum: one of these strings. What kind of flag the game keeps under a name (`g
 | `floatingPoint` | A floating-point number (`float`). Read it with `flags.getFloat`. |
 | `text` | A text (`string`): `text` reads it. |
 | `boolExp` | A rule over other flags that the game never stores (`boolexp`): `evaluate` works it out. |
+| `booleanArray` | Switches (`boolarray`): `getArray` reads each 0 or 1. |
+| `integerArray` | Signed 32-bit numbers (`intarray`): `getArray` reads them. |
+| `naturalArray` | Unsigned 32-bit numbers (`uintarray`): `getArray` reads them. |
+| `enumerationArray` | Names of a list (`enumarray`): `getArray` reads each value's hash, `enumArray` its name. |
 
 ### SaveStart (record)
 
@@ -8645,7 +9059,7 @@ A record. The game's state as a whole, in one game frame. Frozen. Since 0.1.
 
 ### EquipmentChangedEvent (record)
 
-A record. What `items.equipmentChanged` carries: what Link wears in one slot changed. The sword, shield and tunic are what is equipped; the accessory (a mask, on D-pad Up) and the boots (on D-pad Down) are what he has on: the one assigned there while it is worn, null while it is not. Since 0.1.
+A record. What `items.equipmentChanged` reports for one slot. Swords, shields and tunics report the equipped item. The accessory (a mask or the Lens of Truth on D-pad Up) and boots (on D-pad Down) report the assigned item while Link wears it and null while it is off. Since 0.1.
 
 | Field | Type | Meaning | Feature |
 |---|---|---|---|
@@ -8912,6 +9326,15 @@ A record. What `modsHost.stateChanged` carries. Since 0.1.
 | Field | Type | Meaning | Feature |
 |---|---|---|---|
 | `channel` | `bool` | The tab can be changed now (`state().channel`). |  |
+
+### ProgressHostChanged (record)
+
+A record. What `progressHost.changed` carries. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `ready` | `bool` | The catalog is ready (`state().ready`). |  |
+| `play` | `bool` | A save is played (`state().play`). |  |
 
 ### PermissionChanged (record)
 
@@ -9475,6 +9898,37 @@ An options record: every field may be left out. The options of `input.action`: e
 |---|---|---|---|
 | `consume` | `bool` | While the action's controller buttons are held, the game does not see them (needs `input.write`); left out, false: the game sees them too. Its key is never the game's either way. |  |
 
+### AxisFactors (record)
+
+An options record: every field may be left out. The factors of a transform's two axes (`input.pad.transform`), each from -4 to 4 (-1 reverses the axis, 0 holds it at rest, 2 doubles it; a stick's value past its range is held to it): each may be left out, as 1. A field this version does not have is an ArgumentError. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `x` | `number` | Across: a stick's left (-1) to right (1); the mouse's motion to the right. |  |
+| `y` | `number` | Up and down: a stick's down (-1) to up (1); the mouse's motion down. |  |
+
+### MotionAxes (record)
+
+An options record: every field may be left out. The controller's axes a transform reverses for the motion sensor (`input.pad.transform`'s `motion`): the readings the game is given (its own motion aiming, and the Custom gyro aim) are those of the controller seen in a mirror across each axis that is true. Reversing `x` is a mirror between left and right: a turn to the left reads as one to the right, a tilt up still reads as one up. Each may be left out, as false. A field this version does not have is an ArgumentError. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `x` | `bool` | To the controller's right. |  |
+| `y` | `bool` | Toward its top edge, away from the player. |  |
+| `z` | `bool` | Out of its face. |  |
+
+### PadTransformOptions (record)
+
+An options record: every field may be left out. What `input.pad.transform` changes: each part left out is as the controller is read. A field this version does not have is an ArgumentError. Since 0.1.
+
+| Field | Type | Meaning | Feature |
+|---|---|---|---|
+| `left` | [AxisFactors](#axisfactors-record) | The left stick's axes: Link's movement. |  |
+| `right` | [AxisFactors](#axisfactors-record) | The right stick's axes: the camera, the mouse as the right stick with it. |  |
+| `mouse` | [AxisFactors](#axisfactors-record) | The native mouse camera's motion (the Mouse camera row on Native). |  |
+| `motion` | [MotionAxes](#motionaxes-record) | The controller's axes reversed for its motion sensor. |  |
+| `when` | [PadTransformWhen](#padtransformwhen-enum) | When it applies; left out, `always`. |  |
+
 ### ActionEvent (record)
 
 A record. What an action's `pressed` and `released` carry. Since 0.1.
@@ -9879,8 +10333,8 @@ An options record: every field may be left out. Which shop offers a price is for
 
 | Field | Type | Meaning | Feature |
 |---|---|---|---|
-| `item` | `string` | The item offered, by its actor's name (`Item_Shield_Deku`). |  |
-| `map` | `string` | Only in this map, as `state().map` names it (`KokiriForest`). |  |
+| `item` | `string` | The item offered, by its actor's name (`Shop_Weapon_Shield_Deku`). |  |
+| `map` | `string` | Only in this map, as `state().map` names it (`KokiriForest_Child`). |  |
 | `giver` | `string` | Only from this shopkeeper, by its placement's id (16 hex digits, as `read.placements` gives it). |  |
 
 ### PriceRule (record)
@@ -10086,6 +10540,7 @@ A record. A save slot of the Normal Quest that holds a save (`storage.saves.slot
 |---|---|---|---|
 | `slot` | `int` | The slot's number as the game counts them, 0 to 49. Not always its folder's: past the first six, slot 6 is the folder `slot_12`, slot 7 `slot_14`, and so on. |  |
 | `savedAt` | `int` | When it was saved: seconds since 1 January 1970, UTC. |  |
+| `playTime` | `int`? | The seconds played on the save, as the game counts them and saved with it (its flag `PlayReport_PlaySecond`, which `game.flags.get` reads for the loaded save, live). Null when the save cannot be read, or holds no such count; absent (undefined) in a Longshot older than it, so test it with `== null`, which covers both; a mod that needs it names its feature in its manifest's `requires`. | `storage.saves.slots.playTime` (null without it) |
 
 ### PauseMenuButtonOptions (record)
 
@@ -10227,6 +10682,7 @@ A record. One of the game's own icons on a map page, as the page was last loaded
 | `floor` | `int`? | Its floor, for a page with floors; null for one without, or an icon of every floor. |  |
 | `shown` | `bool` | The game shows it now (after the overrides). |  |
 | `done` | `bool` | The game draws it as done (a chest opened, a Piece of Heart taken). |  |
+| `drawnAt` | [MapAt](#mapat-record)? | Where the game draws it now: the middle of its picture, as the map screen showing its page draws it. Off `at` for the boss room (its face beside its door, further while the door is locked), two of the Water Temple's tablets and the Magic Bean seller; on `at`, to rounding, for the others. Null while no map screen draws it (not shown, on another floor, its page not known yet, or no open screen showing its area page). |  |
 
 ### MapOverrideOptions (record)
 
@@ -10306,7 +10762,7 @@ mod; an error's `name` is its class's. Every one extends `LongshotError`, which 
 | `PermissionError` | The mod does not hold the permission the call needs. The message names the permission. | `permission`: The permission the call needs, as a manifest names it. |
 | `NotAvailableError` | The feature does not exist in this game build (`has()` says false). The message names the feature. | `feature`: The feature this build lacks, as `has()` and `requires` name it. |
 | `UnknownNameError` | A name (a flag, a map, an item) is not in this game build's name list. | `list`: Which name list: `flags`.; `value`: The name that is not in it. |
-| `ClaimError` | Another mod holds the exclusive claim this call needs (spec 9.8: `camera`, `input.pad`, `items.rewards`, `items.prices`, `audio.groups`, `map.game-icons`), or names it in its manifest's `claims`; or the call needs a claim the mod's own manifest must name, and it does not (`map.game-icons`: `holder` is then empty). Nothing was taken. A claim is held from the call that takes it until its handle is released or the mod stops. | `claim`: The claim, as a manifest names it: `camera`, `input.pad`, `items.rewards`, `items.prices`, `audio.groups` or `map.game-icons`.; `holder`: The id of the mod that holds it, or names it in its `claims`; empty when the mod's own manifest does not name a claim it must declare. |
+| `ClaimError` | Another mod holds the exclusive claim this call needs (spec 9.8: `camera`, `input.pad`, `items.rewards`, `items.prices`, `audio.groups`, `map.game-icons`), or names it in its manifest's `claims`; or the call needs a claim the mod's own manifest must name, and it does not (`map.game-icons`: `holder` is then empty). Of a shared claim (`items.rewards`, `items.prices`: several mods hold it at once), also another running mod's rule at the place this one names; the message names both mods and the place. Nothing was taken. A claim is held from the call that takes it until its handle is released or the mod stops. | `claim`: The claim, as a manifest names it: `camera`, `input.pad`, `items.rewards`, `items.prices`, `audio.groups` or `map.game-icons`.; `holder`: The id of the mod that holds it, or names it in its `claims`, or has the place; empty when the mod's own manifest does not name a claim it must declare. |
 | `StaleHandleError` | The handle is no longer live: it was released (its `release()`, or the end of its `using` block), or the mod stopped (spec 9.2). Releasing it again is no error; anything else it is asked is. |  |
 | `ModCallError` | A call to another mod's export failed (spec 9.8): the mod is not running or stopped during the call, the export is not one it has, a value could not cross, or the export threw (the message says what it threw). | `mod`: The mod called.; `reason`: `not-running`, `no-export`, `value`, `threw` or `refused` (game data may not reach a mod with the network). |
 | `NetError` | A connection or a request failed or was refused by the network's rules (spec 9.4): an address on your own network without `net.lan`, a redirect to an origin not granted, a failed handshake, an unreachable server. | `url`: The URL it was for.; `reason`: `refused`, `address`, `redirect`, `failed`, `timeout`, `limit`, `not-text` or `unavailable`. |
@@ -10327,13 +10783,13 @@ subscribed mod in load order, one callback at a time.
 
 | Phase | Thread | Events | Where |
 |---|---|---|---|
-| `acquire` | main | `game.frame`, `storage.save.loaded`, `game.update`, `items.checked`, `items.granted`, `actors.removed`, `actors.spawned`, `actors.died`, `actors.lifted`, `actors.thrown`, `actors.dropped`, `actors.damaged`, `settings.changed`, `settings.readChanged`, `permissions.changed`, `action.pressed`, `action.released`, `pointerCapture.moved`, `dev.reloading`, `stopping`, `game.mapLoading`, `game.mapLoaded`, `game.saveWriting`, `game.flagChanged`, `game.paused`, `settingsHost.changed`, `settingsHost.rowsChanged`, `modsHost.profileChanged`, `modsHost.stateChanged`, `game.songPlayed`, `actors.animated`, `pauseMenuButton.pressed`, `actors.guarded`, `game.flagsChanged`, `items.checksReset`, `progress.changed`, `titleMenuButton.pressed`, `map.changed`, `map.focused`, `map.chosen`, `pauseMenuPage.onExit`, `pauseMenuPage.onEnter`, `pauseMenuFooterButton.pressed`, `items.equipmentChanged` | The main thread's window acquire, reached once per game frame in play, menus, pause, loading and movies (Modding API Plan, S1). Frames the renderer generates do not reach it. The game's background threads (actor creation and deletion, loading, placement) keep running through it, so each service says what is consistent here. |
+| `acquire` | main | `game.frame`, `storage.save.loaded`, `game.update`, `items.checked`, `items.granted`, `actors.removed`, `actors.spawned`, `actors.died`, `actors.lifted`, `actors.thrown`, `actors.dropped`, `actors.damaged`, `settings.changed`, `settings.readChanged`, `permissions.changed`, `action.pressed`, `action.released`, `pointerCapture.moved`, `dev.reloading`, `stopping`, `game.mapLoading`, `game.mapLoaded`, `game.saveWriting`, `game.flagChanged`, `game.paused`, `settingsHost.changed`, `settingsHost.rowsChanged`, `modsHost.profileChanged`, `modsHost.stateChanged`, `game.songPlayed`, `actors.animated`, `pauseMenuButton.pressed`, `actors.guarded`, `game.flagsChanged`, `items.checksReset`, `progress.changed`, `titleMenuButton.pressed`, `map.changed`, `map.focused`, `map.chosen`, `pauseMenuPage.onExit`, `pauseMenuPage.onEnter`, `pauseMenuFooterButton.pressed`, `items.equipmentChanged`, `progressHost.changed` | The main thread's window acquire, reached once per game frame in play, menus, pause, loading and movies (Modding API Plan, S1). Frames the renderer generates do not reach it. The game's background threads (actor creation and deletion, loading, placement) keep running through it, so each service says what is consistent here. |
 
 ## Features
 
 What `has()` and a manifest's `requires` name: a closed list, so `has()` refuses any other name with
 `ArgumentError`. A build lacking one says false; the module `longshot`'s own members always exist and have none.
-A field's feature is the path of the function returning its record, then the field's name.
+A field's feature is the path of the function returning its record (or a list of it), then the field's name.
 
 | Feature | Kind |
 |---|---|
@@ -10417,9 +10873,12 @@ A field's feature is the path of the function returning its record, then the fie
 | `camera.state.fov` | field |
 | `content` | namespace |
 | `content.actor` | function |
+| `content.actor.character` | option |
+| `content.actor.gameAnimations` | option |
 | `content.alias` | function |
 | `content.change` | function |
 | `content.changeActor` | function |
+| `content.changeActor.sounds` | option |
 | `content.flag` | function |
 | `content.flag.saved` | option |
 | `content.item` | function |
@@ -10428,10 +10887,13 @@ A field's feature is the path of the function returning its record, then the fie
 | `content.messages` | function |
 | `content.model` | function |
 | `content.modelOf` | function |
+| `content.particleLimit` | function |
 | `content.patch` | function |
+| `content.patch.flowActor` | option |
 | `content.path` | function |
 | `content.patrol` | function |
 | `content.place` | function |
+| `content.prop` | function |
 | `content.read` | namespace |
 | `content.read.actorName` | function |
 | `content.read.component` | function |
@@ -10449,6 +10911,7 @@ A field's feature is the path of the function returning its record, then the fie
 | `content.read.text` | function |
 | `content.read.version` | function |
 | `content.schedule` | function |
+| `content.schedule.states` | option |
 | `content.sound` | function |
 | `content.text` | function |
 | `content.tree` | function |
@@ -10469,11 +10932,13 @@ A field's feature is the path of the function returning its record, then the fie
 | `game.after` | function |
 | `game.flagChanged` | event |
 | `game.flags` | namespace |
+| `game.flags.enumArray` | function |
 | `game.flags.enumValue` | function |
 | `game.flags.enumValues` | function |
 | `game.flags.evaluate` | function |
 | `game.flags.exists` | function |
 | `game.flags.get` | function |
+| `game.flags.getArray` | function |
 | `game.flags.getFloat` | function |
 | `game.flags.getMany` | function |
 | `game.flags.has` | function |
@@ -10501,9 +10966,13 @@ A field's feature is the path of the function returning its record, then the fie
 | `game.titleMenu.replaceButton` | function |
 | `game.update` | event |
 | `gfx` | namespace |
+| `gfx.coat` | function |
 | `gfx.effect` | function |
 | `gfx.model` | function |
 | `gfx.outputEffect` | function |
+| `gfx.particles` | namespace |
+| `gfx.particles.hide` | function |
+| `gfx.particles.replace` | function |
 | `gfx.programs` | namespace |
 | `gfx.programs.afterDraw` | function |
 | `gfx.programs.blendHistory` | function |
@@ -10541,6 +11010,7 @@ A field's feature is the path of the function returning its record, then the fie
 | `input.pad.device` | function |
 | `input.pad.intercept` | filter |
 | `input.pad.state` | function |
+| `input.pad.transform` | function |
 | `input.pointer` | namespace |
 | `input.pointer.capture` | function |
 | `input.press` | function |
@@ -10660,6 +11130,15 @@ A field's feature is the path of the function returning its record, then the fie
 | `progress.lists` | function |
 | `progress.states` | function |
 | `progress.text` | function |
+| `progressHost` | namespace |
+| `progressHost.catalog` | function |
+| `progressHost.changed` | event |
+| `progressHost.group` | function |
+| `progressHost.set` | function |
+| `progressHost.state` | function |
+| `progressHost.uses` | function |
+| `progressHost.values` | function |
+| `progressHost.watch` | function |
 | `romfs` | namespace |
 | `romfs.load` | function |
 | `romfs.read` | function |
@@ -10689,6 +11168,8 @@ A field's feature is the path of the function returning its record, then the fie
 | `settings` | namespace |
 | `settings.changed` | event |
 | `settings.get` | function |
+| `settings.get.layout` | option |
+| `settings.get.presetValues` | option |
 | `settings.readChanged` | event |
 | `settings.set` | function |
 | `settings.setHints` | function |
@@ -10759,6 +11240,7 @@ A field's feature is the path of the function returning its record, then the fie
 | `storage.saves.current` | function |
 | `storage.saves.profile` | function |
 | `storage.saves.slots` | function |
+| `storage.saves.slots.playTime` | field |
 | `storage.saves.start` | function |
 | `storage.saves.titleSkip` | function |
 | `time` | namespace |
@@ -10766,7 +11248,9 @@ A field's feature is the path of the function returning its record, then the fie
 | `time.every` | function |
 | `time.gameStarted` | function |
 | `time.now` | function |
+| `ui.buttonPrompt.gameIcon` | function |
 | `ui.hud.lockOn` | function |
+| `ui.icon.commonTexture` | function |
 | `ui.surface.map` | function |
 | `ui.surface.minimap` | function |
 | `worker` | module |

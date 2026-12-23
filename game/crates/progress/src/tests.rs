@@ -50,7 +50,7 @@ fn the_built_in_catalogue_reads() {
     assert!(c.hashes.len() > 300 && c.keys.len() > 200, "{} flags, {} keys", c.hashes.len(), c.keys.len());
 }
 
-/// Every line, chapter, area, kind and reward has its name in English and in French; English has every key French has.
+/// Every line, chapter, area, kind and reward has its name in each language; every language has every English key, non-empty.
 #[test]
 fn every_text_of_the_built_in_catalogue_is_written() {
     let c = shipped();
@@ -69,9 +69,13 @@ fn every_text_of_the_built_in_catalogue_is_written() {
             assert!(STRINGS[n].get(&k).is_some_and(|t| !t.is_empty()), "{k} in {l}");
         }
     }
-    assert!(STRINGS[1].keys().all(|k| STRINGS[0].contains_key(k)), "a French key English lacks");
+    for (n, l) in LANGUAGES.iter().enumerate().skip(1) {
+        assert!(STRINGS[n].keys().all(|k| STRINGS[0].contains_key(k)), "a {l} key English lacks");
+        assert!(STRINGS[0].keys().all(|k| STRINGS[n].get(k).is_some_and(|t| !t.is_empty())), "a {l} text is missing");
+    }
     let id = &c.items[0].id;
     assert_eq!(text("fr-CA", id), text("fr", id), "a language's part before -");
+    assert_eq!(text("es-419", id), text("es", id), "a language's part before -");
     assert_eq!(text("ja", id), text("en", id), "a language without its texts: English");
     assert_eq!(text("en", "no.such.key"), None);
 }
@@ -98,7 +102,7 @@ fn a_heart_line_has_a_reward_text_when_it_is_a_heart_container() {
 #[test]
 fn the_short_names_never_repeat_their_kinds_word() {
     let c = shipped();
-    let (en, fr) = (&STRINGS[0], &STRINGS[1]);
+    let en = &STRINGS[0];
     for i in &c.items {
         let house = i.kind == "quest" && i.id.split('.').nth(2).is_some_and(|n| n.starts_with("skulltula_house"));
         let named = if house {
@@ -108,8 +112,13 @@ fn the_short_names_never_repeat_their_kinds_word() {
         } else {
             &i.kind
         };
-        let Some(word_en) = en.get(&format!("named.{named}")) else { continue };
-        for (strings, word, l) in [(en, word_en, "en"), (fr, &fr[&format!("named.{named}")], "fr")] {
+        let key = format!("named.{named}");
+        if !en.contains_key(&key) {
+            continue;
+        }
+        for (n, l) in LANGUAGES.iter().enumerate() {
+            let strings = &STRINGS[n];
+            let word = &strings[&key];
             let name = strings[&i.id].to_lowercase();
             assert!(!name.starts_with(&word.to_lowercase()), "{} in {l}: {name:?} says its kind ({word})", i.id);
             assert!(
@@ -120,7 +129,8 @@ fn the_short_names_never_repeat_their_kinds_word() {
         }
     }
     for k in ["chest", "boss", "heart", "fairy", "bean", "skulltula", "skulltula_house", "trade"] {
-        assert!(en.contains_key(&format!("named.{k}")) && fr.contains_key(&format!("named.{k}")), "named.{k}");
+        let key = format!("named.{k}");
+        assert!(STRINGS.iter().all(|s| s.contains_key(&key)), "{key}");
     }
 }
 
@@ -132,11 +142,11 @@ fn the_short_names_never_repeat_their_kinds_word() {
 /// say where, never its name again.
 #[test]
 fn a_name_and_its_detail_never_say_its_area_or_its_name_again() {
-    // (an area's short forms, English then French, as names said them)
-    const SHORT: [(&str, [&str; 2]); 3] = [
-        ("KakarikoVillage", ["kakariko", "cocorico"]),
-        ("Market", ["castle town", "citadelle"]),
-        ("HountedWasteland", ["haunted wasteland", "désert hanté"]),
+    // (an area's short forms, in each language, as names said them)
+    const SHORT: [(&str, [&str; 3]); 3] = [
+        ("KakarikoVillage", ["kakariko", "cocorico", "kakariko"]),
+        ("Market", ["castle town", "citadelle", "ciudadela"]),
+        ("HountedWasteland", ["haunted wasteland", "désert hanté", "desierto encantado"]),
     ];
     let c = shipped();
     for i in &c.items {
@@ -159,6 +169,18 @@ fn a_name_and_its_detail_never_say_its_area_or_its_name_again() {
                     i.id
                 );
             }
+        }
+    }
+}
+
+/// The corner panel shows a hint on one line of 278 px (companions.tsx) and cuts the rest: what a player misses must not
+/// be what is cut. A limit in characters is a heuristic, not a width: the hints of this length, measured in the panel's
+/// font, fit. What a hint has no room for goes in the detail.
+#[test]
+fn every_hint_has_at_most_43_characters() {
+    for (n, l) in LANGUAGES.iter().enumerate() {
+        for (key, hint) in STRINGS[n].iter().filter(|(k, _)| k.ends_with(".needs")) {
+            assert!(hint.chars().count() <= 43, "{key} in {l}: {hint:?} is too long");
         }
     }
 }
@@ -217,6 +239,8 @@ fn the_kinds_rewards_and_areas_keep_their_order_and_names() {
     );
     assert_eq!(names("reward", &rewards, "fr")[7], "Tout le reste");
     assert_eq!(text("fr", "needs.or"), Some("ou"));
+    assert_eq!(names("reward", &rewards, "es")[7], "Todo lo demás");
+    assert_eq!(text("es", "needs.or"), Some("o"));
     assert!(text("en", "needs.adult_only").is_some_and(|w| w.split('|').any(|i| i == "hookshot")));
 }
 
@@ -255,6 +279,58 @@ fn the_built_in_ids_are_named_and_stable() {
     for i in &c.items {
         assert!(i.id.starts_with(&format!("{}.", i.kind)), "{}", i.id);
     }
+}
+
+/// Gerudo Valley's Song of Storms grotto is in both ages' maps, its invisible chest with a flag in each, but past the
+/// bridge a child cannot cross: one line, its needs the adult's, done by either age's flag. Two lines, the child's stayed
+/// feasible once the chest was opened as an adult, and could never be done.
+#[test]
+fn the_gerudo_valley_storms_grotto_invisible_chest_is_one_line_done_by_either_ages_flag() {
+    let c = shipped();
+    let id = "chest.gerudo_valley.song_of_storms_grotto_invisible_chest";
+    assert!(c.items.iter().all(|i| i.id != format!("{id}_child")), "a line of its own for the child's chest");
+    let i = c.items.iter().find(|i| i.id == format!("{id}_adult")).unwrap();
+    // each age's chest flag from the placements, not from the line itself
+    let placements = test_placements(SOURCE);
+    let flag = |map: &str| {
+        let ids = &placements[&(map.to_owned(), "Obj_TBox_GlassTruth_A_01".to_owned())];
+        assert_eq!(ids.len(), 1, "{map}");
+        hash(format!("IsTreasureBoxOpen.{}", ids[0]).as_bytes())
+    };
+    let (adult, child) = (flag("GerudoValley_Adult"), flag("GerudoValley_Child"));
+    assert_ne!(adult, child);
+    for (age, f) in [("adult", adult), ("child", child)] {
+        assert!(i.done(&Save::read(&save(&[(f, 1)], &[], &[])).unwrap()), "opened as {age}: {}", i.test_text);
+    }
+    assert!(!i.done(&Save::read(&save(&[], &[], &[])).unwrap()), "not opened");
+}
+
+/// The last two story lines on a save that finished the game: the game keeps `IsGameClear` but not always their steps
+/// (a save written after the credits can have them back before Complete), so each is done by its step or by the game
+/// finished. Reported on a finished save, the tapestry whole, that showed both left.
+#[test]
+fn the_last_story_lines_are_done_on_a_save_that_finished_the_game() {
+    let c = shipped();
+    let clear = hash(b"IsGameClear");
+    for (id, step) in [
+        ("story.inside_ganon_castle.light_and_darkness", "Step_Defeat_Ganon"),
+        ("story.inside_ganon_castle.escaping_ganondorfs_collapsing_castle", "Step_EscapeFromCrumblingGanonCastle"),
+    ] {
+        let i = c.line(id).unwrap().1;
+        assert!(i.done(&Save::read(&save(&[(clear, 1)], &[], &[])).unwrap()), "game finished: {}", i.test_text);
+        let complete = save(&[], &[(hash(step.as_bytes()), hash(b"Complete"))], &[]);
+        assert!(i.done(&Save::read(&complete).unwrap()), "its step complete: {}", i.test_text);
+        assert!(!i.done(&Save::read(&save(&[(clear, 0)], &[], &[])).unwrap()), "neither: {}", i.test_text);
+    }
+}
+
+/// The Hall of Fallen Foes' rest room chests close again each time the trials start, and the save keeps nothing of
+/// one opened before: a line for them could only be done during a run. No line, and the Hall keeps its quest.
+#[test]
+fn the_hall_of_fallen_foes_rest_room_chests_have_no_line() {
+    let c = shipped();
+    assert!(c.items.iter().all(|i| !i.id.starts_with("chest.boss_rush.")), "a rest room chest's line");
+    assert!(c.items.iter().any(|i| i.area == "BossRush"), "the Hall's quest gone");
 }
 
 #[test]
@@ -646,6 +722,27 @@ fn the_windmills_top_chest_needs_the_longshot() {
     assert_eq!(state(&[(long, 1)]), State::Locked, "a child with the Longshot");
 }
 
+/// The chest of Lake Hylia's grotto appears once its three torches are lit (found in play), in the child's map as in
+/// the adult's: either fire source makes it feasible, with no Master Sword; the Bow alone does not.
+#[test]
+fn the_lake_hylia_grottos_chest_needs_a_fire_source() {
+    let c = shipped();
+    let (_, chest) = c.line("chest.lake_hylia.grotto_chest").unwrap();
+    let opened = hash(format!("IsTreasureBoxOpen.{}", placed("HyruleField_Adult:Obj_TBox_A_01_NoBake", 2)).as_bytes());
+    let (master, bow, din, arrows) = (
+        hash(b"IsGet.Weapon_Sword_Master"),
+        hash(b"IsGet.Weapon_Range_Bow"),
+        hash(b"IsGet.Item_DinFire"),
+        hash(b"IsGet.Item_Arrow_Fire"),
+    );
+    let state = |flags: &[(u32, u32)]| chest.state(&Save::read(&save(flags, &[], &[])).unwrap());
+    assert_eq!(state(&[(master, 1), (bow, 1)]), State::Locked, "without fire");
+    assert_eq!(state(&[(din, 1)]), State::Available, "a child with Din's Fire");
+    assert_eq!(state(&[(master, 1), (din, 1)]), State::Available, "an adult with Din's Fire");
+    assert_eq!(state(&[(master, 1), (bow, 1), (arrows, 1)]), State::Available, "with Fire Arrows");
+    assert_eq!(state(&[(opened, 1)]), State::Done, "opened");
+}
+
 /// A placement id [`test_placements`] gives a reference: `map:actor`'s rank-th.
 fn placed(map_actor: &str, rank: u64) -> u64 {
     (u64::from(hash(map_actor.as_bytes())) << 16) + rank * 4
@@ -688,6 +785,7 @@ fn a_piece_of_heart_told_by_a_flag_alone_sits_on_the_games_anchor_of_it() {
             1,
         ),
         ("heart.goron_city.spinning_pot", "GoronLargePot_IsGetHeartPiece", "GoronCity_Child", 1),
+        ("heart.lost_wood.skull_kids_gift", "Npc_SkullKid_Child_IsGetHeartPiece", "LostWood_Child", 1),
         ("heart.lost_wood.skull_kids_ocarina_game", "Minigame_SkullKidSession_IsGetHeartPiece", "LostWood_Child", 2),
         ("heart.lake_hylia.lab_diving_test", "Npc_Hylia_045_HasDived", "HyruleField_Adult", 1),
     ] {
@@ -696,6 +794,49 @@ fn a_piece_of_heart_told_by_a_flag_alone_sits_on_the_games_anchor_of_it() {
         assert!(!l.done(&Save::read(&save(&[], &[], &[])).unwrap()), "{id}: not done");
         assert!(l.done(&Save::read(&save(&[(hash(flag.as_bytes()), 1)], &[], &[])).unwrap()), "{id}: done by its flag");
     }
+}
+
+/// Impa's house's Piece of Heart: a child reaches it from the roof, where Kaepora Gaebora carries him from Death
+/// Mountain's entrance, past a rock bombs break (seen in play); an adult climbs the vines with a hookshot. Bombs come in
+/// chapter 2, the line with them.
+#[test]
+fn impas_house_piece_of_heart_takes_bombs_as_a_child() {
+    let c = shipped();
+    let (_, l) = c.line("heart.kakariko_village.impas_house").unwrap();
+    assert_eq!(l.chapter, 2, "with the bombs");
+    let state = |flags: &[(u32, u32)]| l.state(&Save::read(&save(flags, &[], &[])).unwrap());
+    assert_eq!(state(&[]), State::Locked, "a child with no bombs");
+    assert_eq!(state(&[(hash(b"IsGet.Item_BombBag_Small"), 1)]), State::Available, "with bombs");
+    assert_eq!(
+        state(&[(hash(b"IsGet.Item_Bombchu"), 1)]),
+        State::Available,
+        "with Bombchus, as the trail's other rocks"
+    );
+    let master = hash(b"IsGet.Weapon_Sword_Master");
+    assert_eq!(state(&[(master, 1)]), State::Locked, "an adult with no hookshot");
+    assert_eq!(
+        state(&[(master, 1), (hash(b"IsGet.Item_Hookshot"), 1)]),
+        State::Available,
+        "an adult with the Hookshot"
+    );
+}
+
+/// The Know-It-All Brothers' house's Gold Skulltula comes out at night (KokiriForest_Child's second Gold Skulltula), and no night
+/// falls before Link has been to Hyrule Field once (seen in play): it takes that visit, in chapter 1, out of the forest.
+#[test]
+fn the_know_it_all_brothers_skulltula_waits_for_a_night_after_the_field() {
+    let c = shipped();
+    let (_, l) = c.line("skulltula.kokiri_forest.know_it_all_brothers_house").unwrap();
+    assert_eq!(l.chapter, 1, "out of the forest");
+    let state = |flags: &[(u32, u32)]| l.state(&Save::read(&save(flags, &[], &[])).unwrap());
+    assert_eq!(state(&[]), State::Locked, "before the field");
+    assert_eq!(state(&[(hash(b"IsVisitLocation.HyruleField"), 1)]), State::Available, "once the field visited");
+    // (the Princess's step marked in the launcher's Progress page sets the field's arrival, not its visit)
+    assert_eq!(
+        state(&[(hash(b"HyruleField_ArriveEntrance"), 1)]),
+        State::Available,
+        "the field's arrival set by a story step"
+    );
 }
 
 /// Goron City's grotto brings out one chest of two, by the order its signs are cut (the event flow): one line, done
@@ -744,17 +885,25 @@ fn the_hammer_only_rocks_need_the_hammer() {
     assert_eq!(state(&[(master, 1), (hammer, 1)]), State::Available, "the hammer");
 }
 
-/// The marsh grotto's Gold Skulltula is tied to the crate the Stone of Agony (the game's Echo Gem) finds: without the
-/// Stone it stays locked.
+/// The marsh grotto's Gold Skulltula is tied to the crate the Stone of Agony (the game's Echo Gem) finds, and that crate
+/// holds it only once, as a child, the grotto's note was read and its wall Skulltula killed (the two switches the
+/// adult map's logic for that crate reads): without any of them it stays locked.
 #[test]
-fn the_marsh_grottos_skulltula_needs_the_stone_of_agony() {
+fn the_marsh_grottos_skulltula_needs_the_stone_of_agony_the_note_and_the_childs_kill() {
     let c = shipped();
     let (_, gs) = c.line("skulltula.hyrule_field.southeast_marsh_grotto").unwrap();
-    let (master, bombs, stone) =
-        (hash(b"IsGet.Weapon_Sword_Master"), hash(b"IsGet.Item_BombBag_Small"), hash(b"IsGet.Item_AgonyStone"));
+    let (master, bombs, stone, note, kill) = (
+        hash(b"IsGet.Weapon_Sword_Master"),
+        hash(b"IsGet.Item_BombBag_Small"),
+        hash(b"IsGet.Item_AgonyStone"),
+        hash(b"HaveReadHrlField_Note12_3"),
+        hash(b"HaveReadHrlField_Note12_Enemy"),
+    );
     let state = |flags: &[(u32, u32)]| gs.state(&Save::read(&save(flags, &[], &[])).unwrap());
-    assert_eq!(state(&[(master, 1), (bombs, 1)]), State::Locked, "without the Stone");
-    assert_eq!(state(&[(master, 1), (bombs, 1), (stone, 1)]), State::Available, "with it");
+    assert_eq!(state(&[(master, 1), (bombs, 1), (note, 1), (kill, 1)]), State::Locked, "without the Stone");
+    assert_eq!(state(&[(master, 1), (bombs, 1), (stone, 1), (note, 1)]), State::Locked, "without the child's kill");
+    assert_eq!(state(&[(master, 1), (bombs, 1), (stone, 1), (kill, 1)]), State::Locked, "without the note");
+    assert_eq!(state(&[(master, 1), (bombs, 1), (stone, 1), (note, 1), (kill, 1)]), State::Available, "with all");
 }
 
 /// The Lost Woods' Skulltula near the theater is reached by the plant of the bean soil beside it (rank 1), not the
@@ -858,7 +1007,7 @@ fn each_step_of_biggorons_sword_waits_for_the_one_before_and_says_so() {
         let with = |more: &[(u32, u32)]| Save::read(&save(&[&rest[..], more].concat(), &[], &[])).unwrap();
         assert!(!l.feasible(&with(&[])), "step {}: without the step before's item", n + 2);
         assert!(l.feasible(&with(&[(got(item), 1)])), "step {}: with it", n + 2);
-        for lang in ["en", "fr"] {
+        for lang in ["en", "fr", "es"] {
             let (name, needs) =
                 (text(lang, &format!("trade.{before}")).unwrap(), text(lang, &format!("trade.{id}.needs")));
             assert!(
@@ -873,7 +1022,7 @@ fn each_step_of_biggorons_sword_waits_for_the_one_before_and_says_so() {
     let with = |more: &[(u32, u32)]| Save::read(&save(&[&rest[..], more].concat(), &[], &[])).unwrap();
     assert!(!quest.feasible(&with(&[(got("Item_PocketCucco"), 1)])), "the quest: with the Pocket Cucco");
     assert!(quest.feasible(&with(&[(got("Item_ClaimCheck"), 1)])), "the quest: with the receipt");
-    for lang in ["en", "fr"] {
+    for lang in ["en", "fr", "es"] {
         let receipt = text(lang, "trade.death_mountain_trail.trade_11_of_12_biggoron_receipt").unwrap().to_lowercase();
         let needs = text(lang, "quest.kakariko_village.from_a_pocket_egg_comes.needs").unwrap().to_lowercase();
         assert!(needs.contains(&receipt), "{lang}: the quest names {receipt}");
@@ -882,6 +1031,16 @@ fn each_step_of_biggorons_sword_waits_for_the_one_before_and_says_so() {
         let detail = |id: &str| text(lang, &format!("trade.kakariko_village.{id}.detail")).unwrap();
         assert!(detail("trade_3_of_12_cojiro").contains("Talon"), "{lang}: Cojiro says to wake Talon");
         assert!(!detail("trade_2_of_12_pocket_cucco").contains("Talon"), "{lang}: the Pocket Cucco hatches by itself");
+    }
+}
+
+#[test]
+fn the_boss_rush_says_to_start_it_from_the_gold_statue() {
+    // (Npc_Dream_BossRush_Cleared is set only at the end of the run the gold statue starts: a player who beat each boss on
+    // its own didn't get the line, its detail saying only to face them one after another)
+    for (lang, statue) in [("en", "gold statue"), ("fr", "statue dorée"), ("es", "estatua dorada")] {
+        let detail = text(lang, "quest.boss_rush.facing_all_the_bosses.detail").unwrap();
+        assert!(detail.contains(statue), "{lang}: the Boss Rush names the {statue}: {detail}");
     }
 }
 
@@ -1366,9 +1525,104 @@ fn a_chest_of_a_one_of_a_kind_item_counts_with_the_item_and_a_trapped_one_once_b
         .filter(|l| l.contains("@") && l.contains(":Obj_TBox_A_04"))
         .map(|l| l.split('\t').next().unwrap())
     {
-        for (lang, word) in [("en", "once broken"), ("fr", "une fois cassé")] {
+        for (lang, word) in [("en", "once broken"), ("fr", "une fois cassé"), ("es", "cuenta una vez roto")] {
             let detail = text(lang, &format!("{id}.detail")).unwrap();
             assert!(detail.contains(word), "{lang}: {id} says it counts {word}: {detail}");
         }
     }
+}
+
+/// One value read in place is the value `Save::read` gives (the first pair of a hash, in any section but the keys'),
+/// and a file `read` refuses gives none.
+#[test]
+fn one_value_read_in_place_is_what_read_gives() {
+    let (a, b) = (hash(b"Flag_A"), hash(b"Count_B"));
+    let d = save(&[(a, 1), (b, 7), (b, 9)], &[(hash(b"Quest_C"), 3)], &[5, 6]);
+    let read = Save::read(&d).unwrap();
+    for h in [a, b, hash(b"Quest_C"), hash(b"Missing"), KEYS_ENTRY] {
+        assert_eq!(Save::locate(&d, h).map(|p| p.1), read.values.get(&h).copied(), "{h:#x}");
+    }
+    assert_eq!(Save::locate(&d, b).map(|p| p.1), Some(7), "the first pair of a hash");
+    // (a key list cut short, a table past the file's end, another format: refused by both)
+    for bad in [&d[..d.len() - 4], &d[..0x28], &b"save"[..]] {
+        assert!(Save::read(bad).is_none());
+        assert_eq!(Save::locate(bad, a), None);
+    }
+}
+
+/// A value read at the place another save of the same layout held it is that save's value, from its first bytes, its
+/// pairs at the two places and its last bytes alone, whatever the size of the data before its key list (the game's
+/// vary, and are not always whole entries); a place that is not that hash's pair or the key list's entry inside the
+/// table, a key list cut short, or a file of another format gives none, as `locate` gives none for them.
+#[test]
+fn a_value_read_at_its_place_is_the_files_own() {
+    let (a, b) = (hash(b"Flag_A"), hash(b"Count_B"));
+    let made = |values: &[(u32, u32)], keys: &[u64], data| blank_save_with_data(values, keys, data);
+    let (place, seven) = Save::locate(&made(&[(a, 1), (b, 7)], &[5], 4), b).unwrap();
+    assert_eq!(seven, 7);
+    let read = |d: &[u8], place: Place, len: u64, h: u32| {
+        let at = |o: usize| d.get(o..o + Save::PAIR).unwrap_or(&[]);
+        let tail = &d[d.len().saturating_sub(Save::TAIL)..];
+        Save::value_at(&d[..Save::HEAD.min(d.len())], at(place.at), at(place.keys), tail, place, len, h)
+    };
+    let whole = |d: &[u8]| read(d, place, d.len() as u64, b);
+    for data in [0, 4, 12, 16, 1027] {
+        let new = made(&[(a, 0), (b, 3600)], &[5, 6, 8], data);
+        assert_eq!(whole(&new), Some(3600), "the same layout, another value, {data} bytes of data");
+        assert_eq!(whole(&new), Save::locate(&new, b).map(|p| p.1));
+        // (a key list cut short while the file is written, by part of an entry, a whole one or into the data before
+        //  it: refused by both)
+        for cut in [4, 8, 12, 32, 36] {
+            let short = &new[..new.len() - cut];
+            assert_eq!(Save::locate(short, b), None, "cut by {cut}, {data} bytes of data");
+            assert_eq!(whole(short), None, "cut by {cut}, {data} bytes of data");
+        }
+    }
+    let new = made(&[(a, 0), (b, 3600)], &[5, 6, 8], 4);
+    let len = new.len() as u64;
+    assert_eq!(read(&new, place, len, a), None, "another hash's pair");
+    assert_eq!(read(&new, Place { at: place.at - 8, ..place }, len, b), None, "another place");
+    assert_eq!(read(&new, Place { keys: place.at, ..place }, len, b), None, "a pair that is not the keys' entry");
+    // (a pair whose value is where the key list starts, but which is not its entry: refused)
+    let start = u32::from_le_bytes(new[place.keys + 4..place.keys + 8].try_into().unwrap());
+    let decoy = made(&[(a, start), (b, 3600)], &[5, 6, 8], 4);
+    let not_keys = Place { keys: place.at - 8, ..place };
+    assert_eq!(read(&decoy, not_keys, decoy.len() as u64, b), None, "a's pair, though its value is the keys' start");
+    // (a key list's entry that points inside the table, a place of it outside the table, a place in the header:
+    //  refused, though the rest reads as a whole save's)
+    let mut inside = new.clone();
+    let table_end = u32::from_le_bytes(new[8..12].try_into().unwrap());
+    let into_table = (table_end - 12).to_le_bytes(); // (whole entries from it to the end, as from the real start)
+    inside[place.keys + 4..place.keys + 8].copy_from_slice(&into_table);
+    assert_eq!(whole(&inside), None, "a key list starting inside the table");
+    let mut beyond = new.clone();
+    let start = u32::from_le_bytes(new[place.keys + 4..place.keys + 8].try_into().unwrap()) as usize;
+    beyond[start..start + 8].copy_from_slice(&[KEYS_ENTRY.to_le_bytes(), (start as u32 + 8).to_le_bytes()].concat());
+    assert_eq!(read(&beyond, Place { keys: start, ..place }, len, b), None, "a keys' entry past the table");
+    let mut header = new.clone();
+    header[0x18..0x20].copy_from_slice(&[b.to_le_bytes(), 1u32.to_le_bytes()].concat());
+    assert_eq!(read(&header, Place { at: 0x18, ..place }, len, b), None, "a place in the header");
+    let moved = made(&[(a, 0), (hash(b"New"), 1), (b, 60)], &[], 4);
+    assert_eq!(whole(&moved), None, "a layout with a flag more before it");
+    assert_eq!(read(&new, place, 0x20, b), None, "a table past the file's end");
+    assert_eq!(read(b"save", place, 4, b), None, "another format");
+    let mut other = new.clone();
+    other[..4].copy_from_slice(&0x0403_0201u32.to_le_bytes());
+    assert_eq!(whole(&other), None, "another magic");
+    // (anything after the key list's end: zeros read as `locate` reads them, other bytes refused, so read whole then)
+    let mut after = new.clone();
+    after.extend([0; 8]);
+    assert_eq!(whole(&after), Save::locate(&after, b).map(|p| p.1), "zeros after the key list's end");
+    after.extend([1; 8]);
+    assert_eq!((whole(&after), Save::locate(&after, b).map(|p| p.1)), (None, Some(3600)), "other bytes after it");
+    // (a place half a pair on, whose words are another pair's value and the next's hash: refused as no pair's start)
+    let odd = made(&[(a, b), (b, 1)], &[5], 4);
+    let (first, _) = Save::locate(&odd, a).unwrap();
+    let half = Place { at: first.at + 4, ..first };
+    assert_eq!(read(&odd, half, odd.len() as u64, b), None, "not a pair's start, though it reads as b's");
+    // (a place past the table: refused, though the bytes there read as b's)
+    let mut past = made(&[(a, 0), (b, 3600)], &[5, 6, 8], 8);
+    let end = u32::from_le_bytes(past[8..12].try_into().unwrap()) as usize;
+    past[end..end + 8].copy_from_slice(&[b.to_le_bytes(), 9u32.to_le_bytes()].concat());
+    assert_eq!(read(&past, Place { at: end, ..place }, past.len() as u64, b), None, "a place past the table");
 }

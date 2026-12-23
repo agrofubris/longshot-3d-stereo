@@ -65,6 +65,7 @@ inline void guard_renderer(MkwVkRenderer& t) {
     MKWVK_GUARD(display_refresh_mhz);
     MKWVK_GUARD(stereo_cull_mm);
     MKWVK_GUARD(stereo_lens_ppm);
+    MKWVK_GUARD(pipeline_builds);
 #undef MKWVK_GUARD
 }
 

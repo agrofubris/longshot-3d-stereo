@@ -362,8 +362,7 @@ static int marks_any(uint64_t p, uint64_t p1) {
 }
 static int64_t collect_sum(const uint64_t (*ranges)[2], int nranges, uint32_t **pages) {
     static char busy;
-    while (__atomic_test_and_set(&busy, __ATOMIC_ACQUIRE)) {
-    }
+    while (__atomic_test_and_set(&busy, __ATOMIC_ACQUIRE)) YieldProcessor();
     /* (under busy: the parts to walk and the groups taken, kept between walks) */
     static uint64_t (*part)[2];
     static uint64_t *taken;
@@ -384,13 +383,52 @@ static int64_t collect_sum(const uint64_t (*ranges)[2], int nranges, uint32_t **
         uint64_t p0 = ranges[r][0] >> 12, p1 = (hi + 4095) >> 12;
         if (p1 > A64_DIRTY_PAGES) p1 = A64_DIRTY_PAGES;
         uint64_t next = p0;   /* (the first page of the range not yet given a part) */
-        for (uint64_t c = p0 ? (p0 - 1) >> A64_DIRTY_SUM_SHIFT : 0; p0 < p1 && c << A64_DIRTY_SUM_SHIFT < p1; c++) {
+        const uint64_t c_end = p0 < p1 ? ((p1 - 1) >> A64_DIRTY_SUM_SHIFT) + 1 : 0;
+        for (uint64_t c = p0 ? (p0 - 1) >> A64_DIRTY_SUM_SHIFT : 0; c < c_end; c++) {
             /* (a group before the last one taken was decided for the range before, which shares a page with this one: in
                order, the ranges meet such a group's window only at that page, which the range before walked if it was taken) */
             if (ntaken && c < last) continue;
             if (!ntaken || c != last) {
                 uint8_t *s = &A64_DIRTY[A64_DIRTY_PAGES + c];
-                if (!__atomic_load_n(s, __ATOMIC_RELAXED) || !__atomic_fetch_and(s, 0, __ATOMIC_ACQUIRE)) continue;
+                if (!__atomic_load_n(s, __ATOMIC_RELAXED)) {
+                    uint64_t k = c + 1;
+#if HOS_MARKS_VECTOR && defined(__AVX2__)
+                    const __m256i z = _mm256_setzero_si256();
+                    while (k + 32 <= c_end) {
+                        const __m256i v = marks_load32(&A64_DIRTY[A64_DIRTY_PAGES + k]);
+                        if (!_mm256_testz_si256(v, v)) {
+                            const uint32_t nz = ~(uint32_t)_mm256_movemask_epi8(_mm256_cmpeq_epi8(v, z));
+                            k += (uint64_t)__builtin_ctz(nz);
+                            break;
+                        }
+                        k += 32;
+                    }
+#elif HOS_MARKS_VECTOR
+                    while (k + 64 <= c_end) {
+                        const uint64_t m = marks_set64(&A64_DIRTY[A64_DIRTY_PAGES + k]);
+                        if (m) {
+                            k += (uint64_t)__builtin_ctzll(m);
+                            break;
+                        }
+                        k += 64;
+                    }
+#else
+                    while (k + 8 <= c_end) {
+                        uint64_t w;
+                        memcpy(&w, &A64_DIRTY[A64_DIRTY_PAGES + k], sizeof w);
+                        if (w) {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+                            k += (uint64_t)(__builtin_ctzll(w) >> 3);
+#endif
+                            break;
+                        }
+                        k += 8;
+                    }
+#endif
+                    c = k - 1;
+                    continue;
+                }
+                if (!__atomic_fetch_and(s, 0, __ATOMIC_ACQUIRE)) continue;
                 if (ntaken == taken_cap)
                     taken = hos_xrealloc(taken, (taken_cap = taken_cap ? 2 * taken_cap : 1024) * sizeof *taken, "mem: the marks' summary");
                 taken[ntaken++] = last = c;
@@ -410,7 +448,9 @@ static int64_t collect_sum(const uint64_t (*ranges)[2], int nranges, uint32_t **
         }
     }
     n = collect_in((const uint64_t (*)[2])part, (int)nparts, pages);
-    /* (a mark left in a window it took: the byte back, after the read that saw it) */
+    /* (a mark left in a window it took: the byte back, after the read that saw it. Read for every window, also one
+       collect_in walked whole, where a mark set since has its writer's byte after it anyway: that skip would lean on every
+       writer's order at the window's edges, which no check pins, to save a few vector loads a taken group) */
     for (size_t i = 0; i < ntaken; i++) {
         const uint64_t w0 = taken[i] << A64_DIRTY_SUM_SHIFT, w1 = w0 + g + 1 < A64_DIRTY_PAGES ? w0 + g + 1 : A64_DIRTY_PAGES;
         if (marks_any(w0, w1)) __atomic_store_n(&A64_DIRTY[A64_DIRTY_PAGES + taken[i]], 1, __ATOMIC_RELEASE);
@@ -541,6 +581,19 @@ void hos_vk_note_key_press(unsigned key) {
 void hos_vk_note_bridge_key_press(unsigned key) {
     if (key < sizeof menu_key_press) __atomic_fetch_or(&menu_key_press[key], MKW_VK_KEY_PRESS_BRIDGE, __ATOMIC_RELAXED);
     if (key < sizeof game_key_press) __atomic_store_n(&game_key_press[key], 1, __ATOMIC_RELAXED);
+}
+/* (the wheel turned in play, not over the UI: each notch (120, as Windows counts it; a touchpad's fractions added up,
+   a turn back starting again) a press of the game's latch alone, under the codes key_names gives the wheel's two ways
+   (WheelUp 0x0E, WheelDown 0x0F, unassigned by Windows): a mod's action may be bound to one. Never the menu's latch:
+   the Insert menu has the wheel as itself. Several notches between two frames are one press. The window's thread only) */
+void hos_vk_note_wheel(int delta) {
+    static int rest;
+    if ((rest > 0 && delta < 0) || (rest < 0 && delta > 0)) rest = 0;
+    rest += delta;
+    if (rest >= 120 || rest <= -120) {
+        __atomic_store_n(&game_key_press[rest > 0 ? 0x0E : 0x0F], 1, __ATOMIC_RELAXED);
+        rest %= 120;
+    }
 }
 void hos_key_take_presses(uint8_t out[32]) {
     memset(out, 0, 32);
@@ -815,6 +868,7 @@ static const MkwVkHost vk_host = {
     .text_area = host_text_area,
     .clipboard_put = host_clipboard_put,   /* (version 66, longshot: UI's input method and clipboard) */
     .game_program_hooks = game_program_hooks,
+    .game_coat = game_coat,   /* (longshot: a mod's coat over what faces the sky, game/game.h) */
     .game_programs_seen = game_programs_seen,   /* (version 72, longshot: the mods' program hooks, game/game.h) */
     .scene_rgba16f = host_scene_rgba16f,   /* (version 73, longshot: the scene buffer RGBA16F, host/nn_vi.c) */
     .game_settings_changed = game_settings_changed,   /* (version 77, #2434: the bug report's changed settings, game/game.h) */
@@ -1126,6 +1180,10 @@ int rx_frame_stats(LsFrameStats *out, int detail) {
 }
 int rx_display_refresh_mhz(void) {
     return vk && vk->display_refresh_mhz ? vk->display_refresh_mhz() : 0;
+}
+/* The renderer's shader work under way, 0 none, and in *built its pipelines made so far (kept with no renderer). Any thread */
+int rx_pipeline_builds(int64_t *built) {
+    return vk && vk->pipeline_builds ? vk->pipeline_builds(built) : 0;
 }
 int rx_frame_samples(LsStatsColumn *out, int cap, int64_t since_ns) {
     return vk && vk->frame_samples ? vk->frame_samples(out, cap, since_ns) : 0;

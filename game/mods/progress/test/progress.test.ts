@@ -10,7 +10,7 @@ import { catalogue, lists, text } from "longshot/progress";
 import { registry } from "longshot/mods";
 import { DOORS, PlacementReads, Texts, WINDOW_LEAST, areaMaps, areaOf, catalogueOf, cell, cornerLines, doorKey,
   bestMap, drawnWith, firstView, fitted, floorAt, floorOf, groups, headingOn, kindCount, kindOf, mapAreaOf, mapIconOf, mapPoints,
-  marks, nearestArea, nearestFirst, onFrame, KeptReads, placeId, placeIn, placesOf, poeSpots, pointMarked, pointsIn, spotOf, spread, WOODS, woodsFit, woodsHidden, woodsLabelBox, withoutPlace, zones }
+  marks, nearestArea, nearestFirst, onFrame, KeptReads, placeId, placeIn, placesOf, poesCaught, poeSpots, pointMarked, pointsIn, spotOf, spread, WOODS, woodsFit, woodsHidden, woodsLabelBox, withoutPlace, zones }
   from "../src/view.ts";
 import type { Line, Show, State } from "../src/view.ts";
 import s_de from "../strings/de.json" with { type: "json" };
@@ -126,6 +126,8 @@ const catalogueRead = (game: FakeGame): Promise<void> => untilText(game, "feasib
 const FALL = "00000000000c0001", CHEST = "00000000000c0002";
 const CLIFF_CHEST = `IsTreasureBoxOpen.${0xc0002}`;
 const VALLEY = "GerudoValley_Adult";
+/** A bomb bag: what Impa's house's Piece of Heart takes as a child, to be feasible */
+const BOMBS = "IsGet.Item_BombBag_Small";
 
 /** The game's map icons the fake game has (made-up greys of their names) */
 const MAP_ICONS = ["Treasure_00", "Treasure_01", "CollectHeartPiece_00", "CollectHeartPieceCheck_00", "CollectSkullSign_00",
@@ -135,13 +137,13 @@ const MAP_ICONS = ["Treasure_00", "Treasure_01", "CollectHeartPiece_00", "Collec
  *  up: a dungeon's map has them), the waterfall's Piece of Heart then in room 2 */
 function valley(game: FakeGame, texts?: Parameters<FakeGame["contentData"]>[0]["texts"],
   floors?: { name: string; back: string | null; main: string | null; y?: number; places?: string[]; rooms?: number[] }[],
-  child = false): FakeGame {
+  child = false, drawn?: { left: number; top: number; right: number; bottom: number }): FakeGame {
   game.contentData({ ...(texts ? { texts } : {}), mapIcons: MAP_ICONS, placements: { [VALLEY]: [
     { id: FALL, actor: "Obj_GerudoValley_Heart_Piece", position: [0, 0, 10],
       ...(floors ? { params: { DefaultDungeonRoomIndex: 2 } } : {}) },
     { id: CHEST, actor: "Obj_TBox_A_02", position: [5, 0, 0] },
   ] }, mapFrames: { [VALLEY]: { location: "GerudoValley", picture: `${VALLEY}_00`, left: -20, right: 20, top: -10, bottom: 30,
-    ...(floors ? { floors } : {}) },
+    ...(floors ? { floors } : {}), ...(drawn ? { drawn } : {}) },
   // (child: the valley's child map too, its own picture)
   ...(child ? { "GerudoValley_Child": { location: "GerudoValley", picture: "GerudoValley_Child_00", left: -20, right: 20,
     top: -10, bottom: 30 } } : {}) } });
@@ -339,7 +341,7 @@ export default {
       [{ line: 0, x: 0.5, y: 0.5 }], "its point at the door");
   },
 
-  "while a Big Poe is left, every spawn shows on the map, each for the next one: the save tells not which were caught": async (_game, assert) => {
+  "while a Big Poe is left, the spawns not caught show on the map, each for the next one; every spawn when not known": async (_game, assert) => {
     // (three Big Poes, each catalogue line at a spawn of its own, and a chest)
     const c = cat([...[1, 2, 3].map((n) => ({ id: `poe.hyrule_field.big_poe_${n}`, kind: "poe", placements: [`000000000000000${n}`] })),
       { placements: ["0000000000000009"] }]);
@@ -351,7 +353,19 @@ export default {
     // (one sold: the game counts it, the first line done, but the Poe caught may have been any spawn's)
     const one: State[] = ["done", "available", "available", "available"];
     const spots = poeSpots(c, one, [1, 2, 3]);
-    assert.deepEqual(spots, { line: 1, from: [0, 1, 2] }, "the next Big Poe, at every spawn");
+    assert.deepEqual(spots, { line: 1, of: [0, 1, 2], from: [0, 1, 2] }, "the next Big Poe, at every spawn");
+    // (the save's arrays read: the spawns caught left out, their lines still shown at no place of their own)
+    const caught = poeSpots(c, one, [1, 2, 3], (i) => i === 2);
+    assert.deepEqual(caught, { line: 1, of: [0, 1, 2], from: [0, 1] }, "the third spawn's Big Poe caught: the two others");
+    assert.deepEqual(mapPoints(c, [1, 2, 3], place, f, caught).map((p) => p.spot ?? `line ${p.line}`), [0, 1, "line 3"],
+      "the caught spawn shows for no line");
+    assert.deepEqual(mapPoints(c, [1, 2, 3], place, f, poeSpots(c, one, [1, 2, 3], () => true)), [{ line: 3, x: 0.5, y: 0.75 }],
+      "every spawn caught, a Big Poe left to sell: none on the map");
+    assert.deepEqual(poesCaught([3, 7, 1, -1], [1, 0, 0, 0], ["Empty", "BigPoe", "Empty", "Empty"]), new Set([3, 7]),
+      "sold, or in a bottle: caught; met only (its spot written, no bottle): not");
+    assert.deepEqual(poesCaught([5, -1], [0, 0], [null, "Empty"]), new Set(),
+      "a bottle the enum does not name: not taken for a Poe");
+    assert.equal(poesCaught([1], null, ["Empty"]), null, "an array not read: not known");
     assert.deepEqual(mapPoints(c, [1, 2, 3], place, f, spots),
       [{ line: 1, x: 0.25, y: 0.25, spot: 0 }, { line: 1, x: 0.5, y: 0.25, spot: 1 }, { line: 1, x: 0.75, y: 0.25, spot: 2 },
         { line: 3, x: 0.5, y: 0.75 }],
@@ -528,6 +542,8 @@ export default {
     "an anchor with no name and a placement no line has: none");
     const ids = new Set((await catalogue()).map((l) => l.id));
     assert.deepEqual(Object.keys(DOORS).filter((id) => !ids.has(id)), [], "every line read at a door is in the catalogue");
+    // (the Skull Kid's gift has its own anchor, by his stump: not at the door of the Skull Kids' ocarina game)
+    assert.equal(DOORS["heart.lost_wood.skull_kids_gift"], undefined, "the Skull Kid's gift at no door");
   },
 
   // (X, Y, L and R were read from pad.state, which a focused window's held input leaves without the controller's
@@ -1055,6 +1071,50 @@ export default {
     assert.ok(game.ui.query({ kind: "Pressable", label: "Grotto" }), `the grotto's chest on the map: ${game.ui.text().slice(-200)}`);
   },
 
+  // (the save's PoeBigInfoData: a slot's spot, its bottle, whether it was sold; a spot is its placement's PoeBig_FenceID,
+  //  not its rank, so the spots here run the other way)
+  "Hyrule Field's map leaves out the spawns whose Big Poe is bottled or sold; every spawn when the save's arrays are not read": async (game, assert) => {
+    const poes = Array.from({ length: 10 }, (_, i) => ({ id: (0xb0001 + i).toString(16).padStart(16, "0"), actor: "Enemy_Poe_Big",
+      position: [-400 + i * 80, 0, 100] as [number, number, number], params: { PoeBig_FenceID: 10 - i } }));
+    game.contentData({ mapIcons: MAP_ICONS, placements: { [FIELD]: [...FIELD_CHESTS, ...poes] }, mapFrames: FIELD_FRAMES });
+    const bottles = ["A", "B", "C", "D"].map((b) => `PlayerStatus.AssignableItem.BottleInfo.Bottle${b}.BottleItem`);
+    const bottleA = bottles[0];
+    game.setGameDataList({ enums: Object.fromEntries(bottles.map((b) => [b, ["Empty", "BigPoe"]])),
+      enumArrays: { "PoeBigInfoData.BottleType": ["Empty", "BigPoe"] } });
+    game.setSetting("progress_corner", 1);
+    game.enterMap(FIELD, { age: "adult" });
+    // (the game always has the bottles' flags: the map follows them from the start; an enum's value by its name, which
+    //  setFlag's type leaves out)
+    const bottle = (name: string, value: string): FakeGame => game.setFlag(name, value as unknown as number, { kind: "enum" });
+    for (const b of bottles)
+      bottle(b, "Empty");
+    await catalogueRead(game);
+    game.setSetting("progress_corner", 0);
+    await pressKey(game);
+    await untilText(game, "Hyrule Field");
+    game.ui.activate("All");
+    await drawn(game);
+    await chooseArea(game, "Hyrule Field");
+    await tab(game, "tabNext");
+    await drawn(game);
+    // (each spawn shown, by its placement's rank: its point's focus key ends with the index of the line whose placement it
+    //  is, big_poe_<rank>)
+    const lines = await catalogue();
+    const spawns = (): number[] => game.ui.findAll({ kind: "Pressable", label: "Big Poe 1" })
+      .map((n) => lines[Number(String(n.props?.focusKey).split(":").pop())]?.id ?? "")
+      .map((id) => Number(id.replace("poe.hyrule_field.big_poe_", ""))).sort((a, b) => a - b);
+    assert.deepEqual(spawns(), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "no array read: every spawn, for the first Big Poe");
+    // (spot 3 sold, 7 in a bottle, 1 met and still about, the rest not met yet)
+    game.setFlag("PoeBigInfoData.FenceId", [3, 7, 1, -1, -1, -1, -1, -1, -1, -1], { kind: "intarray" })
+      .setFlag("PoeBigInfoData.IsCompleted", [true, false, false, false, false, false, false, false, false, false], { kind: "boolarray" })
+      .setFlag("PoeBigInfoData.BottleType", ["Empty", "BigPoe", ...Array(8).fill("Empty")], { kind: "enumarray" });
+    bottle(bottleA, "BigPoe");
+    await game.frames(3);
+    await drawn(game);
+    assert.deepEqual(spawns(), [1, 2, 3, 5, 6, 7, 9, 10],
+      "the placements whose PoeBig_FenceID is 3 or 7 gone (ranks 8 and 4, not 3 and 7), the one met but not caught (spot 1, rank 10) still shown");
+  },
+
   // (every area's: one in Gerudo Valley, taken away from Lake Hylia's map)
   "the header's button takes every mark on the spot away at once": async (game, assert) => {
     game.contentData({ mapIcons: MAP_ICONS, placements: { [VALLEY]: [
@@ -1475,6 +1535,7 @@ export default {
   //  lines are three pages)
   "the panel shown on entering an area shows each of its pages before it goes": async (game, assert) => {
     valley(game);
+    game.setFlag(BOMBS, 1, { kind: "bool" });   // (Kakariko's nine lines: Impa's house's Piece of Heart takes bombs)
     game.setSetting("progress_marks", false);
     game.setSetting("progress_corner", 1);
     game.setSetting("progress_corner_scroll", 2);
@@ -1508,6 +1569,7 @@ export default {
     game.setSetting("progress_corner", 1);
     game.setSetting("progress_corner_scroll", 2);
     game.setFlag(CUCCOS, 1, { kind: "bool" });
+    game.setFlag(BOMBS, 1, { kind: "bool" });   // (Kakariko's nine lines: Impa's house's Piece of Heart takes bombs)
     await catalogueRead(game);
     await pressKey(game);
     game.ui.activate("All");
@@ -1733,7 +1795,7 @@ export default {
     await untilText(game, "within reach now");
     await drawn(game);
     const text = game.ui.text();
-    assert.ok(/Gerudo Valley 2 Side quests[\s\S]*Gold Skulltulas[\s\S]*G ERUDO V ALLEY 2 within reach now\. 14 of the 14 here still to find\./
+    assert.ok(/Gerudo Valley 2 Side quests[\s\S]*Gold Skulltulas[\s\S]*G ERUDO V ALLEY 2 within reach now\. 13 of the 13 here still to find\./
       .test(text), "the rows, then the sheet: " + text.slice(0, 600));
     assert.ok(/NEXT IN THE STORY Link Wakes Up/.test(text), "the story's step below the lines: " + text.slice(-300));
   },
@@ -1767,6 +1829,127 @@ export default {
     await drawn(game);
     const text = game.ui.text();
     assert.ok(/Gerudo Valley[\s\S]*(Cliff Chest[\s\S]*Waterfall|Waterfall[\s\S]*Cliff Chest)/.test(text), "title, then the legend: " + text.slice(0, 400));
+  },
+
+  // (the Map layout drew its lines' icons and no Link: his arrow, as on the window's map)
+  "the Map layout draws Link's arrow at his place, turned the way the camera looks": async (game, assert) => {
+    valley(game);
+    game.setPlayer({ position: { x: 0, y: 0, z: 25 } });
+    game.camera.set({ position: { x: 0, y: 3, z: 30 }, target: { x: 0, y: 1, z: 25 } });
+    game.setSetting("progress_corner", 0);
+    game.setSetting("progress_marks", false);
+    game.setSetting("progress_page", 3);
+    await game.frames(1);
+    game.menu.openPause({ id: "progress" });
+    await untilText(game, "Cliff Chest");
+    await drawn(game);
+    const [picture] = game.ui.findAll({ kind: "Image" }), p = game.ui.layout(picture);
+    const link = game.ui.findAll({ kind: "Canvas" }).find((n) => game.ui.canvas(n).some((d) => d.op === "path" && (d.points as unknown[]).length === 4));
+    assert.ok(link, "Link's arrow");
+    const box = game.ui.layout(link!);
+    assert.ok(Math.abs(box.x + 32 - (p.x + 0.5 * p.width)) < 1.5 && Math.abs(box.y + 16 - (p.y + 0.875 * p.height)) < 1.5,
+      `Link at 0.5, 0.875 of the picture: ${JSON.stringify({ box, p })}`);
+    const tip = (game.ui.canvas(link!).find((d) => d.op === "path")!.points as unknown[]).flat() as number[];
+    assert.ok(Math.abs(tip[0] - 32) < 0.01 && Math.abs(tip[1] - 3) < 0.01, `pointing up: ${JSON.stringify(tip)}`);
+  },
+
+  // (the map fitted to its drawn part and its points: Link off them, his arrow was outside the room and cut)
+  "the Map layout's map holds Link off its drawn part and its points": async (game, assert) => {
+    valley(game, undefined, undefined, false, { left: 0.4, top: 0.15, right: 0.7, bottom: 0.55 });
+    game.setPlayer({ position: { x: -18, y: 0, z: 28 } });
+    game.camera.set({ position: { x: -18, y: 3, z: 33 }, target: { x: -18, y: 1, z: 28 } });
+    game.setSetting("progress_corner", 0);
+    game.setSetting("progress_marks", false);
+    game.setSetting("progress_page", 3);
+    await game.frames(1);
+    game.menu.openPause({ id: "progress" });
+    await untilText(game, "Cliff Chest");
+    await drawn(game);
+    const [picture] = game.ui.findAll({ kind: "Image" }), room = game.ui.layout(picture.parent!);
+    const link = game.ui.findAll({ kind: "Canvas" }).find((n) => game.ui.canvas(n).some((d) => d.op === "path" && (d.points as unknown[]).length === 4));
+    assert.ok(link, "Link's arrow");
+    const box = game.ui.layout(link!), x = box.x + 32, y = box.y + 16;
+    assert.ok(x >= room.x && x <= room.x + room.width && y >= room.y && y <= room.y + room.height,
+      `Link in the map's room: ${JSON.stringify({ x, y, room })}`);
+  },
+
+  // (the map's reads came after the page was drawn without them: drawn again with the same props, the page kept its
+  //  empty Map, the legend beside nothing; and before the save was read, a black page between the Map's parchment and
+  //  this one)
+  "the Map layout draws its map once its reads come, on its parchment from the first frame": async (game, assert) => {
+    valley(game);
+    game.setSetting("progress_corner", 0);
+    game.setSetting("progress_marks", false);
+    game.setSetting("progress_page", 3);
+    await game.frames(1);
+    game.menu.openPause({ id: "progress" });
+    await game.frames(1);
+    // (the parchment's Canvas, the only one of the page: its box paper-coloured before the Canvas has a size)
+    const [parchment] = game.ui.findAll({ kind: "Canvas" });
+    assert.ok(parchment, "the parchment from the first frame: " + game.ui.text().slice(0, 200));
+    assert.deepEqual(game.ui.look(parchment.parent!).background, game.ui.color("#dcc79b"), "paper under it, not black");
+    await untilText(game, "Cliff Chest");
+    await drawn(game);
+    assert.equal(game.ui.findAll({ kind: "Image" }).length, 1, "the area's map beside its legend");
+  },
+
+  // (the picture drawn a third larger than its room to cut its paper margins, nothing cut: the map over the title)
+  "the Map layout's map stays in its room, under the title and beside the legend": async (game, assert) => {
+    valley(game);
+    game.setSetting("progress_corner", 0);
+    game.setSetting("progress_marks", false);
+    game.setSetting("progress_page", 3);
+    await game.frames(1);
+    game.menu.openPause({ id: "progress" });
+    await untilText(game, "Cliff Chest");
+    await drawn(game);
+    // (the made-up frame has no `drawn` part: all of its picture is the map, all of it shown)
+    const [picture] = game.ui.findAll({ kind: "Image" }), p = game.ui.layout(picture);
+    const title = game.ui.layout(game.ui.findAll("Gerudo Valley").at(-1)!);
+    const legend = game.ui.layout(game.ui.findAll("Cliff Chest").at(-1)!);
+    assert.ok(p.y >= title.y + title.height, `under the title: ${JSON.stringify([p, title])}`);
+    assert.ok(p.x + p.width <= legend.x, `left of the legend: ${JSON.stringify([p, legend])}`);
+    assert.ok(Math.abs(p.width - p.height) < 1, `its proportions kept (the frame's square): ${JSON.stringify(p)}`);
+  },
+
+  // (the Lost Woods' picture alone is woods without a way: the page draws the Progress window's ways and names over it)
+  "the Map layout draws the Lost Woods' ways and names over their picture, as the Progress window does": async (game, assert) => {
+    const WOOD = "LostWood_Adult";
+    game.contentData({ mapIcons: MAP_ICONS, placements: { [WOOD]: [] }, mapFrames: { [WOOD]: { location: "LostWood",
+      picture: `${WOOD}_00`, left: -1200, right: 400, top: -1400, bottom: 200 } } });
+    game.setSetting("progress_corner", 0);
+    game.setSetting("progress_marks", false);
+    game.setSetting("progress_page", 3);
+    game.enterMap(WOOD);
+    await game.frames(2);
+    game.menu.openPause({ id: "progress" });
+    await untilText(game, "An exit that leads back to");
+    await drawn(game);
+    assert.equal(game.ui.findAll({ kind: "Image" }).length, 1, "their picture");
+    // (the way through, in its green)
+    const green = JSON.stringify(game.ui.color("#5ed36a"));
+    const ways = game.ui.findAll({ kind: "Canvas" }).filter((n) => game.ui.canvas(n).some((d) => d.op === "path"
+      && JSON.stringify((d as { stroke?: unknown }).stroke) === green));
+    assert.equal(ways.length, 1, "their ways drawn over it");
+    assert.ok(game.ui.text().includes("Sacred Grove"), "their names: " + game.ui.text().slice(0, 300));
+  },
+
+  // (a visit left with its map's read pending: the next visit let that read go, and the page, drawn again with the same
+  //  props, asked no other: its Map stayed empty)
+  "the Map layout draws its map on a visit after one left before its read came": async (game, assert) => {
+    valley(game);
+    game.setSetting("progress_corner", 0);
+    game.setSetting("progress_marks", false);
+    game.setSetting("progress_page", 3);
+    await game.frames(1);
+    game.menu.openPause({ id: "progress" });
+    await untilText(game, "Cliff Chest");
+    assert.equal(game.ui.findAll({ kind: "Image" }).length, 0, "its read not come yet");
+    game.menu.closePause();
+    await game.frames(1);
+    game.menu.openPause({ id: "progress" });
+    await drawn(game);
+    assert.equal(game.ui.findAll({ kind: "Image" }).length, 1, "the area's map on the next visit");
   },
 
   // (the Map layout's reads: one that came kept, a failed fallback's included, which shared.ts's caches leave out;
@@ -2102,6 +2285,44 @@ export default {
     assert.ok(!shows(`map:${VALLEY}_00`), "the adult's no longer");
   },
 
+  // (Longshot 4.2, a player with the window popped out on a second screen: Link played on, his arrow stayed where it was
+  //  until the window was clicked)
+  "the Map tab open follows Link as he walks and turns, and his area as he leaves it, no line changing": async (game, assert) => {
+    valley(game);
+    game.setPlayer({ position: { x: 0, y: 0, z: 25 } });
+    game.camera.set({ position: { x: 0, y: 3, z: 30 }, target: { x: 0, y: 1, z: 25 } });
+    await catalogueRead(game);
+    game.setSetting("progress_corner", 0);
+    await game.frames(1);
+    await pressKey(game);
+    await tab(game, "tabNext");
+    await untilText(game, "Mark on the spot");
+    await drawn(game);
+    const arrow = (): UiTreeNode | undefined =>
+      game.ui.findAll({ kind: "Canvas" }).find((n) => game.ui.canvas(n).some((d) => d.op === "path"));
+    const at = (): [number, number] => {
+      const b = game.ui.layout(arrow()!), [p] = game.ui.findAll({ kind: "Image" }), m = game.ui.layout(p);
+      return [(b.x + 32 - m.x) / m.width, (b.y + 16 - m.y) / m.height];
+    };
+    const tip = (): number[] => (game.ui.canvas(arrow()!).find((d) => d.op === "path")!.points as unknown[]).flat() as number[];
+    const near = (a: number[], b: number[], within: number): boolean => a.every((x, i) => Math.abs(x - b[i]) < within);
+    assert.ok(near(at(), [0.5, 0.875], 0.01), `Link where he was: ${at()}`);
+    // (he walks ten metres right and twenty up the picture, and looks to its right)
+    game.setPlayer({ position: { x: 10, y: 0, z: 5 } });
+    game.camera.set({ position: { x: 5, y: 3, z: 5 }, target: { x: 10, y: 1, z: 5 } });
+    await game.frames(15);
+    assert.ok(near(at(), [0.75, 0.375], 0.01), `where he walked: ${at()}`);
+    assert.ok(near(tip().slice(0, 2), [45, 16], 0.05), `turned right: ${tip().slice(0, 2)}`);
+    const still = game.ui.commits;
+    await game.frames(60);
+    assert.equal(game.ui.commits, still, "standing still, nothing drawn again");
+    game.enterMap("LakeHylia_Adult");
+    await game.frames(READ);
+    assert.ok(!arrow(), "gone from the valley's map");
+    const shown = game.ui.text(), lake = shown.indexOf("Lake Hylia"), left = shown.indexOf("Gerudo Valley");
+    assert.ok(lake >= 0 && (left < 0 || lake < left), "his area first, the lake: " + shown.slice(0, 400));
+  },
+
   // (HumanBean, 16/12: the pages turning on their own by default were in the way; off by default, a key turns them)
   "the side panel's pages stay put by default, and it goes at its 8 s": async (game, assert) => {
     await kakariko(game);
@@ -2175,6 +2396,7 @@ export default {
   "the side panel shown by its key, the setting off, goes with its area; hidden by it, a change of the setting shows it": async (game, assert) => {
     game.setSetting("progress_corner_toggle", { key: "F4", pad: null });
     valley(game);
+    game.setFlag(BOMBS, 1, { kind: "bool" });   // (Kakariko's nine lines: Impa's house's Piece of Heart takes bombs)
     game.setSetting("progress_marks", false);
     game.setSetting("progress_corner", 1);
     await catalogueRead(game);
@@ -2240,6 +2462,7 @@ export default {
 /** Kakariko as the adult, its nine lines feasible (two pages) in the side panel (`corner`: the setting) */
 async function kakariko(game: FakeGame, corner = 1): Promise<void> {
   valley(game);
+  game.setFlag(BOMBS, 1, { kind: "bool" });   // (Kakariko's nine lines: Impa's house's Piece of Heart takes bombs)
   game.setSetting("progress_marks", false);
   game.setSetting("progress_corner", corner);
   await catalogueRead(game);

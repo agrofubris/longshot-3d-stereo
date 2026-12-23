@@ -3,6 +3,7 @@
 #include "check.h"
 #include "gpu/vk/world_layer.h"
 #include "gpu/vk/world_depth.h"
+#include "gpu/vk/stereo_math.h"
 
 #include "std_all.h"
 
@@ -296,4 +297,55 @@ TEST_CASE("world_layer") {
         check(f.take(1500, 300, 1).ok() && f.cells == 1, "Atlas: cleared, all of it free");
     }
 
+}
+
+TEST_CASE("the right eye's camera is the one the game's own draws have in it (stereo)") {
+    // (a scene block with a turned and moved view, patched as the right eye's draws have it, and the layer's own copy of its
+    // view-projection: the same matrix, so a flake or a lamp stands where the ground beside it does, at every distance)
+    std::vector<unsigned char> block(STEREO_BLOCK_BYTES);
+    const float yaw = 0.6f, cy = std::cos(yaw), sy = std::sin(yaw);
+    const float v[12] = {cy, 0, -sy, 4.0f, 0, 1, 0, -2.0f, sy, 0, cy, -7.0f};
+    float p[16], vp[16] = {};
+    camera(0.1f, 1000.0f, 16.0f / 9.0f, p);
+    for (int r = 0; r < 4; r++)
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++) vp[r * 4 + i] += p[r * 4 + j] * (j < 3 ? v[j * 4 + i] : i == 3 ? 1.0f : 0.0f);
+    std::memcpy(block.data(), v, sizeof v), std::memcpy(block.data() + 0x30, vp, sizeof vp), std::memcpy(block.data() + 0x70, p, sizeof p);
+    const float k = 0.0375f, conv = 8.0f;
+    std::vector<unsigned char> turned = block;
+    REQUIRE(stereo_block_patch(block.data(), STEREO_BLOCK_BYTES, 0.0f, k, conv));
+    float game[16], ours[16];
+    std::memcpy(game, block.data() + 0x30, sizeof game), std::memcpy(ours, vp, sizeof ours);
+    REQUIRE(stereo_view_projection_patch(ours, p, k, conv, 0));
+    for (int i = 0; i < 16; i++) CHECK(ours[i] == doctest::Approx(game[i]).epsilon(1e-5));
+
+    // (HOS_STEREO_CAMERA=projection's: the pair's turn in the matrix itself)
+    REQUIRE(stereo_block_patch_projection(turned.data(), STEREO_BLOCK_BYTES, 0.0f, k, conv));
+    float in_p[16];
+    std::memcpy(game, turned.data() + 0x30, sizeof game), std::memcpy(in_p, vp, sizeof in_p);
+    REQUIRE(stereo_view_projection_patch(in_p, p, k, conv, 1));
+    for (int i = 0; i < 16; i++) CHECK(in_p[i] == doctest::Approx(game[i]).epsilon(1e-5));
+
+    // (the parallax: with the pair's turn, 2 k of the half picture's width, a point at the focus is at one place in both eyes, a
+    // nearer one is crossed, a farther one not, each by its own distance)
+    const float none[2] = {0, 0};
+    double last = -1e9;
+    for (const float away : {1.0f, 3.0f, 8.0f, 20.0f, 40.0f}) {
+        // (the point `away` in front of the eye: V's inverse of (0.3, 0.2, -away))
+        const float q[3] = {0.3f - v[3], 0.2f - v[7], -away - v[11]};
+        const float at[3] = {v[0] * q[0] + v[4] * q[1] + v[8] * q[2], v[1] * q[0] + v[5] * q[1] + v[9] * q[2], v[2] * q[0] + v[6] * q[1] + v[10] * q[2]};
+        const wl::V4 l = wl::project(vp, at, none), r = wl::project(ours, at, none), t = wl::project(in_p, at, none);
+        CHECK(l.w == doctest::Approx(away));
+        CHECK(r.w == doctest::Approx(away));
+        CHECK(r.y / r.w == doctest::Approx(l.y / l.w));
+        const double shift = r.x / r.w - l.x / l.w + 2 * k;
+        CHECK(shift == doctest::Approx(2 * k * (1 - conv / away)).epsilon(1e-4));
+        CHECK(t.x / t.w - l.x / l.w == doctest::Approx(shift).epsilon(1e-4));
+        CHECK(shift > last);
+        last = shift;
+    }
+    float flat[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, same[16];
+    std::memcpy(same, vp, sizeof same);
+    CHECK_FALSE(stereo_view_projection_patch(same, flat, k, conv, 0));   // (an orthographic one: left as it was)
+    CHECK(std::memcmp(same, vp, sizeof same) == 0);
 }

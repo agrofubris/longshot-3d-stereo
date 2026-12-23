@@ -3427,6 +3427,254 @@ fn a_click_at_the_hosted_pages_top_is_its_rows_and_opens_its_dropdown() {
     assert!(u.core.dropdown().is_none());
 }
 
+/// A mod's debug page as the game hosts it in play: a Window (1) with one row (2), laid into its host's rect. The
+/// input of a present that shows it.
+fn debug_page(u: &mut Ui, fullscreen: bool) -> Input {
+    let window = json!({"title": "Dbg", "fullscreen": fullscreen, "onOpen": true, "onClose": true, "onMove": true});
+    debug_page_of(u, window, &json!({}))
+}
+
+/// [`debug_page`] with the Window's own props and its style (80).
+fn debug_page_of(u: &mut Ui, mut window: Value, style: &Value) -> Input {
+    window["style"] = json!(80);
+    u.commit(json!([["style", 80, style], ["create", 1, "Window", window],
+        ["style", 90, {"size": {"width": 540, "height": 60}}],
+        ["create", 2, "Pressable", {"style": 90, "onPress": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "debug", null]]));
+    let host = Host { rect: [288.0, 108.0, 1632.0, 972.0], mod_id: "test".into(), surface: 2, ..Host::default() };
+    Input { flags: flag::MENU_OPEN | flag::HOSTED, host: Some(host), ..Input::default() }
+}
+
+/// A hosted Window's title bar as `f` draws it (a fill a title bar high from the Window's left), and the scissor it
+/// is cut to (none: the whole target).
+fn drawn_bar(f: &Frame, left: f32) -> ([f32; 4], [f32; 4]) {
+    let q = f
+        .list
+        .quads
+        .iter()
+        .find(|q| (q.rect[0] - left).abs() < 0.5 && (q.rect[3] - q.rect[1] - TITLE_BAR).abs() < 0.5)
+        .expect("its title bar is drawn");
+    let cut = f.list.clips.get(q.clip as usize).filter(|_| q.clip != 0).map_or([0.0, 0.0, 1920.0, 1080.0], |c| c.rect);
+    (q.rect, cut)
+}
+
+/// A click at `p` on the page `shown` hosts: whether it asked its host to close it.
+fn closes(u: &mut Ui, shown: &Input, p: [f32; 2]) -> bool {
+    click(u, shown, p);
+    u.core.output().flags & out::CLOSE != 0
+}
+
+/// A debug page's Window wider than its host's rect is drawn past it, its close box with it: the box closes it there
+/// (the pointer outside the rect was no pointer over the page: the click was nobody's).
+#[test]
+fn a_hosted_debug_page_wider_than_its_hosts_rect_closes_by_its_close_box_drawn_past_the_rect() {
+    use crate::input::cursor as c;
+    let mut u = Ui::new();
+    let shown = debug_page_of(&mut u, json!({"title": "Dbg", "width": 1450, "onClose": true}), &json!({}));
+    let first = u.tick(&shown).expect("its first frame");
+    u.tick(&shown);
+    let host = shown.host.as_ref().unwrap().rect;
+    let (bar, cut) = drawn_bar(&first, host[0]);
+    assert!(bar[2] - TITLE_BAR > host[2], "its close box is drawn right of its host's rect: {bar:?}");
+    let p = middle([bar[2] - TITLE_BAR, bar[1], bar[2], bar[3]]);
+    assert!(cut[0] <= p[0] && p[0] <= cut[2] && cut[1] <= p[1] && p[1] <= cut[3], "and not cut away: {cut:?}");
+    let over = Input { pointer: p, flags: shown.flags | flag::POINTER_IN, ..shown.clone() };
+    u.tick(&over);
+    u.tick(&Input { pointer: [p[0] + 1.0, p[1]], ..over });
+    assert_eq!(u.core.output().cursor, c::POINTER, "over its close box");
+    assert!(closes(&mut u, &shown, p), "a click on its close box, past its host's rect, asks its host to close it");
+    // (right of the Window, past the rect: nothing of the page's)
+    let mut u = Ui::new();
+    let shown = debug_page_of(&mut u, json!({"title": "Dbg", "width": 1450, "onClose": true}), &json!({}));
+    u.tick(&shown);
+    u.tick(&shown);
+    assert!(!closes(&mut u, &shown, [bar[2] + 20.0, p[1]]), "a click past its bar closes nothing");
+}
+
+/// The close box is where the Window is drawn, not where it is laid out: a Window its style moves (`translate`) has
+/// its box moved with it, and one drawn fully clear (`opacity: 0`) has none to click.
+#[test]
+fn a_hosted_debug_pages_close_box_is_where_its_window_is_drawn() {
+    let mut u = Ui::new();
+    let style = json!({"translate": {"y": 80}});
+    let shown = debug_page_of(&mut u, json!({"title": "Dbg", "onClose": true}), &style);
+    let first = u.tick(&shown).expect("its first frame");
+    u.tick(&shown);
+    let f = laid(&u, 1);
+    let (bar, _) = drawn_bar(&first, f[0]);
+    assert!((bar[1] - (f[1] + 80.0)).abs() < 0.5, "drawn 80 px lower than it is laid out: {bar:?} {f:?}");
+    let laid_box = middle([f[2] - TITLE_BAR, f[1], f[2], f[1] + TITLE_BAR]);
+    assert!(!closes(&mut u, &shown, laid_box), "where its box would be unmoved: no box is drawn there");
+    let drawn = middle([bar[2] - TITLE_BAR, bar[1], bar[2], bar[3]]);
+    assert!(closes(&mut u, &shown, drawn), "a click on its close box as drawn asks its host to close it");
+
+    let mut u = Ui::new();
+    let shown = debug_page_of(&mut u, json!({"title": "Dbg", "onClose": true}), &json!({"opacity": 0}));
+    u.tick(&shown);
+    u.tick(&shown);
+    let f = laid(&u, 1);
+    assert!(!u.core.has_title_bar((1, 1)), "drawn fully clear: no bar to click");
+    assert!(!closes(&mut u, &shown, middle([f[2] - TITLE_BAR, f[1], f[2], f[1] + TITLE_BAR])), "nor a close box");
+}
+
+/// Mod 1's node `id` as laid out: left, top, right, bottom (the tests' target is a virtual px a pixel).
+fn laid(u: &Ui, id: u32) -> [f32; 4] {
+    let r = u.core.layout_of(1, id).expect("laid out");
+    [r[0], r[1], r[0] + r[2], r[1] + r[3]]
+}
+
+/// A mod's debug page is a Window its host lays out: its title bar and its close box are drawn, and a click on the
+/// close box did nothing (the hosted page was taken as having no bar, as the Insert menu's page has none). It asks its
+/// host to close it, as Esc does, and its mod hears onClose once, when its host lets it go. The box is where it is
+/// drawn: at the end of the Window's own bar, which is the host's rect's only when the Window is `fullscreen`.
+#[test]
+fn a_hosted_debug_pages_close_box_asks_its_host_to_close_it() {
+    use crate::input::cursor as c;
+    for fullscreen in [false, true] {
+        let mut u = Ui::new();
+        let shown = debug_page(&mut u, fullscreen);
+        let first = u.tick(&shown).expect("its first frame");
+        u.tick(&shown);
+        assert_eq!(u.core.hosted(), Some((1, 1)));
+        let f = laid(&u, 1);
+        assert_eq!(f[2] - f[0] > 1000.0, fullscreen, "as wide as its host's rect only when fullscreen: {f:?}");
+        // (its bar: a fill across its top, a bar high)
+        let bar = [f[0], f[1], f[2], f[1] + TITLE_BAR];
+        assert!(
+            first.list.quads.iter().any(|q| q.rect.iter().zip(bar).all(|(a, b)| (a - b).abs() < 0.5)),
+            "its title bar is drawn: {bar:?}"
+        );
+        let events = |u: &mut Ui, kind: Ev| u.core.take_events().iter().filter(|e| e.kind == kind).count();
+        assert_eq!(events(&mut u, Ev::Close), 0, "open");
+        let p = middle([f[2] - TITLE_BAR, f[1], f[2], f[1] + TITLE_BAR]);
+        click(&mut u, &shown, p);
+        let asked = u.core.output().flags;
+        assert!(asked & out::CLOSE != 0, "a click on its close box asks its host to close it ({fullscreen})");
+        assert!(u.core.output().flags & (out::CLOSE | out::BACK) == 0, "asked once");
+        assert_eq!(events(&mut u, Ev::Close), 0, "its host closes it: not closed twice");
+        assert_eq!(laid(&u, 1), f, "shown until its host lets it go");
+        // (the pointer over its close box: a click there does something)
+        let over = Input { pointer: p, flags: shown.flags | flag::POINTER_IN, ..shown.clone() };
+        u.tick(&Input { pointer: [p[0] + 1.0, p[1]], ..over });
+        assert_eq!(u.core.output().cursor, c::POINTER, "over its close box");
+        // (its host lets it go, as the game does on that ask)
+        u.tick(&Input::default());
+        assert_eq!(u.core.hosted(), None);
+        assert_eq!(events(&mut u, Ev::Close), 1, "its mod hears onClose once");
+    }
+}
+
+/// A debug page's Window with `closeOn`: its action, while the page has the focus, asks its host to close it, and its
+/// mod hears onClose once, when its host lets it go. It heard it twice: from the Window's own close, then from its
+/// host's.
+#[test]
+fn a_hosted_debug_page_closed_by_its_close_on_action_hears_on_close_once() {
+    let mut u = Ui::new();
+    let shown = debug_page_of(&mut u, json!({"title": "Dbg", "onClose": true, "closeOn": "toggle"}), &json!({}));
+    u.tick(&shown);
+    u.tick(&shown);
+    assert_eq!(u.core.hosted(), Some((1, 1)));
+    let row = middle(laid(&u, 2));
+    click(&mut u, &shown, row);
+    assert_eq!(u.core.focused().0, Some((1, 1)), "the page has the focus");
+    u.core.take_events();
+    u.core.apply(Msg::CloseOn { mod_serial: 1, action: Arc::from("toggle") });
+    u.tick(&shown);
+    assert!(u.core.output().flags & out::CLOSE != 0, "its host is asked to close it");
+    // (its host lets it go, as the game does on that ask)
+    u.tick(&Input::default());
+    assert_eq!(u.core.hosted(), None);
+    let closes = u.core.take_events().iter().filter(|e| e.node == 1 && e.kind == Ev::Close).count();
+    assert_eq!(closes, 1, "its mod hears onClose once");
+}
+
+/// A debug page closed by its Window's `closeOn` action while one of its fields is typed into, or its Keybind listens
+/// for a key, lets the typing or the listening go, as a window's own close does: the keys are the game's again (no text
+/// input asked of the host, no listening said to it), and its mod hears onClose once.
+#[test]
+fn a_debug_page_closed_by_its_close_on_action_while_typing_or_listening_lets_the_keys_go() {
+    for (kind, captures, flag) in [("TextInput", "typing", out::TEXT), ("Keybind", "listening", out::LISTENS)] {
+        let mut u = Ui::new();
+        u.commit(json!([["style", 80, {}], ["create", 1, "Window", {"title": "Dbg", "onClose": true, "closeOn": "toggle", "style": 80}],
+            ["style", 90, {"size": {"width": 540, "height": 60}}],
+            ["create", 2, kind, {"style": 90, "onChange": true}],
+            ["insert", 1, 2, 0], ["mount", 1, "debug", null]]));
+        let host = Host { rect: [288.0, 108.0, 1632.0, 972.0], mod_id: "test".into(), surface: 2, ..Host::default() };
+        let shown = Input { flags: flag::MENU_OPEN | flag::HOSTED, host: Some(host), ..Input::default() };
+        u.tick(&shown);
+        u.tick(&shown);
+        assert_eq!(u.core.hosted(), Some((1, 1)));
+        let at = middle(laid(&u, 2));
+        click(&mut u, &shown, at);
+        u.tick(&shown);
+        assert_ne!(u.core.output().flags & flag, 0, "{kind}: {captures} before the close");
+        u.core.take_events();
+        u.core.apply(Msg::CloseOn { mod_serial: 1, action: Arc::from("toggle") });
+        u.tick(&shown);
+        assert!(u.core.output().flags & out::CLOSE != 0, "{kind}: its host is asked to close it");
+        assert_eq!(u.core.output().flags & flag, 0, "{kind}: no longer {captures} once closed");
+        // (its host lets it go, as the game does on that ask)
+        u.tick(&Input::default());
+        assert_eq!(u.core.hosted(), None);
+        assert_eq!(u.core.output().flags & (out::TEXT | out::LISTENS), 0, "{kind}: the keys are the game's");
+        let closes = u.core.take_events().iter().filter(|e| e.node == 1 && e.kind == Ev::Close).count();
+        assert_eq!(closes, 1, "{kind}: its mod hears onClose once");
+    }
+}
+
+/// The rest of a hosted page's frame stays its host's: a debug page's title bar drags nothing (its host lays it out)
+/// and presses nothing under it, a click in its host's rect beside a Window narrower than it closes nothing, and the
+/// Insert menu's page, no Window, has no close box in its corner.
+#[test]
+fn a_hosted_pages_title_bar_moves_nothing_and_a_page_that_is_no_window_has_no_close_box() {
+    let mut u = Ui::new();
+    let shown = debug_page(&mut u, false);
+    u.tick(&shown);
+    u.tick(&shown);
+    let f = laid(&u, 1);
+    let row = laid(&u, 2);
+    assert!(row[1] >= f[1] + TITLE_BAR - 0.5, "its first row is under its bar: {row:?} {f:?}");
+    u.core.take_events();
+    let held = |p: [f32; 2], pressed: u32| Input {
+        pointer: p,
+        pressed,
+        buttons: button::LEFT,
+        flags: shown.flags | flag::POINTER_IN,
+        ..shown.clone()
+    };
+    let at = [f[0] + 20.0, f[1] + TITLE_BAR * 0.5];
+    u.tick(&held(at, button::LEFT));
+    u.tick(&held([at[0] + 120.0, at[1] + 90.0], 0));
+    assert_ne!(u.core.output().cursor, crate::input::cursor::MOVE, "no drag of its bar");
+    u.tick(&Input { released: button::LEFT, buttons: 0, ..held([at[0] + 120.0, at[1] + 90.0], 0) });
+    assert_eq!(laid(&u, 1), f, "not moved: its place is its host's");
+    // (the corner of its host's rect, right of its bar: no close box is drawn there)
+    let host = shown.host.as_ref().unwrap().rect;
+    assert!(host[2] - TITLE_BAR > f[2], "its Window is narrower than its host's rect: {f:?}");
+    click(&mut u, &shown, [host[2] - TITLE_BAR * 0.5, host[1] + TITLE_BAR * 0.5]);
+    assert!(u.core.output().flags & (out::CLOSE | out::BACK) == 0, "nothing asked of its host");
+    let evs = u.core.take_events();
+    assert!(!evs.iter().any(|e| matches!(e.kind, Ev::Press | Ev::Close | Ev::Move)), "{evs:?}");
+
+    // (the Insert menu's page: a Box, its first row across its top, its right end where a window's close box is)
+    let mut u = Ui::new();
+    u.commit(json!([["style", 1, {"size": {"width": "100%"}}], ["create", 1, "Box", {"style": 1}],
+        ["style", 90, {"size": {"width": "100%", "height": 60}}],
+        ["create", 2, "Pressable", {"style": 90, "onPress": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "settings", null]]));
+    let host = Host { rect: [100.0, 100.0, 900.0, 700.0], mod_id: "test".into(), surface: 1, ..Host::default() };
+    let menu = Input { flags: flag::MENU_OPEN | flag::HOSTED, host: Some(host), ..Input::default() };
+    u.tick(&menu);
+    u.tick(&menu);
+    assert!(!u.core.has_title_bar((1, 1)), "no Window: no bar");
+    let (f, row) = (laid(&u, 1), laid(&u, 2));
+    let p = middle([f[2] - TITLE_BAR, f[1], f[2], f[1] + TITLE_BAR]);
+    assert!(row[0] <= p[0] && p[0] <= row[2] && row[1] <= p[1] && p[1] <= row[3], "its row there: {row:?} {p:?}");
+    click(&mut u, &menu, p);
+    assert!(u.core.output().flags & (out::CLOSE | out::BACK) == 0, "no close box: nothing asked of its host");
+    assert!(u.core.take_events().iter().any(|e| e.node == 2 && e.kind == Ev::Press), "the click is its row's");
+}
+
 /// The Insert menu's Mods tab (#3348): the hosted page (mod 1) holds a Slot, another mod (2) fills it with a Choice (6)
 /// and six rows (11 on) under it, which its open list covers. The host's input at `p`, pressed and released.
 fn mods_tab_choice(u: &mut Ui) -> impl Fn([f32; 2], u32, u32) -> Input + use<> {
@@ -4640,6 +4888,56 @@ fn a_listening_keybind_takes_the_mouse_side_buttons() {
     }
 }
 
+/// A Keybind with wheel (a mod's action's) listening takes a notch of the wheel as WheelUp or WheelDown; one without
+/// (the game's controls, read held) lets the wheel by and keeps listening.
+#[test]
+fn a_listening_keybind_with_wheel_takes_a_notch_and_one_without_does_not() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W"}], ["style", 91, {"size": {"width": 540, "height": 120}}],
+        ["create", 2, "Keybind", {"style": 91, "onChange": true, "wheel": true}],
+        ["create", 3, "Keybind", {"style": 91, "onChange": true}],
+        ["insert", 1, 2, 0], ["insert", 1, 3, 0], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    let changes = |u: &mut Ui, node: u32| -> Vec<Payload> {
+        u.core.take_events().into_iter().filter(|e| e.node == node && e.kind == Ev::Change).map(|e| e.payload).collect()
+    };
+    for (turn, name) in [(1.0, "WheelUp"), (-1.0, "WheelDown")] {
+        u.tick(&Input { nav: navb::CONFIRM, ..Input::default() });
+        assert_ne!(u.core.output().flags & out::LISTENS, 0, "listening");
+        changes(&mut u, 2);
+        u.tick(&Input { wheel: [0.0, turn], ..Input::default() });
+        assert_eq!(changes(&mut u, 2), [Payload::Text(name.into())], "{name}");
+        assert_eq!(u.core.output().flags & out::LISTENS, 0, "{name}: it has its key");
+    }
+    // (the one without wheel: the notch is no key, and it still listens for one)
+    u.tick(&Input { nav: navb::DOWN, ..Input::default() });
+    assert_eq!(u.core.focused().1, Some((1, 3)), "the second Keybind");
+    u.tick(&Input { nav: navb::CONFIRM, ..Input::default() });
+    changes(&mut u, 3);
+    u.tick(&Input { wheel: [0.0, 1.0], ..Input::default() });
+    assert!(changes(&mut u, 3).is_empty(), "no wheel key without wheel");
+    assert_ne!(u.core.output().flags & out::LISTENS, 0, "still listening");
+}
+
+/// A pad Keybind listens for the controller's inputs: given wheel too, a notch of the wheel is no input of its own, and
+/// it keeps listening (the caller wants a controller's button, never WheelUp).
+#[test]
+fn a_pad_keybind_with_wheel_lets_the_wheel_by() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W"}], ["style", 91, {"size": {"width": 540, "height": 120}}],
+        ["create", 2, "Keybind", {"style": 91, "onChange": true, "pad": true, "wheel": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input::default());
+    u.tick(&Input { nav: navb::CONFIRM, ..Input::default() });
+    assert_ne!(u.core.output().flags & out::LISTENS, 0, "listening");
+    u.core.take_events();
+    u.tick(&Input { wheel: [0.0, 1.0], ..Input::default() });
+    let changes: Vec<Payload> =
+        u.core.take_events().into_iter().filter(|e| e.node == 2 && e.kind == Ev::Change).map(|e| e.payload).collect();
+    assert!(changes.is_empty(), "no WheelUp for a controller's input: {changes:?}");
+    assert_ne!(u.core.output().flags & out::LISTENS, 0, "still listening");
+}
+
 /// A pad Keybind (`pad`: a keybind setting's second field in the Mods tab) takes the controller's buttons, never a key
 /// (the setting's check refuses a key's name as a `pad`: "\"pad\" is a button's name"). The inputs pressed while it
 /// listens are its chord, named by `binds::chord::name` once all are let go; the button held as it began (the A that
@@ -4911,6 +5209,177 @@ fn playstation_tabs_name_the_shoulders() {
 }
 
 #[test]
+fn a_game_icon_prompt_names_the_games_icon_of_the_control_in_use() {
+    use crate::ops::Action::{Back, Compact, Confirm, Key, LeftRight, Tabs, UpDown};
+    let icons = crate::input::PromptIcons {
+        font: parley::FontData::new(parley::fontique::Blob::from(Vec::new()), 0),
+        pad: (0..17).map(|input| char::from_u32(0xF700 + input)).collect(),
+        dpad: [Some('\u{F719}'), Some('\u{F71A}')],
+        keys: (0..256).map(|vk| char::from_u32(0xF800 + vk)).collect(),
+    };
+    let pad = |input: u32| char::from_u32(0xF700 + input);
+    let key = |vk: u8| char::from_u32(0xF800 + u32::from(vk));
+    let icon = |a, name, glyphs| paint::game_icons(a, name, glyphs, &icons);
+    // (a controller: the face button the glyphs put the action on, else the family's own; a pair's two inputs)
+    assert_eq!(icon(Confirm, Some("MouseLeft"), 2), Some((pad(0).unwrap(), None)), "the cross, south");
+    assert_eq!(icon(Back, None, 2), Some((pad(1).unwrap(), None)), "the circle, east");
+    assert_eq!(icon(Confirm, None, 3), Some((pad(1).unwrap(), None)), "the Switch's A, east");
+    assert_eq!(icon(Back, None, 3), Some((pad(0).unwrap(), None)), "the Switch's B, south");
+    assert_eq!(icon(Compact, None, 3), Some((pad(2).unwrap(), None)), "the Switch's Y, west");
+    assert_eq!(icon(Compact, None, 2 | 3 << 16), Some((pad(2).unwrap(), None)), "the square, where Compact is");
+    assert_eq!(icon(Tabs, None, 1), Some((pad(9).unwrap(), pad(10))), "the shoulders");
+    assert_eq!(icon(UpDown, None, 1), Some(('\u{F719}', None)), "the D-pad's icon of up and down");
+    assert_eq!(icon(LeftRight, None, 1), Some(('\u{F71A}', None)), "the D-pad's icon of left and right");
+    // (the keys: Enter and Esc, or the key the prompt names; the tab keys and the arrows)
+    assert_eq!(icon(Confirm, None, 0), Some((key(0x0D).unwrap(), None)));
+    assert_eq!(icon(Confirm, Some("MouseLeft"), 0), Some((key(0x01).unwrap(), None)));
+    assert_eq!(icon(Back, None, 0), Some((key(0x1B).unwrap(), None)));
+    assert_eq!(icon(Compact, None, 0), Some((key(0xA1).unwrap(), None)), "Right Shift");
+    assert_eq!(icon(Tabs, None, 0), Some((key(b'Q').unwrap(), key(b'R'))));
+    assert_eq!(icon(LeftRight, None, 0), Some((key(0x25).unwrap(), key(0x27))));
+    assert_eq!(icon(Key, Some("F"), 2), Some((key(b'F').unwrap(), None)), "a key is a key with a controller too");
+    // (none where the game has no icon: a name that is no key's, an icon missing)
+    assert_eq!(icon(Key, Some("Hold E"), 0), None);
+    let no_q = crate::input::PromptIcons {
+        keys: (0..=255).map(|vk| key(vk).filter(|_| vk != b'Q')).collect(),
+        ..icons.clone()
+    };
+    assert_eq!(paint::game_icons(Tabs, None, 0, &no_q), None, "one of the pair has none");
+    // (the cap names the key too, for the keys alone)
+    assert_eq!(paint::prompt_text(Confirm, Some("MouseLeft"), 0), "MouseLeft");
+    assert_eq!(paint::prompt_text(Confirm, Some("MouseLeft"), 1), "A");
+    // (the game's icon font is a CFF font: its ink is read from the outline)
+    let cff = parley::FontData::new(
+        parley::fontique::Blob::from(
+            include_bytes!("../../../../../third_party/kenney_input/kenney_input_playstation_series.otf").to_vec(),
+        ),
+        0,
+    );
+    let ((first, _), wide) = paint::game_icon_row(&cff, ('\u{E000}', None)).expect("a CFF icon's ink");
+    assert!(first.em > 1.0 && wide > 0.5, "{first:?}, {wide} wide");
+}
+
+#[test]
+fn a_game_icon_prompt_shows_the_games_own_icon_and_no_cap() {
+    let font = parley::FontData::new(
+        parley::fontique::Blob::from(
+            include_bytes!(
+                "../../../../../third_party/fonts/atkinson-hyperlegible-next/AtkinsonHyperlegibleNext-Regular.ttf"
+            )
+            .to_vec(),
+        ),
+        0,
+    );
+    // (a stand-in for the game's icons: letters of another shape for the pad's south, the left button, Enter)
+    let (mut pad, mut keys) = (vec![None; 17], vec![None; 256]);
+    pad[0] = Some('A');
+    keys[0x01] = Some('W');
+    keys[0x0D] = Some('I');
+    let icons = Some(Arc::new(crate::input::PromptIcons { font: font.clone(), pad, dpad: [None; 2], keys }));
+    let mut u = Ui::new();
+    u.commit(
+        json!([["style", 1, {"flexDirection": "row", "gap": 8}], ["style", 2, {"fontSize": 16, "color": "#ffffff"}],
+        ["create", 1, "Box", {"style": 1}],
+        ["create", 2, "ButtonPrompt", {"style": 2, "action": "confirm", "gameIcon": true, "keyName": "MouseLeft"}],
+        ["create", 3, "ButtonPrompt", {"style": 2, "action": "confirm", "gameIcon": true}],
+        ["insert", 1, 2, 0], ["insert", 1, 3, 0],
+        ["mount", 1, "hud", null]]),
+    );
+    let w = |u: &Ui, id: u32| u.core.layout_of(1, id).unwrap()[2];
+    // (as wide as the icon whose ink is the prompt's 1.5 em high)
+    let wide = |c: char| paint::game_icon_row(&font, (c, None)).unwrap().1 * 24.0;
+    u.tick(&Input { glyphs: 2, ..Input::default() });
+    assert_eq!(w(&u, 2), 16.0, "before the game's font is read: the cross's cap");
+    let f = u.tick(&Input { glyphs: 2, prompt_icons: icons.clone(), ..Input::default() }).expect("the icons drawn");
+    let (scale, _) = screen_for(1920, 1080);
+    for id in [2, 3] {
+        assert!((w(&u, id) - wide('A')).abs() < 1.0, "node {id}: the pad's south, {} wide", w(&u, id));
+        let [x, y, w, h] = u.core.layout_of(1, id).unwrap().map(|v| v * scale);
+        let inside: Vec<_> = f
+            .list
+            .quads
+            .iter()
+            .filter(|q| {
+                q.rect[0] >= x - 2.0 && q.rect[2] <= x + w + 2.0 && q.rect[1] >= y - 2.0 && q.rect[3] <= y + h + 2.0
+            })
+            .collect();
+        assert!(
+            inside.len() == 1 && inside[0].kind == crate::draw::quad::MASK,
+            "node {id}: one glyph, no cap: {inside:?}"
+        );
+        let [_, top, _, bottom] = inside[0].rect;
+        assert!(((top + bottom) * 0.5 - (y + h * 0.5)).abs() <= 1.0, "node {id}: the icon centred");
+        assert!((bottom - top - h).abs() <= 2.0, "node {id}: the icon's ink as tall as the prompt");
+    }
+    u.tick(&Input { prompt_icons: icons, ..Input::default() });
+    assert!((w(&u, 2) - wide('W')).abs() < 1.0, "the keys: the left button it names, {} wide", w(&u, 2));
+    assert!((w(&u, 3) - wide('I')).abs() < 1.0, "the keys: Enter, {} wide", w(&u, 3));
+}
+
+#[test]
+fn a_game_icon_past_the_atlas_s_largest_glyph_is_still_drawn_as_tall_as_its_prompt() {
+    let font = parley::FontData::new(
+        parley::fontique::Blob::from(
+            include_bytes!(
+                "../../../../../third_party/fonts/atkinson-hyperlegible-next/AtkinsonHyperlegibleNext-Regular.ttf"
+            )
+            .to_vec(),
+        ),
+        0,
+    );
+    let mut pad = vec![None; 17];
+    pad[0] = Some('A');
+    let icons = Some(Arc::new(crate::input::PromptIcons { font, pad, dpad: [None; 2], keys: vec![None; 256] }));
+    let mut u = Ui::new();
+    // (a prompt the mod sizes: 360 virtual px high, 720 px of ink at 4K, past the atlas's 512)
+    u.commit(json!([["style", 1, {"color": "#ffffff", "size": {"width": 600, "height": 360}}],
+        ["create", 1, "Box", null],
+        ["create", 2, "ButtonPrompt", {"style": 1, "action": "confirm", "gameIcon": true}],
+        ["insert", 1, 2, 0], ["mount", 1, "hud", null]]));
+    let input = Input { glyphs: 2, prompt_icons: icons, ..Input::default() };
+    let f = u.core.tick(&input, 3840, 2160).expect("the icon drawn");
+    let (scale, _) = screen_for(3840, 2160);
+    let [_, y, _, h] = u.core.layout_of(1, 2).unwrap().map(|v| v * scale);
+    assert!(h > 512.0, "{h} px high: past the atlas's largest glyph");
+    let glyphs: Vec<_> = f.list.quads.iter().filter(|q| q.kind == crate::draw::quad::MASK).collect();
+    assert_eq!(glyphs.len(), 1, "the icon, not nothing");
+    let [_, top, _, bottom] = glyphs[0].rect;
+    assert!((bottom - top - h).abs() <= 4.0, "as tall as the prompt: {} of {h}", bottom - top);
+    assert!(((top + bottom) * 0.5 - (y + h * 0.5)).abs() <= 2.0, "centred on it");
+}
+
+#[test]
+fn a_large_game_icon_scrolled_half_out_of_view_still_shows_its_part_in_view() {
+    let font = parley::FontData::new(
+        parley::fontique::Blob::from(
+            include_bytes!(
+                "../../../../../third_party/fonts/atkinson-hyperlegible-next/AtkinsonHyperlegibleNext-Regular.ttf"
+            )
+            .to_vec(),
+        ),
+        0,
+    );
+    let mut pad = vec![None; 17];
+    pad[0] = Some('A');
+    let icons = Some(Arc::new(crate::input::PromptIcons { font, pad, dpad: [None; 2], keys: vec![None; 256] }));
+    let mut u = Ui::new();
+    // (a 360 virtual px prompt in a Scroll that shows its top 60: at 4K its icon is rasterised smaller than it is
+    //  drawn, and the smaller one would lie wholly below the view)
+    u.commit(json!([["style", 1, {"size": {"width": 600, "height": 60}}],
+        ["style", 2, {"color": "#ffffff", "size": {"width": 600, "height": 360}, "flexShrink": 0}],
+        ["create", 1, "Box", null], ["create", 2, "Scroll", {"style": 1}],
+        ["create", 3, "ButtonPrompt", {"style": 2, "action": "confirm", "gameIcon": true}],
+        ["insert", 2, 3, 0], ["insert", 1, 2, 0], ["mount", 1, "hud", null]]));
+    let input = Input { glyphs: 2, prompt_icons: icons, ..Input::default() };
+    let f = u.core.tick(&input, 3840, 2160).expect("drawn");
+    let (scale, _) = screen_for(3840, 2160);
+    let [_, top, _, h] = u.core.layout_of(1, 3).unwrap().map(|v| v * scale);
+    let glyphs: Vec<_> = f.list.quads.iter().filter(|q| q.kind == crate::draw::quad::MASK).collect();
+    assert_eq!(glyphs.len(), 1, "the icon's top, in view");
+    assert!((glyphs[0].rect[1] - top).abs() <= 4.0 && (glyphs[0].rect[3] - glyphs[0].rect[1] - h).abs() <= 4.0);
+}
+
+#[test]
 fn each_button_prompt_is_as_wide_as_the_cap_it_shows_for_the_keys_and_the_pads_glyphs() {
     // (the menu's hint bar's caps: 16 px bold, 30 px high, at least square, 6 px either side)
     let mut u = Ui::new();
@@ -5086,6 +5555,42 @@ fn popped_out_list() -> (Ui, Input) {
     u.tick(&shown);
     assert_eq!(u.core.focused(), (Some((1, 1)), Some((1, 2))));
     (u, shown)
+}
+
+#[test]
+fn a_popped_out_window_with_the_focus_leaves_the_game_its_controller() {
+    let (mut u, shown) = popped_out_list();
+    let flags = |u: &mut Ui| u.core.output().flags & (out::FOCUS | out::LEAVES_PAD);
+    assert_eq!(flags(&mut u), out::FOCUS | out::LEAVES_PAD, "its keys are its, the controller the game's");
+    u.tick(&Input { focus_in: 0, ..shown.clone() });
+    assert_eq!(flags(&mut u), 0, "the game's window in front");
+    u.tick(&shown);
+    assert_eq!(flags(&mut u), out::FOCUS | out::LEAVES_PAD);
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W", "popOut": true}], ["mount", 1, "window", {"focus": true}]]));
+    u.tick(&Input { flags: flag::POPOUTS, ..Input::default() });
+    assert_eq!(flags(&mut u), out::FOCUS, "in the game's picture it has both");
+}
+
+#[test]
+fn a_pads_keybind_listening_in_a_popped_out_window_takes_the_controller() {
+    let mut u = Ui::new();
+    u.commit(json!([["create", 1, "Window", {"title": "W", "popOut": true}], ["style", 1, {"size": {"width": 540, "height": 60}}],
+        ["create", 2, "Keybind", {"style": 1, "pad": true, "autoFocus": true, "onChange": true}], ["insert", 1, 2, 0],
+        ["mount", 1, "window", {"focus": true}]]));
+    let can = Input { flags: flag::POPOUTS, ..Input::default() };
+    u.tick(&can);
+    pop_box_pressed(&mut u, &can);
+    let shown = Input {
+        popouts: vec![Popout { key: POPPED, scale: u.core.scale, close: false, size: None, size_gen: 0 }],
+        focus_in: POPPED,
+        ..can
+    };
+    u.tick(&shown);
+    assert_ne!(u.core.output().flags & out::LEAVES_PAD, 0);
+    u.tick(&Input { nav: navb::CONFIRM, keys: vec![vk::RETURN], ..shown });
+    let flags = u.core.output().flags;
+    assert_eq!(flags & (out::LISTENS_PAD | out::LEAVES_PAD), out::LISTENS_PAD, "the button pressed is its answer");
 }
 
 #[test]

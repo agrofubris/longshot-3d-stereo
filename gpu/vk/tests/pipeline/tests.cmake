@@ -42,7 +42,7 @@ ls_test(pipelines_outlive_cache_format SOURCES pipelines_outlive_cache_format.cp
 ls_test(pcache_stamp SOURCES pcache_stamp.cpp DEFINES _CRT_SECURE_NO_WARNINGS WARN)
 ls_test(pipeline_cache_file SOURCES pipeline_cache_file.cpp CUTS pcf_header FLAGS -O2 WARN)
 ls_test(pipeline_cache_io_fault SOURCES pipeline_cache_io_fault.cpp INCLUDES "${REPO}/gpu/vk" FLAGS -O2 WARN)
-ls_test(pipeline_cache_save SOURCES pipeline_cache_save.cpp NO_DOCTEST CUTS pcache_save INCLUDES "${REPO}/gpu/vk"
+ls_test(pipeline_cache_save SOURCES pipeline_cache_save.cpp NO_DOCTEST CUTS pcache_save_claim INCLUDES "${REPO}/gpu/vk"
         DEFINES _CRT_SECURE_NO_WARNINGS FLAGS -O1 WARN TIMEOUT 180)
 ls_test(pipeline_play_cache SOURCES pipeline_play_cache.cpp NO_DOCTEST CUTS play_fetch_lock play_cache pcache_save play_init play_saved_now
         INCLUDES "${REPO}/gpu/vk" DEFINES _CRT_SECURE_NO_WARNINGS FLAGS -O1 WARN TIMEOUT 300)
@@ -64,7 +64,7 @@ ls_test(precompile_pipeline_cleanup SOURCES precompile_pipeline_cleanup.cpp NO_D
 ls_test(precompile_save SOURCES precompile_save.cpp WARN)
 ls_test(precompile_compute_guard SOURCES precompile_compute_guard.cpp NO_DOCTEST CUTS guard_wrapper computes_arm_helpers guard_arm NEEDS windows
         FLAGS -fms-extensions TIMEOUT 60)
-ls_test(precompile_warm_computes SOURCES precompile_warm_computes.cpp CUTS computes_mix computes_plan_struct warm_built warm_pick
+ls_test(precompile_warm_computes SOURCES precompile_warm_computes.cpp CUTS computes_mix computes_plan_struct warm_coverage warm_built warm_pick
         mesh_uses_fallback warm_fallback_keys warm_fallback_stage
         FLAGS -Wno-unused-function WARN)
 ls_test(predict_sources SOURCES predict_sources.cpp WARN)
@@ -76,6 +76,7 @@ ls_test(state_list_give_back SOURCES state_list_give_back.cpp "${REPO}/third_par
 ls_test(state_list_part_record SOURCES state_list_part_record.cpp CUTS part_record_recs part_record_open INCLUDES "${REPO}/gpu/vk"
         FLAGS -Wno-unused-function -Wno-unused-variable WARN)
 ls_test(state_list_plain SOURCES state_list_plain.cpp)
+ls_test(prepared_draw_variants SOURCES prepared_draw_variants.cpp CUTS prepared_draw_notes prepared_create_keys WARN)
 # (batch 25-26: the undrawn pipelines let go; RX_VK_PIPE_FAST's L1 cache and key)
 ls_test(undrawn_pipelines SOURCES undrawn_pipelines.cpp NO_DOCTEST CUTS undrawn_release FLAGS -O1 WARN)
 ls_test(pipe_fast SOURCES pipe_fast.cpp CUTS pipe_fast_nvn_types pipe_fast_key pipe_fast_header NEEDS vulkan_headers

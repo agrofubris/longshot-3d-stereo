@@ -268,9 +268,11 @@ a screen is `map.changed` at the next frame.
 - `open(page, { floor, view, origin, scale })` and `close()`: the pause map; `minimap(page, ...)` the minimap (`null`
   hides it). A page opens on its first floor unless `floor` says.
 - `page(page, { floors, icons })`: a page's floors and the game's icons on it (`gameIcons`), each `{ kind, xz,
-  placement?, floor?, shown?, done? }`, answered as the game answers `gameIcons` (an open screen first, the pause map's
-  before the minimap's; the minimap shows no `skull` or `heart` but those an override shows `"always"`); `places({ map:
-  { page, floor } })`: what `pageAt` answers for a map (`"*"`: any).
+  placement?, floor?, shown?, done?, drawn? }` (`shown` true and `done` false unless said; a `facility` not found yet,
+  `shown: false`; `drawn` where it is drawn, its `drawnAt` and the cursor's target, while an open screen shows its area
+  page; left out, `xz`), answered as the game answers `gameIcons` (an open screen first, the pause map's before the minimap's; the
+  minimap shows no `skull` or `heart` but those an override shows `"always"`; a `skull` or `heart` not `done`, not
+  taken, is not shown); `places({ map: { page, floor } })`: what `pageAt` answers for a map (`"*"`: any).
 - `markers`: every marker the mods' layers hand the game, as it draws them (`{ layer, order, id, page, xz, floor, icon,
   done, state, pause, minimap, scale, badges, shadow }`, a PNG's icon `{ texture }`), read after a frame; `overrides`:
   the overrides of the game's icons (`{ kind | placement, show, done, screen }`, `screen` null for both) and the
@@ -332,6 +334,13 @@ own permissions beside yours for its calls alone (`state.read`, `state.write`, `
 whatever your manifest lists; what it subscribes to (its pad filter, the events `waitFor` waits for) keeps reaching it.
 This keeps a test from passing on a permission its mod lacks; it is no sandbox against a test's own code, which can
 reach those permissions through the setup API.
+
+What your tests' code writes to the game (`flags.set`, `player.set`, `player.setPosition`, an actor's fields, an
+`actors.answer` hook, `actors.spawn`) is made as your mod's own, while the mod runs and holds the permission; what the
+setup API writes is made with its own permissions. When the run ends, its actors are removed, and a flag it wrote is put
+back unless the game has saved it or something else (the game, your mod) has changed it since; Link stays where a test
+put him, and a life of 0 a test wrote is his defeat, which is not undone. Three things do nothing from a test's code, so
+test them through your mod: `memory.write`, a timer (`time.after`, `time.every`) and a rule (`longshot/rules`).
 
 A grant your tests make (`items.grant`, `game.give`) is your mod's, as if the mod had made it: counted in
 `items.pending()`, its keys the mod's (a key the mod used settles your test's grant `known`; one only your tests used

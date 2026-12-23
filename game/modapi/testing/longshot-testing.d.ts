@@ -79,7 +79,8 @@ declare module "longshot/testing" {
     readonly result: "ok" | "later" | ErrorName;
   }
 
-  export type FlagKind = "bool" | "int" | "enum" | "uint" | "float" | "text";
+  export type ArrayFlagKind = "boolarray" | "intarray" | "enumarray" | "uintarray";
+  export type FlagKind = "bool" | "int" | "enum" | "uint" | "float" | "text" | ArrayFlagKind;
 
   /** mod.toml as the fake game read it (spec 5.2; docs/modding/manifest.md has every field). */
   export interface Manifest {
@@ -240,6 +241,10 @@ declare module "longshot/testing" {
     readonly buttons: PadButtons;
     readonly left: Stick;
     readonly right: Stick;
+    /** The mods' transform (input.pad.transform) of what the sticks leave out, null with none: the native mouse
+     *  camera's factors and the motion sensor's axes reversed. The sticks above are already transformed. */
+    readonly transform: null | { readonly mouse: { readonly x: number; readonly y: number };
+      readonly motion: { readonly x: boolean; readonly y: boolean; readonly z: boolean } };
   }
 
   /** The controller (longshot/input): what the player holds, and what the game reads after the mod. */
@@ -257,7 +262,7 @@ declare module "longshot/testing" {
     tapKey(name: string): FakeGame;
     /** The mouse moves before the next frame (a pointer capture's `moved`). */
     movePointer(dx: number, dy: number): FakeGame;
-    /** What the game reads this frame: after the filters, the consumed buttons and the presses. */
+    /** What the game reads this frame: after the filters, the consumed buttons, the presses and the transforms. */
     readonly gameReads: PadRead;
     readonly presses: ReadonlyArray<{ readonly frame: number; readonly button: PadButton; readonly seconds: number }>;
     readonly rumbles: ReadonlyArray<{ readonly frame: number; readonly strength: number; readonly seconds: number }>;
@@ -460,7 +465,7 @@ declare module "longshot/testing" {
   /** A world shape as the mod set it (gfx.world). */
   export interface FakeWorldShape {
     readonly id: number;
-    readonly kind: "line" | "box" | "circle" | "billboard";
+    readonly kind: "line" | "box" | "circle" | "billboard" | "model";
     readonly a: Vec3;
     readonly b: Vec3 | null;
     readonly radius: number | null;
@@ -510,6 +515,8 @@ declare module "longshot/testing" {
     readonly reshadeSplit: number | null;
     /** The program hooks' scaled words (gfx.programs.scaleConstant) as the renderer was last given them, every mod's. */
     readonly constants: { owner: string; program: string; buffer: number; word: number; factor: number; reciprocal: boolean }[];
+    /** The coat (gfx.coat) as the renderer was last given it: how much lies now, faded, and its colour, linear. */
+    readonly coat: { readonly amount: number; readonly color: readonly [number, number, number] };
     /** What the effect's handle's info() answers now. */
     info(id: number): { at: string; enabled: boolean; state: FakeEffect["state"]; reason: string | null; gpuMs: number | null };
     readonly world: {
@@ -788,8 +795,9 @@ declare module "longshot/testing" {
     /** A window by its title, open or closed by the player; null none. */
     window(title: string): UiWindow | null;
     /** The player presses its close box. A window with titleBar false has none (an error): focus it and nav("back"),
-     *  or press the mod's own Close control. */
-    close(window: UiWindow | string): void;
+     *  or press the mod's own Close control. For a debug page, use
+     *  `const page = game.ui.debugPage(); if (page?.open) game.ui.close(page);`. */
+    close(window: UiWindow | string | { mod: number; root: UiTreeNode }): void;
     /** The player drags its title bar by dx, dy target px. A window with titleBar false has none (an error): the
      *  player cannot move it; its place is its x, y or dock. */
     move(window: UiWindow | string, dx: number, dy: number): void;
@@ -803,9 +811,13 @@ declare module "longshot/testing" {
     /** An image as the game has it (the only Image shown when none is given, or a src). */
     image(target?: UiTarget): { src: string; state: "ready" | "failed" | "loading"; width?: number; height?: number;
       bytes?: number; why?: string };
-    /** The debug page mounted: its root, title, and whether it is open (hosted). */
+    /** The debug page mounted: its root, title, and whether it is open (hosted). The one open, whichever mod's; with
+     *  none open, the first mounted, by mod. Null with none mounted. */
     debugPage(): { mod: number; root: UiTreeNode; title: string; open: boolean } | null;
-    /** The player opens a mod's debug page (this one's by default), as its key does. */
+    /** The player opens a mod's debug page (this one's by default), as its key does. closeDebug() closes it. So does
+     *  its close box (close() on what debugPage() gives), and nav("back") when the page passes Back on to its host, as
+     *  Esc in the game: with a dropdown open Back closes the dropdown, and an enabled control of the page with the
+     *  focus key "@back" or "@no" is pressed in its place. */
     openDebug(mod?: string): void;
     closeDebug(): void;
     /** The batches the mod's UI committed so far, and the last one's changes ([op, id], ["text", id, text]). */
@@ -857,7 +869,8 @@ declare module "longshot/testing" {
     readonly audio: FakeAudio;
     /** What longshot/time gameStarted() gives: Unix seconds (options.gameStarted; 1700000000 by default). */
     gameStarted: number;
-    /** Claims and their holders: another mod's (claimHeldBy, options.claims), and this mod's while it holds one. */
+    /** Claims and their holders: another mod's (claimHeldBy, claimSharedBy, options.claims), and this mod's while it
+     *  holds one; a shared claim by its first holder. */
     readonly claims: { readonly [claim: string]: string };
     /** The mod holds the game still (game.pause), or hides its HUD (hideGameHud). */
     readonly paused: boolean;
@@ -909,6 +922,10 @@ declare module "longshot/testing" {
     scaleFor(kind: "heals" | "falls" | "rupees", value: number, where?: { reason?: string | null }): number;
     /** What an empty bottle the game would fill with `content` is filled with now (rules.bottles), else `content`. */
     bottleFor(content: string): string;
+    /** The effect the game plays where its effect links play `name` now, by the particle rules of the last frame
+     *  (gfx.particles): the rule's effect, `""` (an empty name: nothing played) where one hides it, else `name`. In the real game,
+     *  play where the effect shows (a sword hitting an enemy, for `"RctHit_*"`). */
+    particleName(name: string): string;
     /** How many an event's give of `item` gives now (`count` the event's own, 1 by default): the best gift's
      *  `give.count` when it has one, else `count`. */
     giftCountFor(item: string, where?: { map?: string | null; giver?: string | null }, count?: number): number;
@@ -1106,8 +1123,13 @@ declare module "longshot/testing" {
     frameStats(stats: FakeStats | null): this;
     /** What the mod's last stats.frame asked for (detail null: it has not asked since the last read of this). */
     readonly frameStatsAsked: { readonly detail: StatsDetail | null; readonly render: boolean };
-    /** Another mod holds a claim (null: no one). */
+    /** Another mod holds a claim alone, as a mod that declares it does (null: no one but this mod, every other holder
+     *  of the claim gone). */
     claimHeldBy(claim: string, modId: string | null): this;
+    /** Another mod holds a shared claim (`items.rewards`, `items.prices`) beside the others, as a mod that adds a
+     *  reward or a price without declaring it does: the mod under test's rules are let in beside it. Its rules are not
+     *  made: a clash with a place of another mod's is not played here. */
+    claimSharedBy(claim: string, modId: string): this;
     /** (a system mod's longshot/mods inspect(), docs/modding/system-mods.md) The numbers inspect() gives for a mod, over
      *  what the fake game knows itself (its state, faults, log): it times nothing, so they are 0 until set. */
     modStats(id: string, stats: {
@@ -1147,21 +1169,26 @@ declare module "longshot/testing" {
     toTitle(): this;
     /** A flag of the game's set (made when new, of `kind` or of the value's type): `flagChanged` tells it at the next
      *  frame to a listener that named it, and `flagsChanged` to a listener whose list names it, the flags set in one
-     *  frame in one call. */
-    setFlag(name: string | number, value: number, options?: { kind?: FlagKind }): this;
-    /** A flag's value now (after the mod's writes), or undefined when the fake game has no such flag. */
+     *  frame in one call. An array flag (`kind` one of the four arrays, never told by those events) takes its values
+     *  as a list, at most 64: switches, numbers, an enum array's values by name. */
+    setFlag(name: string | number, value: number, options?: { kind?: Exclude<FlagKind, ArrayFlagKind> }): this;
+    setFlag(name: string | number, value: readonly (number | boolean | string)[],
+      options: { kind: ArrayFlagKind }): this;
+    /** A flag's value now (after the mod's writes), or undefined when the fake game has no such flag or it is an array
+     *  flag (read those with flags.getArray or flags.enumArray). */
     flag(name: string | number): number | undefined;
     /** The ocarina recognises a song, played on the note buttons (the default) or heard on the microphone: the running
      *  mods' content flags bound to "ocarina.sung" are set at once (true heard, false on the buttons), and songPlayed is
      *  told at the next frame, as in the game. */
     playSong(song: Song, options?: { source?: SongSource }): this;
-    /** The player's GameDataList, as flags.evaluate, enumValue and enumValues read it: Enum flags by name with their
-     *  values' names in order, and BoolExp flags by name as the game's rules (postfix steps `[opcode, operand]`, a name
-     *  for a flag or an enum value, a number for a number: 0 a Bool flag, 1 / 11 / 12 an Enum flag ==, before, at or
-     *  after the value in the next step `[2, value]`, 15 / 18 / 19 an Int flag ==, <, != the number in the next step
-     *  `[16, n]`, 10 another BoolExp, 3 and, 4 or, 5 not). Set an Enum flag's value by name:
-     *  `setFlag(name, "Step01", { kind: "enum" })`. */
-    setGameDataList(list: { enums?: Record<string, string[]>; boolExps?: Record<string, (string | number)[][]> }): this;
+    /** The player's GameDataList, as flags.evaluate, enumValue, enumValues and enumArray read it: Enum flags and
+     *  EnumArray flags (`enumArrays`) by name with their values' names in order, and BoolExp flags by name as the
+     *  game's rules (postfix steps `[opcode, operand]`, a name for a flag or an enum value, a number for a number: 0 a
+     *  Bool flag, 1 / 11 / 12 an Enum flag ==, before, at or after the value in the next step `[2, value]`, 15 / 18 /
+     *  19 an Int flag ==, <, != the number in the next step `[16, n]`, 10 another BoolExp, 3 and, 4 or, 5 not). Set an
+     *  Enum flag's value by name: `setFlag(name, "Step01", { kind: "enum" })`. */
+    setGameDataList(list: { enums?: Record<string, string[]>; enumArrays?: Record<string, string[]>;
+      boolExps?: Record<string, (string | number)[][]> }): this;
     /** One of the mod's declared settings (mod.toml "settings") changed as by the player in the Mods tab (null: its
      *  default): settings.changed (by "player") and useSetting see it at the next frame. Not one of its values, or its
      *  row locked (lockedBy while that setting is on, setLocked): throws, as the Mods tab takes no such change. Given
@@ -1213,7 +1240,7 @@ declare module "longshot/testing" {
     /** The most Link holds of the item (`null`, or left out: no most), as the game's bag holds its ammunition: the
      *  pouch's add past it is taken and adds what fits (none when he holds that many). */
     setMost(item: string, most?: number | null): this;
-    /** Before start(): what `version` says for the session. */
+    /** Before start(): what `version` says for the session. fresh() puts it back: give it again after one. */
     setVersion(partial: Partial<Omit<Version, "api">>): this;
     hasFeature(name: string): boolean;
     /** The game saves into a slot (default: the playthrough's own, else 0): storage.save's data is committed to it, and
@@ -1247,7 +1274,7 @@ declare module "longshot/testing" {
      * One of Longshot's system mods in this game, from this checkout (game/mods/<name>), as the game runs the one its
      * build ships: "discord" or "system/discord". A mod naming one in its dependencies, or one of its settings in
      * "reads", gets it at start() anyway; this reaches its game (its log, its settings: `setSetting` there is what the
-     * mod's `settings.get("<mod>:<id>")` reads, and its settings.changed tells). `{ off: true }`: the player switched it off. Before the first frame.
+     * mod's `settings.get("<mod>:<id>")` reads, and its settings.changed tells; `setting` reads one). `{ off: true }`: the player switched it off. Before the first frame.
      */
     systemMod(name: string, options?: Omit<FakeGameOptions, "modDir">): FakeGame;
     /** (`Longshot.exe mod test`) A fake Discord app on the PC at `endpoint` (Discord's first on Linux by default), as the
@@ -1488,7 +1515,8 @@ declare module "longshot/testing" {
     readonly page: string;
     readonly xz: readonly [number, number];
     readonly floor: number | null;
-    /** `{ game }`, one of the game's map icons; `{ texture }`, a mod's PNG by its UI image's key. */
+    /** `{ game }`, one of the game's common UI textures by its name; `{ texture }`, a mod's PNG by its UI image's
+     *  key. */
     readonly icon: { readonly game: string } | { readonly texture: number };
     readonly done: { readonly game: string } | { readonly texture: number } | null;
     readonly state: "todo" | "done" | "hidden";
@@ -1512,10 +1540,12 @@ declare module "longshot/testing" {
     close(): this;
     /** The minimap shows a page; `null`: it is hidden. */
     minimap(page: string | null, options?: { floor?: number; origin?: readonly [number, number]; scale?: number }): this;
-    /** A page's floors and the game's icons on it (`map.gameIcons`), each shown and not done unless said. */
+    /** A page's floors and the game's icons on it (`map.gameIcons`), each shown and not done unless said (a facility
+     *  not found yet, `shown: false`); a skull or heart not done is not shown (the game draws none not taken). Each
+     *  is drawn at `drawn` (`GameIcon.drawnAt`, the cursor's target) while an open screen shows it; left out, `xz`. */
     page(page: string, options?: { floors?: readonly number[]; icons?: readonly { readonly kind: string;
       readonly xz: readonly [number, number]; readonly placement?: string; readonly floor?: number;
-      readonly shown?: boolean; readonly done?: boolean }[] }): this;
+      readonly shown?: boolean; readonly done?: boolean; readonly drawn?: readonly [number, number] }[] }): this;
     /** What `map.pageAt` answers, by the map asked (`"*"`: any map); null for one not given. */
     places(places: { readonly [map: string]: { readonly page: string; readonly floor?: number } }): this;
     /** Every marker the mods' layers handed the game (at the end of each frame), by layer. */

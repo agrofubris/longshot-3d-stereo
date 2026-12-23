@@ -169,19 +169,33 @@ paint::Texture* texture_of(uint32_t code) {
 
 /// A linear premultiplied colour as the painter's (sRGB-encoded, straight alpha), times k
 Col col_of(const float c[4], float k = 1.0f) {
+    const float ak = c[3] * k;
+    if (!(ak > 0.0f) || !(c[3] > 0.0f)) return 0;
     // (the last one asked again, bit for bit, is the last answer: a text's glyphs, a mesh's points share theirs)
     static float last[5];
     static Col last_col = 0;
     static bool known = false;
     const float in[5] = {c[0], c[1], c[2], c[3], k};
     if (known && std::memcmp(in, last, sizeof in) == 0) return last_col;
-    const float a = std::clamp(c[3] * k, 0.0f, 1.0f);
-    auto enc = [&](float v) {
-        const float s = std::clamp(v / c[3], 0.0f, 1.0f);
-        const float e = s <= 0.0031308f ? s * 12.92f : 1.055f * std::pow(s, 1.0f / 2.4f) - 0.055f;
-        return (int)(e * 255.0f + 0.5f);
+    struct SrgbLut { uint8_t t[4096]; };
+    static const SrgbLut srgb_lut = [] {
+        SrgbLut l{};
+        for (int i = 0; i < 4096; i++) {
+            const float s = (float)i / 4095.0f;
+            const float e = s <= 0.0031308f ? s * 12.92f : 1.055f * std::pow(s, 1.0f / 2.4f) - 0.055f;
+            l.t[i] = (uint8_t)(e * 255.0f + 0.5f);
+        }
+        return l;
+    }();
+    const float a = ak < 1.0f ? ak : 1.0f;
+    const float inv_a = 1.0f / c[3];
+    auto enc = [&](float v) -> int {
+        const float raw = v * inv_a;
+        const float s = raw > 0.0f ? (raw < 1.0f ? raw : 1.0f) : 0.0f;
+        if (s <= 0.0031308f) return (int)(s * (12.92f * 255.0f) + 0.5f);
+        return (int)srgb_lut.t[(int)(s * 4095.0f + 0.5f)];
     };
-    const Col col = a <= 0.0f ? 0 : paint::rgba(enc(c[0]), enc(c[1]), enc(c[2]), (int)(a * 255.0f + 0.5f));
+    const Col col = paint::rgba(enc(c[0]), enc(c[1]), enc(c[2]), (int)(a * 255.0f + 0.5f));
     std::memcpy(last, in, sizeof in), last_col = col, known = true;
     return col;
 }
@@ -552,6 +566,42 @@ void draw_quad(paint::List* dl, const MkwUiFrame& f, const MkwUiQuad& q, paint::
 /// A mesh's triangles, each with its own colours, on the white texel; each cut to the clip's rounded rect when it
 /// reaches a corner of it
 void draw_mesh(paint::List* dl, const MkwUiFrame& f, const MkwUiBatch& b) {
+    const bool has_round_clip =
+        b.clip != 0 && b.clip < f.nclips &&
+        (f.clips[b.clip].radii[0] > 0 || f.clips[b.clip].radii[1] > 0 || f.clips[b.clip].radii[2] > 0 ||
+         f.clips[b.clip].radii[3] > 0);
+    if (!has_round_clip && b.first < f.nindices) {
+        const uint32_t avail = std::min(b.count, f.nindices - b.first);
+        const uint32_t nidx = (avail / 3u) * 3u;
+        if (!nidx) return;
+        const Vec2 white = paint::white_uv();
+        uint32_t lo = UINT32_MAX, hi = 0;
+        for (uint32_t i = 0; i < nidx; i++) {
+            const uint32_t vi = f.indices[b.first + i];
+            if (vi < lo) lo = vi;
+            if (vi > hi) hi = vi;
+        }
+        if (lo <= hi && hi < f.nvertices && (uint64_t)(hi - lo) + 1ull <= nidx) {
+            const uint32_t nv = hi - lo + 1u;
+            dl->PrimReserve((int)nidx, (int)nv);
+            const uint32_t base = (uint32_t)dl->_VtxCurrentIdx;
+            for (uint32_t vi = lo; vi <= hi; vi++) {
+                const MkwUiVertex& v = f.vertices[vi];
+                dl->PrimWriteVtx(Vec2(v.pos[0], v.pos[1]), white, col_of(v.color));
+            }
+            for (uint32_t i = 0; i < nidx; i++) dl->PrimWriteIdx(base + (f.indices[b.first + i] - lo));
+            return;
+        }
+        dl->PrimReserve((int)nidx, (int)nidx);
+        const uint32_t base = (uint32_t)dl->_VtxCurrentIdx;
+        for (uint32_t i = 0; i < nidx; i++) {
+            const uint32_t vi = f.indices[b.first + i];
+            const MkwUiVertex v = vi < f.nvertices ? f.vertices[vi] : MkwUiVertex{};
+            dl->PrimWriteVtx(Vec2(v.pos[0], v.pos[1]), white, col_of(v.color));
+            dl->PrimWriteIdx(base + i);
+        }
+        return;
+    }
     static Poly tri;
     for (uint32_t i = 0; i + 2 < b.count; i += 3) {
         const uint32_t at = b.first + i;
@@ -639,7 +689,7 @@ static void tell_hits(const MkwUiOutput& out, uint32_t tw, uint32_t th, bool wai
 
 bool ui_captures_input() {
     const uint32_t a = asked.load(std::memory_order_relaxed);
-    return (a & MKW_UI_OUT_FOCUS) && !(a & MKW_UI_OUT_PASS_INPUT);
+    return (a & MKW_UI_OUT_FOCUS) && !(a & (MKW_UI_OUT_PASS_INPUT | MKW_UI_OUT_LEAVES_PAD));
 }
 bool ui_owns_text() { return (asked.load(std::memory_order_relaxed) & MKW_UI_OUT_TEXT) != 0; }
 
@@ -822,6 +872,7 @@ void ui_tick() {
     last_tick = now;
     // (the pop-out windows, input updated in version 99: those the last present asked opened, closed or sized by the
     //  host, and what the shown ones did since; their pictures read back since shown. Not headless: no desktop)
+    const uint32_t raw = host->pad_raw ? host->pad_raw() : 0;   // (the controller, read once: whose it is and what it does)
     const bool pop_host = !dev.offscreen && host->popouts && host->popout_show && host->popouts_able;
     const MkwVkPopout *pop_ptr = nullptr, *pop_focus = nullptr;
     MkwUiPopoutIn pop_in[8];
@@ -834,6 +885,11 @@ void ui_tick() {
             if (g.pointer_in && !pop_ptr) pop_ptr = &g;
             if (g.focused && !pop_focus) pop_focus = &g;
         }
+        static ui_keys::PopoutFocus pop_keeps;
+        const bool used = pop_focus && (pop_focus->pressed || pop_focus->nkeys || pop_focus->nrepeats || pop_focus->ntext);
+        if (!pop_keeps.tick(pop_focus ? pop_focus->key : 0, raw, used,
+                            (last & (MKW_UI_OUT_TEXT | MKW_UI_OUT_LISTENS)) != 0))
+            pop_focus = nullptr;
         for (auto it = pop_draws.begin(); it != pop_draws.end();) {   // (a window no longer shown: its picture let go)
             bool shown = false;
             for (uint32_t i = 0; i < pop_ngot; i++) shown |= pop_got[i].key == it->first;
@@ -939,15 +995,16 @@ void ui_tick() {
         // (the keyboard's state as the system has it)
         if (front && (GetAsyncKeyState(VK_SHIFT) & 0x8000)) in.flags |= MKW_UI_IN_SHIFT;
         if (front && (GetAsyncKeyState(VK_CONTROL) & 0x8000)) in.flags |= MKW_UI_IN_CTRL;
-        const bool ours = hosting || (last & MKW_UI_OUT_FOCUS) || pop_focus;
+        // (LEAVES_PAD: the last focus was a popped-out window's, gone since)
+        const bool ours = hosting || ((last & MKW_UI_OUT_FOCUS) && !(last & MKW_UI_OUT_LEAVES_PAD)) || pop_focus;
         const bool pass = ours && (last & MKW_UI_OUT_PASS_INPUT) && !(last & MKW_UI_OUT_TEXT);
-        const uint32_t raw = host->pad_raw ? host->pad_raw() : 0, press = raw & ~pad_held;
+        const uint32_t press = raw & ~pad_held;
         pad_held = raw;
         uint32_t ways = 0;
         const uint32_t way_press = menu_ways.tick(raw, modal, &ways);
-        if (ours && !pass) {
-            // the controller: its D-pad, and its left stick in the Insert menu (held: repeated as the menu's), the buttons
-            // chosen for Confirm and Back, and the shoulders
+        if (ours && !pass && !pop_focus) {
+            // the controller (never a popped-out window's: the game's): its D-pad, and its left stick in the Insert menu
+            // (held: repeated as the menu's), the buttons chosen for Confirm and Back, and the shoulders
             const uint32_t dirs[4] = {MKW_UI_NAV_UP, MKW_UI_NAV_DOWN, MKW_UI_NAV_LEFT, MKW_UI_NAV_RIGHT};
             for (int i = 0; i < 4; i++) {
                 const bool pressed = (way_press >> i & 1) != 0;
@@ -959,6 +1016,8 @@ void ui_tick() {
             if (press >> HOS_PAD_LSHOULDER & 1) in.nav |= MKW_UI_NAV_TAB_PREV;
             if (press >> HOS_PAD_RSHOULDER & 1) in.nav |= MKW_UI_NAV_TAB_NEXT;
             if (press) pad_last = true;
+        }
+        if (ours && !pass) {
             if (pop_focus) {
                 // a popped-out window has the system's focus: its own window's keys and text (the game window has none)
                 popout_keys(in, keys, repeats, typed, *pop_focus, last);

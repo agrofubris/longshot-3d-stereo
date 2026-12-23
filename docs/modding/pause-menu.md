@@ -57,7 +57,10 @@ button.pressed.on(() => openMyWindow());
 It needs the permission `ui.pausemenu` ("Can add pages and buttons to the game's pause menu").
 
 - **Add it as the mod starts.** The page is made with the buttons there are when the game makes its pause menu. A
-  button added later shows from the next time the game makes it.
+  button added later takes a slot the page already made, if one is free, and shows at once (switching a mod off and on
+  again brings its button back); with no such slot it shows from the next time the game makes it. The new button
+  shows once the game's thread has given it its text (within a frame of the open menu), and nothing of the button it
+  replaced, such as a click playing, carries over to it.
 - **Room for two**, all mods together, and one a mod. Past either, `addButton` throws `LimitError`. Longshot's own
   [pause menu button](../../game/mods/menu-button) is one of them while it is on, so one is left for the player's mods;
   switching it off in the Mods tab frees it.
@@ -70,10 +73,9 @@ It needs the permission `ui.pausemenu` ("Can add pages and buttons to the game's
 - **Its text** is 1 to 48 bytes of UTF-8, shown as given. The game's own font draws it, so a language's letters show
   only where that font has them: look the text up with [`tGame`](i18n.md#the-games-language), in the language the game
   runs in, as the buttons around it are. To change it later, give it its new text with `button.setLabel(...)`: it shows
-  from the next time the menu is opened or its cursor moves.
+  within a frame while the menu is open, or when it is next opened.
 - **Hiding it** (`button.setVisible(false)`) takes it off the page at once and keeps its place; `true` brings it back.
-- **Releasing it** (`release()`, or the mod stopping) stops `pressed` at once; the button leaves the page the next time
-  the game makes the menu, and until then choosing it does nothing.
+- **Releasing it** (`release()`, or the mod stopping) stops `pressed` at once; the button leaves the page at once.
 - `longshot.has("game.pauseMenu")` checks support for System buttons. Pages and footer actions have separate checks.
 
 ## Adding a page
@@ -120,7 +122,10 @@ The game also checks this for JavaScript callers and throws `ArgumentError`.
 Key Items, Threads of Time, Map, then the mod pages in registration order. Only `after` takes `map` (its type,
 `PauseMenuAfterTab`, is not `before`'s); a JavaScript caller passing `before: "map"` gets `ArgumentError`.
 R on the Map opens the first mod page; L and R step through them, L from the first returns to the Map, and R on the
-last stays. Back goes to the page first, as in the pause menu, then closes the menu; Minus and Plus close it at once.
+last stays. ZR and ZL do as R and L, as on the game's own pages, unless the page shown binds them to a footer action.
+The Map is any of the game's: the overworld's, a dungeon's, the overworld's opened from a dungeon, or the one with
+nothing to show yet; a mod page shows Back alone over it and gives the Map its other guides back as it leaves. Back
+goes to the page first, as in the pause menu, then closes the menu; Minus and Plus close it at once.
 On Windows, clicking a tab opens it, from any page of the menu. Over a mod page the hidden Map takes no mouse input.
 The page is the same `PausePage` as in the pause menu: its body, footer actions, events and tests work the same way.
 In tests, `game.menu.openPause("map")` opens the Minus menu on its Map and `openPause({ id })` on the page. The F8
@@ -488,12 +493,13 @@ If a replacement layout lacks the required carousel panes, the menu uses the sto
 tabs and controls until the panes are available again. Registrations stay intact.
 
 The Minus menu shares the pause menu's overlay, its field `+0x354` naming the page shown (Key Items 10, Threads of
-Time 0, Map 3). Its mod pages follow the Map: the game stays on the Map underneath, its picture hidden (the map
+Time 0, and the Map: the overworld's 3, a dungeon's 17, the overworld's opened from a dungeon 2, nothing to show yet
+19). Its mod pages follow the Map: the game stays on the Map underneath, its picture hidden (the map
 screen's `MapMenu_00` root pane), while the registry routes the controller to the mod page and the header adds the tabs
 after the game's three, in the Minus menu's own caption look. Turning back to the Map shows it again. Closed on a
 mod page, the menu opens on that page the next time. The pause
 menu's own values of `+0x354` are others (Collection 7, Equipment 4, Items 5, System 8), so the overlay is the Minus
-menu's only while it holds one of these three. The menu is closed once its overlay has stopped for 100 ms after Back,
+menu's only while it holds one of these. The menu is closed once its overlay has stopped for 100 ms after Back,
 Minus or Plus went to the game; with a mod page shown and nothing sent to close it, a longer gap is a hitch, and the
 page keeps the controller for up to a second.
 

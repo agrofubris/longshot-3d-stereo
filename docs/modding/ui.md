@@ -62,7 +62,7 @@ A slot uses `mod` and `name` for the slot's owner and name. A map root uses `map
 |---|---|
 | `Box` | a flex (or grid) container; everything a box looks like is its style |
 | `Text` | text (its children), shaped by the game: complex scripts, bidirectional text, emoji; `maxLines` cuts it with an ellipsis |
-| `Image`, `Icon` | a PNG of the mod's folder (`src`, `fit`, `tint`) or the game's map picture of an area (`map`); a built-in icon (`name`) in the text's colour and size, the game's picture of an item (`item`: `"Item_Bomb"`) or one of its map icons (`mapIcon`, `mapIconFrame`, `grey`), `tint` any's |
+| `Image`, `Icon` | a PNG of the mod's folder (`src`, `fit`, `tint`) or the game's map picture of an area (`map`); a built-in icon (`name`) in the text's colour and size, the game's picture of an item (`item`: `"Item_Bomb"`) or one of its map icons or another of its small common UI textures (`mapIcon`, `mapIconFrame`, `grey`), `tint` any's |
 | `Pressable` | what the focus reaches and the player presses (`onPress`), with any children; its states are its styles' |
 | `List` | a virtualised list: `items` (or `count`), `itemSize`, `render(item, index)`, `keyOf`, `selected`, `onPress`, `onChange`, `onRange`, `clickSelectsFirst` |
 | `ChoiceBase` | a Choice's behaviour with no look of its own: Left and Right step through `options`, A or a click opens them as a list over everything; a direct Text child with `part: "value"` makes the areas beside it step through options. A Box with `part: "step"` mirrors its horizontal chevron in right-to-left layouts |
@@ -71,7 +71,7 @@ A slot uses `mod` and `name` for the slot's owner and name. A map root uses `map
 | `TextInputBase` | a text field: the engine types into it (the IME's composition too) and draws its text, caret and selection; its box is its style's |
 | `Scroll` | its children scrolled (`axis`: `"block"`, `"inline"`, `"both"`; `follow: "end"` for a log) |
 | `Canvas` | free drawing, `onDraw(d)` as [below](#free-drawing-canvas), its colours tokens too (`"$accent"`) |
-| `ButtonPrompt` | the player's controller's glyph for an action, or a key cap (`action`, `keyName`) |
+| `ButtonPrompt` | the player's controller's glyph for an action, or a key cap (`action`, `keyName`, `gameIcon`: [below](#button-prompts)) |
 | `Window` | a window: `title`, `x`, `y`, `width`, `height`, `resizable`, `dock` (`"top"`, `"bottom"`, `"start"`, `"end"`), `passInput`, `closeOn`, `titleBar`, `popOut`, `popOutOnTop`, `onClose`, `onMove`, `onResize` |
 | `TabsBase` | the kit's `Tabs`, for now drawn by the engine: use the kit's |
 | `World` | a label over a point of the world: `at` (a point, or an actor the game follows), `offset`, `maxDistance`, `fade`, `occlude` (`"hide"`, `"fade"`, `"none"`, `"depth"`: drawn in the scene), `metres`; display only |
@@ -310,13 +310,13 @@ the keys and the controller in each theme: `BuiltinTheme` ([above](#the-built-in
 `Keybind`, its button's or chord's, and with `onMore` a … that opens the rest of it; the focus keys `focusKey`,
 `<focusKey>:pad` and `<focusKey>:more`; a keybind setting's `SettingRow` is one; a chord shows by its buttons' labels,
 `ls+rs` as `L3 + R3`, as `chordLabel(text)` gives them; `keyOff` or `padOff` a cell's value read-only, in the warning
-colour with `warn`), `TextInput` (typed in the engine, the IME's too; `onSubmit` on Enter), `Tabs` (`titles` and a panel each), `Field` (a label and a control in the menu's row: every
+colour with `warn`; `icon` in its label at `iconAt`, as a `Field`'s), `TextInput` (typed in the engine, the IME's too; `onSubmit` on Enter), `Tabs` (`titles` and a panel each), `Field` (a label and a control in the menu's row: every
 Field's control one width, 55% of the row and at least 280, its label the rest on one line; `compact`: the control as wide as it is, the label taking all the rest (a labelled `Checkbox` is such a row); with no label, the control
-across the row, from the labels' start to the controls' end; `behind`: what is drawn behind the row's label and control, [below](#a-fill-behind-a-row)), `Link` (a link to another page or a row's own action: a
+across the row, from the labels' start to the controls' end; `icon`: drawn in the label's line between its first `iconAt` characters and the rest, at its end when `iconAt` is left out, in place of the `iconSpan` characters there (an icon that draws them itself, in a box of its own width, so the icons of rows one under another line up); `behind`: what is drawn behind the row's label and control, [below](#a-fill-behind-a-row)), `Link` (a link to another page or a row's own action: a
 well across the row, its label, an optional muted `value` and a chevron; `inline` for a row
 the mod lays out itself), `Page` and `PageBody` (a page whole, and its rows scrolling in the room left; `page`: its name, its place kept by it), `Pages` (pages shown one at a time, each whole from its first frame), `SubPage` (a page a link opened: a small Back button before its title, then its rows), `Note` (a line of plain text: `tone` muted or danger, `small`) and `Fact` (a label and its value), both from where the rows' labels start, and
 `PickList` (one value of a few, each a row of its own under headings, the current one checked and focused:
-a picker page), `SearchField`, `ScreenKeyboard` and `searchItems` ([a search](#a-search)), `Checklist` (what a player has, a row each under headings: a checkbox, a count's slider or a level's
+a picker page), `SearchField`, `ScreenKeyboard`, `searchItems` and `searchRanks` ([a search](#a-search)), `Checklist` (what a player has, a row each under headings: a checkbox, a count's slider or a level's
 `Choice`; [below](#picker-pages-and-checklists)),
 `ReorderList` (a list the player puts in order, [below](#a-list-the-player-puts-in-order)),
 `HintBar` (a window's controller bar at its foot, as the Insert menu's own looks: each hint's key cap or button glyph, by the input the player uses, and its label; a hint's `also`, a second glyph for the same label),
@@ -435,11 +435,12 @@ function Camp({ open, setOpen }: { open: boolean; setOpen: (open: boolean) => vo
 A long menu wants a search. `SearchField` is its text field, with a button (**ABC**) that shows a `ScreenKeyboard`
 under it, so a controller types too; `searchItems(query, items)` gives the items it finds, the best first: by `label`,
 then with `keywords` (put English names there, so they are found in any language), then with `help`, case, accents and
-hyphens aside. A field whose `focusKey` starts `@search` (the default) is not where a page's focus starts, and Down from a tab
-bar passes it: Up from the first row reaches it. Put it first in the page's `PageBody`, so it scrolls away with the
-rows, and draw the results under it in the same `PageBody` (hide the rows, `display: "none"`): the field stays the same
-control, so it keeps the focus and the typing as the results come. Show the results as rows, and give the one the player
-picks `autoFocus` where it is; a `Section` with `reveal` opens if shut.
+hyphens aside; `searchRanks(query, items)` gives the same, as four lists (a rank each), to merge results found
+elsewhere by the same rule in their place. A field whose `focusKey` starts `@search` (the default) is not where a page's
+focus starts, and Down from a tab bar passes it: Up from the first row reaches it. Put it first in the page's
+`PageBody`, so it scrolls away with the rows, and draw the results under it in the same `PageBody` (hide the rows,
+`display: "none"`): the field stays the same control, so it keeps the focus and the typing as the results come. Show the
+results as rows, and give the one the player picks `autoFocus` where it is; a `Section` with `reveal` opens if shut.
 
 ```tsx
 import { useState } from "longshot/ui";
@@ -567,7 +568,8 @@ What each part gives, and where it lives:
   scroll takes that room). These are the host's, drawn by the engine around whatever page it hosts: a mod gets them by
   giving its controls a `label` and a `help`, and by being hosted. A page adds its own hints to the bar with
   `hints` on any node (`Page` takes it too): `[{ action: "confirm", label: "Change" }, { action: "key", keyName: "R",
-  label: "Reset all" }]`, the focused control's nearest `hints` winning. They show first, with the right glyphs or
+  label: "Reset all" }]` (a `keyName` on `confirm`, `back` or `compact` is the key it shows with the keys, as a
+  [ButtonPrompt's](#button-prompts)), the focused control's nearest `hints` winning. They show first, with the right glyphs or
   key caps for the input's mode; the bar's own hints of other actions follow. `game.ui.hints()` reads them in a test. A floating `Window` has no card, help card or bar: a `HelpLine` in it shows its controls' help.
   The player's Compact menu key (Right Shift unless they bind another) or a pad's Y makes the menu **compact** (a setting, the Gameplay tab's Compact menu; it stays so the next time): the page in a card a
   quarter of the screen wide and half as high at the bottom left, everything in it at a density of 0.625. A page needs nothing for it: on a
@@ -680,6 +682,26 @@ break the order, which is the layout's.
   glide stops there at once. Each step is the motion's exact solution over the present's real time, the same at 30 and 240 fps.
   The tunables are named constants in game/crates/ui/src/scroll.rs; there is no reduced-motion setting yet.
 
+### Button prompts
+
+`<ButtonPrompt action>` names the control for an action as the player uses it now: the controller's button, or with the
+keys and the mouse a key's cap. `keyName` is the key of `action="key"`, and the key `"confirm"`, `"back"` and
+`"compact"` show with the keys in place of their own (Enter, Esc, Right Shift): a cap shows it as it is written, and
+`gameIcon` finds its icon by a Keybind's name (`"Space"`, `"MouseLeft"`).
+
+`gameIcon` draws **the game's own icon** of the button or key its cap names, from the icons of the player's Button
+prompts, with no cap: the controller's face buttons, shoulders and D-pad, the keys and the mouse's buttons (two icons
+for `"tabs"`, and for `"updown"` and `"leftright"` with the keys). The icons' ink is as tall as the prompt's box (1.5 em
+unless its style sizes it), less where the box is too narrow for them; the prompt is as wide as the icons, and the
+text's colour tints them. Where the game has no icon for it (a key with none; until the game has drawn one of its
+button icons, soon after its start; in `mod test`, whose fake game has no font of the game's) the prompt is its cap.
+Feature `ui.buttonPrompt.gameIcon` (a build without it refuses the prop):
+
+```tsx
+// Confirm's button on a controller, the left mouse button with the keys and the mouse
+<ButtonPrompt action="confirm" keyName="MouseLeft" gameIcon />
+```
+
 ## Testing it: game.ui
 
 `Longshot.exe mod test` runs UI headless with the game's own layout and text, so a test reads real sizes:
@@ -703,12 +725,12 @@ break the order, which is the layout's.
 | `wheel(target, notches?)` | the player turns the mouse wheel over a node (the pointer moved there now), or where the pointer is (`null`); the UI gets it with the next frame, as in the game, and scrolls the Scroll or List under that place. `notches` down (1 when left out; up negative): a whole number is a mouse's notches, each a fling that glides about 100 virtual px over the frames after; a fraction (the fake game's alone: the game's renderer gives whole notches) the UI's touchpad path, 40 virtual px a unit at once, then a short glide |
 | `look(target)`, `color(text)` | how a node is drawn now (`{ color, background, fontSize, fontWeight, opacity, translate, scale, rotate, leaving }`, as its animation has it at this frame) and a colour as the theme draws it, to compare with |
 | `windows()`, `window(title)` | the windows open, back to front, each `{ mod, root, title, open, focused, x, y, width, height }` (target px), and one by its title (open or closed by the player) |
-| `close(window)`, `move(window, dx, dy)`, `resize(window, dx, dy)`, `clickOutside()` | the player presses a window's close box, drags its title bar or its grip, clicks where no window is (the input back to the game) |
+| `close(window)`, `move(window, dx, dy)`, `resize(window, dx, dy)`, `clickOutside()` | the player presses a window's close box (or the open debug page's: `const page = game.ui.debugPage(); if (page?.open) game.ui.close(page);`), drags its title bar or its grip, clicks where no window is (the input back to the game) |
 | `worlds()` | each World root and where the game placed it this frame (`visible`, `x`, `y`, `depth`, `alpha`, `point`), through the fake camera |
 | `maps()` | the map screens up (`pause`, `minimap`: `{ clip, round, alpha, cursor }`, target px, `round` always false (no map is round); null while down) and each map root: the map it shows on now (`on`: `"pause"`, `"minimap"`, null), its anchors shown (`{ node, x, y, box }`: `x` and `y` its spot's point, `box` `{ x, y, width, height }` where the anchor is drawn; one not listed is hidden) and its sides drawn (`{ node, box }`), all target px |
 | `canvas(target?)` | a Canvas's draw list as the game keeps it, a command an object (`{ op: "circle", x, y, r, fill, ... }`), its colours as `color()` gives them |
 | `image(target?)` | an image as the game has it: `{ src, state, width, height, bytes, why }` (`"ready"`, `"failed"` with the game's reason, `"loading"`) |
-| `host(mod, surface?, window?)`, `menu()`, `help()`, `openDebug(mod?)`, `closeDebug()`, `debugPage()`, `setDebugKey(key)`, `pressDebugKey()` | a page hosted as the Insert menu hosts one (a settings page, its top Tabs' titles on the banner; in a window of a size of its own), the Insert menu round it (`{ compact, density, card, help, banner, tabs, hints }`, pixels), the player opening and closing the debug page, and the debug page mounted (`{ root, title, open }`) |
+| `host(mod, surface?, window?)`, `menu()`, `help()`, `openDebug(mod?)`, `closeDebug()`, `debugPage()`, `setDebugKey(key)`, `pressDebugKey()` | a page hosted as the Insert menu hosts one (a settings page, its top Tabs' titles on the banner; in a window of a size of its own), the Insert menu round it (`{ compact, density, card, help, banner, tabs, hints }`, pixels), the player opening and closing the debug page (its close box closes it too, `close()` above; and `nav("back")` when the page passes Back on to its host, as Esc in the game: with a Choice's dropdown open Back closes the dropdown, and an enabled control of the page with the focus key `@back` or `@no` is pressed in its place), and the debug page mounted (`{ mod, root, title, open }`: the one open, else the first mounted; null with none) |
 | `commits`, `lastBatch` | the batches the mod's UI sent, and the last one's changes (`["text", id, text]`, `["draw", id]`, ...): an idle frame sends none |
 | `snapshot()` | the screen drawn by the reference renderer, as PNG bytes: compare against a file of the mod's |
 
@@ -728,13 +750,18 @@ arrows, `check`, `cross`, `plus`, `minus`, `gear`, `star`, `map-pin`, `info`, `w
 `chevron-left`, `chevron-right`, `chevron-up`, `chevron-down` (a `Choice`'s arrows are these). `<Icon item>` is **the game's
 own icon of an item** (`item="Item_Bomb"`, as `items.held()` and `content.read` name it), read from the game's files:
 the mod never sees its pixels; tinted only when `tint` is given; it counts among the mod's images. `<Icon mapIcon>` is
-**one of the game's map screen's icons** (`mapIcon="MapIconTreasure_00"`: `MapIcon`, then letters, digits and `_`),
-the same way: the game reads its common UI textures for them once a run, at the first one shown (a large file: the
-first icon takes a moment), and keeps the icons alone. Each is cut to its drawn part (the box of its pixels with alpha
-above 32), since the game draws them to different sizes in squares of one size; the Icon's box then shows it whole,
-centred, its longer side the box's, so icons of one box size look alike. `mapIconFrame` names a second icon whose
-drawn part the cut takes in too: give an icon and its taken variant (the same picture with the game's check mark in a
-corner) each other as frame, and both are cut to one box, so the picture stays put when it is taken:
+**one of the game's map screen's icons** (`mapIcon="MapIconTreasure_00"`), or another of its common UI textures as
+small, 256 px a side at most, by the name a map marker's `{ game }` picture takes (a song's note,
+`OcarinaMelodyIcon_00`; a medallion, `DataFileImportantIcon_03`; feature `ui.icon.commonTexture`, a build without it
+refuses a name not starting `MapIcon`): letters, digits and `_`, 1 to 63 bytes. It is read the same way: the game reads
+its common UI textures for them once a run, at the first one shown (a large file: the first icon takes a moment), and
+keeps the icons alone (a larger texture, a menu's background or the world map, fails as a name the game has not). A
+one-channel texture, a mask, comes white, its grey the alpha, for `tint` to colour, as a Canvas's `uiTexture:` draws it.
+Each is cut to its drawn part (the box of its pixels with alpha above 32), since the game draws them to different sizes
+in squares of one size; the Icon's box then shows it whole, centred, its longer side the box's, so icons of one box size
+look alike. `mapIconFrame` names a second icon whose drawn part the cut takes in too: give an icon and its taken variant
+(the same picture with the game's check mark in a corner) each other as frame, and both are cut to one box, so the
+picture stays put when it is taken:
 
 ```tsx
 const [icon, other] = opened ? ["MapIconTreasure_01", "MapIconTreasure_00"] : ["MapIconTreasure_00", "MapIconTreasure_01"];
@@ -1078,7 +1105,9 @@ The player closing a window always closes it: `isOpen` turns false and `onClose`
 
 A window stays in the game's picture unless its mod opts in with `popOut`: then, where the host can show a window in a
 system window of its own (a desktop), the title bar has a pop-out box left of the close box: the player moves the
-window out of the game's picture, and the same box (or its close box, Esc or B) puts it back. Give it to a window the
+window out of the game's picture, and the same box (or its close box, or Esc) puts it back. The player plays on beside it:
+a click in it gives it the keyboard, never the controller, which stays the game's whatever Controller in background says (but
+while a `Keybind` with `pad` listens in it). So what it shows has to follow the game by itself. Give it to a window the
 player may want beside the game (a tracker, a log, a tool); a window taking `popOut` away again while out comes back.
 Out, the player can resize its system window by its edges (or the desktop's own ways, such as Alt+drag) on Linux: the
 window is laid out at that size, whether or not it is `resizable`, and `onResize` tells the mod once the player lets go;
@@ -1097,8 +1126,9 @@ for a window the player puts on a second monitor or looks at now and then. A cha
 popup or a menu of the mod's own (a window draws no fill of its own: give it a `background` in its style, such as
 `$card`). The player cannot drag it, so place it with `x`, `y` or `dock`; Esc, B and its
 `closeOn` key close it while it has the focus, so mount it with `focus: true` when the player opens it, and give it a
-way to close a mouse can reach (a Close button). With `passInput` the game keeps the keys and the controller, so
-neither Back nor `closeOn` reaches it: such a window needs a Close control (or an action of the mod's) of its own.
+way to close a mouse can reach (a Close button). With `passInput` the game keeps the keys and the controller (popped
+out and clicked, the controller alone: the keys go nowhere), so neither Back nor `closeOn` reaches it: such a window
+needs a Close control (or an action of the mod's) of its own.
 
 ```tsx
 // (practice_menu: a keybind setting of the mod's; its key opens the menu and, pressed in it, closes it)
@@ -1190,9 +1220,10 @@ mount(<MapPanel notes={notes} />, { surface: "map", map: "pause" });   // "minim
 `mount(el, { surface: "map", map })` needs `ui.hud`, as a HUD root (8 map roots a mod). `map` is `"pause"` (the default),
 `"minimap"`, or `"both"`: on the pause map while it is up, else on the minimap. The root is any element, laid out over
 the whole screen; a root that is itself a `MapAnchor` or a `MapSide` is as large as what it holds, as one inside a `Box`
-is. It shows only while its map is up, faded with the map as it slides or fades in and out. A game build
-where the map screens are not placed has the features `ui.surface.map` (the pause map) and `ui.surface.minimap` false,
-and there a map root never shows (`has()` them first: [features](api-guide.md#features-has-and-notavailableerror)).
+is. It shows only while its map is up, faded with the map as it slides or fades in and out; a minimap the game hides
+where Link is (a grotto) takes its roots away at once, not faded. A game build where the map screens are not placed has
+the features `ui.surface.map` (the pause map) and `ui.surface.minimap` false, and there a map root never shows (`has()`
+them first: [features](api-guide.md#features-has-and-notavailableerror)).
 
 **`MapAnchor`**: its children, centred on a spot of the map.
 

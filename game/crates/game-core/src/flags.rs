@@ -66,6 +66,35 @@ impl FlagKind {
     }
 }
 
+/// An array flag's type: which container of GameDataMgr keeps it, and what each of its values is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ArrayKind {
+    /// Switches, a bit each.
+    Bool,
+    /// Signed 32-bit numbers.
+    Int,
+    /// Enum values, each its name's hash.
+    Enum,
+    /// Unsigned 32-bit numbers.
+    UInt,
+}
+
+impl ArrayKind {
+    /// Every kind, in the containers' order.
+    pub const ALL: [ArrayKind; 4] = [ArrayKind::Bool, ArrayKind::Int, ArrayKind::Enum, ArrayKind::UInt];
+
+    /// Its container's layout.
+    #[must_use]
+    pub const fn container(self) -> Container {
+        match self {
+            ArrayKind::Bool => layout::BOOL_ARRAY,
+            ArrayKind::Int => layout::INT_ARRAY,
+            ArrayKind::Enum => layout::ENUM_ARRAY,
+            ArrayKind::UInt => layout::UINT_ARRAY,
+        }
+    }
+}
+
 /// Why a flag was not written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum FlagError {
@@ -265,6 +294,18 @@ pub struct Bool64Cursor(Option<u32>);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GameData(u64);
 
+/// An Int flag's change `by` as what the game's adder takes ([`GameData::add_int_queued`]: 32 bits a call), in order:
+/// one part, or more for a change past them (any i32 to any i32 is up to 2^32 - 1), every value between in i32's range.
+pub fn int_parts(by: i64) -> impl Iterator<Item = i32> {
+    let mut left = by;
+    std::iter::from_fn(move || {
+        #[allow(clippy::cast_possible_truncation, reason = "clamped to i32's range")]
+        let part = left.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        left -= i64::from(part);
+        (part != 0).then_some(part)
+    })
+}
+
 impl GameData {
     /// The game's GameDataMgr now, `None` before the game made it.
     #[must_use]
@@ -286,9 +327,9 @@ impl GameData {
     }
 
     /// The header of a container, checked: `(entries, table, count, size)`.
-    fn header(self, kind: FlagKind) -> Option<(u64, u64, u32, u32)> {
+    fn header(self, c: Container) -> Option<(u64, u64, u32, u32)> {
         let (from, len) = layout::HEADER_SPAN;
-        let base = kind.container().at;
+        let base = c.at;
         let mut h = [0u8; 32];
         debug_assert_eq!(len, h.len());
         if self.0 == 0 || !mem::read_bytes(self.0, base + from, &mut h) {
@@ -310,12 +351,12 @@ impl GameData {
         ))
     }
 
-    fn entry_of(self, kind: FlagKind, hash: u32, past: PastCount) -> Option<u64> {
-        let (entries, table, count, size) = self.header(kind)?;
+    fn entry_of(self, c: Container, hash: u32, past: PastCount) -> Option<u64> {
+        let (entries, table, count, size) = self.header(c)?;
         if entries == 0 || table == 0 || size == 0 || size > layout::TABLE_MAX || hash == 0 {
             return None;
         }
-        let stride = kind.container().stride;
+        let stride = c.stride;
         let mut slot = hash % size;
         for _ in 0..size {
             let pair = read_pair(table, u64::from(slot) * layout::SLOT_SIZE)?;
@@ -343,7 +384,7 @@ impl GameData {
     /// The guest address of the entry of flag `hash` in its kind's container, `None` when it has none.
     #[must_use]
     pub fn entry(self, kind: FlagKind, hash: u32) -> Option<u64> {
-        self.entry_of(kind, hash, PastCount::Refuse)
+        self.entry_of(kind.container(), hash, PastCount::Refuse)
     }
 
     fn number_at(entry: Option<u64>, kind: FlagKind) -> Option<i64> {
@@ -361,14 +402,14 @@ impl GameData {
     /// (or the kind is Float or Text).
     #[must_use]
     pub fn number(self, kind: FlagKind, hash: u32) -> Option<i64> {
-        Self::number_at(self.entry_of(kind, hash, PastCount::Refuse), kind)
+        Self::number_at(self.entry_of(kind.container(), hash, PastCount::Refuse), kind)
     }
 
     /// [`number`](Self::number), but an entry index past the container's count read as entry 0, as the game's own
     /// getters read it (the Voice Language option, which the game reads that way; `number` refuses such an index).
     #[must_use]
     pub fn number_as_game(self, kind: FlagKind, hash: u32) -> Option<i64> {
-        Self::number_at(self.entry_of(kind, hash, PastCount::AsGame), kind)
+        Self::number_at(self.entry_of(kind.container(), hash, PastCount::AsGame), kind)
     }
 
     /// A Bool flag (its low bit), `None` when none.
@@ -402,6 +443,42 @@ impl GameData {
     #[must_use]
     pub fn text_found(self, hash: u32) -> Option<Option<String>> {
         Some(Self::text_at(self.entry(FlagKind::Text, hash)?))
+    }
+
+    /// The kind of the array flag of that hash, `None` when there is none.
+    #[must_use]
+    pub fn array_kind(self, hash: u32) -> Option<ArrayKind> {
+        ArrayKind::ALL.into_iter().find(|k| self.entry_of(k.container(), hash, PastCount::Refuse).is_some())
+    }
+
+    /// An array flag's values, as [`number`](Self::number) reads one of its kind (a switch 0 or 1, an Int signed, an
+    /// Enum's value hash and a UInt unsigned): `None` when there is no array flag of that hash, `Some((kind, None))`
+    /// when there is one but its values cannot be read now (more than [`layout::ARRAY_MAX`] of them: no values).
+    #[must_use]
+    pub fn array_found(self, hash: u32) -> Option<(ArrayKind, Option<Vec<i64>>)> {
+        ArrayKind::ALL.into_iter().find_map(|k| {
+            let e = self.entry_of(k.container(), hash, PastCount::Refuse)?;
+            Some((k, Self::array_at(e, k)))
+        })
+    }
+
+    fn array_at(e: u64, kind: ArrayKind) -> Option<Vec<i64>> {
+        let len = layout::ARRAY_LENGTH.read(e).filter(|&n| n <= layout::ARRAY_MAX)? as usize;
+        if len == 0 {
+            return Some(Vec::new());
+        }
+        let count = if kind == ArrayKind::Bool { len.div_ceil(32) } else { len };
+        let values = mem::read_ptr(e, kind.container().value)?;
+        let words = (0..count as u64).map(|w| mem::read::<u32>(values, w * 4)).collect::<Option<Vec<u32>>>()?;
+        Some(
+            (0..len)
+                .map(|i| match kind {
+                    ArrayKind::Bool => i64::from((words[i / 32] >> (i % 32)) & 1),
+                    ArrayKind::Int => i64::from(words[i] as i32),
+                    ArrayKind::Enum | ArrayKind::UInt => i64::from(words[i]),
+                })
+                .collect(),
+        )
     }
 
     fn text_at(e: u64) -> Option<String> {
@@ -607,12 +684,68 @@ impl GameData {
         done
     }
 
+    /// Every Bool64bitKey flag of the list, by its id, read in one pass (a page that reads many: a miss of
+    /// [`bool64`](Self::bool64) walks the whole list). `None` when the list cannot be read.
+    #[must_use]
+    pub fn bool64_all(self) -> Option<std::collections::HashMap<u64, bool>> {
+        const PART: u32 = 256;
+        if self.0 == 0 {
+            return None;
+        }
+        let count = mem::read::<u32>(self.0, layout::BOOL64_AT)?;
+        let entries = mem::read::<u64>(self.0, layout::BOOL64_AT + 8)?;
+        if count > layout::BOOL64_MAX || (count > 0 && entries < guest::NULL_PAGE_END) {
+            return None;
+        }
+        let stride = layout::BOOL64_STRIDE as usize;
+        let mut out = std::collections::HashMap::with_capacity(count as usize);
+        let mut buf = vec![0u8; PART as usize * stride];
+        let mut i = 0;
+        while i < count {
+            let m = (count - i).min(PART);
+            let part = &mut buf[..m as usize * stride];
+            if !mem::read_bytes(entries, u64::from(i) * stride as u64, part) {
+                return None;
+            }
+            for e in part.chunks_exact(stride) {
+                let at = layout::BOOL64_ID as usize;
+                let mut k = [0u8; 8];
+                k.copy_from_slice(&e[at..at + 8]);
+                out.insert(u64::from_le_bytes(k), e[layout::BOOL64_VALUE as usize] != 0);
+            }
+            i += m;
+        }
+        Some(out)
+    }
+
+    /// Writes a Bool64bitKey flag in place, its value and the byte the save is written from (the value alone is lost at
+    /// the next load), its entry found as [`bool64`](Self::bool64) finds it: no setter of the game's is known for this
+    /// kind.
+    /// `Err(NoFlag)` when the game's data has no entry of `id`: nothing is written then. (The error names the id's low 32
+    /// bits.)
+    pub fn set_bool64(self, id: u64, value: bool, cursor: &mut Bool64Cursor) -> Result<(), FlagError> {
+        let none = FlagError::NoFlag(id as u32);
+        self.bool64(id, cursor).ok_or(none)?;
+        let i = cursor.0.ok_or(none)?;
+        let entries = mem::read::<u64>(self.0, layout::BOOL64_AT + 8).ok_or(none)?;
+        let at = u64::from(i) * layout::BOOL64_STRIDE;
+        let saved = mem::read::<u8>(entries, at + layout::BOOL64_SAVED).ok_or(none)?;
+        let saved = if value { saved | layout::BOOL64_SAVED_SET } else { saved & !layout::BOOL64_SAVED_SET };
+        if mem::write::<u8>(entries, at + layout::BOOL64_SAVED, saved)
+            && mem::write::<u8>(entries, at + layout::BOOL64_VALUE, u8::from(value))
+        {
+            Ok(())
+        } else {
+            Err(FlagError::NotWritten(id as u32))
+        }
+    }
+
     /// A container's header, read whole and checked (its table and entries mapped, its size at most 1 << 22, its
     /// count at most its size): what the changes scan works from. A scan reads it again after a pass, to know the
     /// pass saw one table.
     #[must_use]
     pub fn table(self, kind: FlagKind) -> Option<FlagTable> {
-        let (entries, table, count, size) = self.header(kind)?;
+        let (entries, table, count, size) = self.header(kind.container())?;
         let ok = entries >= guest::NULL_PAGE_END
             && table >= guest::NULL_PAGE_END
             && size != 0
@@ -691,11 +824,14 @@ mod tests {
 
     /// A GameDataMgr with one container of `kind`: `size` slots, and `flags` (hash, entry index) placed by probing.
     fn container(kind: FlagKind, count: u32, size: u32, flags: &[(u32, u32)]) {
+        table_in(kind.container(), count, size, flags);
+    }
+
+    fn table_in(c: Container, count: u32, size: u32, flags: &[(u32, u32)]) {
         fake::reset();
         fake::map(MGR, 0x1000);
         fake::map(TABLE, 0x1000);
         fake::map(ENTRIES, 0x2000);
-        let c = kind.container();
         fake::write_u32(MGR + c.at + 8, count);
         fake::write_u64(MGR + c.at + 16, ENTRIES);
         fake::write_u64(MGR + c.at + 24, TABLE);
@@ -788,6 +924,41 @@ mod tests {
     }
 
     #[test]
+    fn arrays() {
+        let int = ArrayKind::Int.container();
+        let (length, values) = (ENTRIES + layout::ARRAY_LENGTH.offset(), ENTRIES + 0x1000);
+        table_in(int, 1, 8, &[(0x9, 0)]);
+        let g = GameData::at(MGR);
+        assert_eq!(g.array_found(8), None, "no array flag of that hash");
+        fake::write_u32(length, 3);
+        assert_eq!(g.array_found(9), Some((ArrayKind::Int, None)), "values with no pointer to them");
+        fake::write_u32(length, 0);
+        assert_eq!(g.array_found(9), Some((ArrayKind::Int, Some(Vec::new()))), "none");
+        fake::write_u64(ENTRIES + int.value, values);
+        fake::write_u32(length, 3);
+        for (i, v) in [1i32, -1, 10].into_iter().enumerate() {
+            fake::write_u32(values + 4 * i as u64, v as u32);
+        }
+        assert_eq!(g.array_found(9), Some((ArrayKind::Int, Some(vec![1, -1, 10]))));
+        assert_eq!(g.array_kind(9), Some(ArrayKind::Int));
+        fake::write_u32(length, layout::ARRAY_MAX + 1);
+        assert_eq!(g.array_found(9), Some((ArrayKind::Int, None)), "more values than an array has");
+        fake::write_u32(length, 3);
+        fake::write_u64(ENTRIES + int.value, 0x7000_0000);
+        assert_eq!(g.array_found(9), Some((ArrayKind::Int, None)), "values outside the window");
+
+        let bools = ArrayKind::Bool.container();
+        table_in(bools, 1, 8, &[(0x9, 0)]);
+        fake::write_u64(ENTRIES + bools.value, values);
+        fake::write_u32(length, 33);
+        fake::write_u32(values, 0b101);
+        fake::write_u32(values + 4, 1);
+        let mut bits = vec![0; 33];
+        (bits[0], bits[2], bits[32]) = (1, 1, 1);
+        assert_eq!(g.array_found(9), Some((ArrayKind::Bool, Some(bits))), "bit i % 32 of the word i / 32");
+    }
+
+    #[test]
     fn an_int_write_is_one_store() {
         container(FlagKind::Int, 1, 8, &[(0x5, 0)]);
         GameData::at(MGR).set_int(5, -2).unwrap();
@@ -840,6 +1011,28 @@ mod tests {
         fake::write(at + 12, &[0]);
         assert_eq!(g.bool64(0xabcd, &mut cursor), Some(false), "read at the cursor");
         assert_eq!(g.bool64(0x1234, &mut Bool64Cursor::default()), None);
+    }
+
+    #[test]
+    fn a_bool64_is_written_in_its_entry_and_only_there() {
+        fake::reset();
+        fake::map(MGR, 0x1000);
+        fake::map(ENTRIES, 0x2000);
+        fake::write_u32(MGR + layout::BOOL64_AT, 300);
+        fake::write_u64(MGR + layout::BOOL64_AT + 8, ENTRIES);
+        let at = ENTRIES + 270 * 16;
+        fake::write_u64(at, 0xabcd);
+        // (a byte of the game's own after it, and another bit of the save's: left as they are)
+        fake::write(at + 14, &[4, 17]);
+        let g = GameData::at(MGR);
+        let mut cursor = Bool64Cursor::default();
+        assert!(g.set_bool64(0xabcd, true, &mut cursor).is_ok());
+        assert_eq!(g.bool64(0xabcd, &mut Bool64Cursor::default()), Some(true), "its value set");
+        assert_eq!(fake::read(at + 12, 4), vec![1, 0, 6, 17], "its value, and the save's bit: a save keeps it");
+        assert!(g.set_bool64(0xabcd, false, &mut cursor).is_ok());
+        assert_eq!(g.bool64(0xabcd, &mut cursor), Some(false));
+        assert_eq!(fake::read(at + 12, 4), vec![0, 0, 4, 17], "cleared in the save too");
+        assert!(matches!(g.set_bool64(0x1234, true, &mut Bool64Cursor::default()), Err(FlagError::NoFlag(0x1234))));
     }
 
     #[test]

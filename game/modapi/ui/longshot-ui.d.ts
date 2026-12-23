@@ -279,8 +279,9 @@ declare module "longshot/ui" {
 
   /** What every primitive takes. */
   /** A hint for the host's controller bar: what the player presses (its glyph or key cap by the input's mode) and
-   *  what it does; "key" names its key (keyName: "F", "Space"); "grab" is a reorderable list's, shown as Ctrl+Space,
-   *  or with the controller as its Y. */
+   *  what it does; "key" names its key (keyName: "F", "Space"), and keyName the key "confirm", "back" and "compact"
+   *  show with the keys (else Enter, Esc, Right Shift); "grab" is a reorderable list's, shown as Ctrl+Space, or with
+   *  the controller as its Y. */
   export interface Hint {
     action: "confirm" | "back" | "updown" | "leftright" | "tabs" | "key" | "compact" | "grab";
     label: string;
@@ -362,9 +363,11 @@ declare module "longshot/ui" {
   export function Image(props: NodeProps & ({ src: string; map?: never } | { map: string; src?: never }) &
     { fit?: "contain" | "cover" | "fill" | "none"; tint?: Color }): UiNode;
   /** A built-in icon (name), in the text's colour (or tint) and size; or the game's own picture of an item (item, its name
-   *  as items.held() gives it: "Item_Bomb") or one of its map screen's icons (mapIcon: "MapIconTreasure_00", cut to its
+   *  as items.held() gives it: "Item_Bomb") or one of its map screen's icons (mapIcon: "MapIconTreasure_00", or another
+   *  common UI texture of 256 px a side or less, "OcarinaMelodyIcon_00": feature `ui.icon.commonTexture`; cut to its
    *  drawn part, and to mapIconFrame's too when given: "MapIconTreasure_01" framed by "MapIconTreasure_00" lies as it),
-   *  in that square, tinted only when tint is given. A map icon is grey with grey (its luma: a thing not yet in reach). */
+   *  in that square, tinted only when tint is given. A map icon is grey with grey (its luma: a thing not yet in reach);
+   *  a one-channel texture, a mask, comes white, its grey the alpha, for tint to colour. */
   export function Icon(props: NodeProps & ({ name: IconName; item?: never; mapIcon?: never } |
     { item: string; name?: never; mapIcon?: never } |
     { mapIcon: string; mapIconFrame?: string; grey?: boolean; name?: never; item?: never }) & { tint?: Color }): UiNode;
@@ -417,10 +420,12 @@ declare module "longshot/ui" {
     onChange?: (index: number) => void; banner?: boolean; name?: IconName }): UiNode;
   /** The behaviour of the kit's Keybind, with no look of its own: A or a click waits for the next key (or with pad, a
    *  controller's button or chord: the controller's own buttons held, named once all are let go, `"l+r"`; with
-   *  `pad: "one"`, one input, named by its place, `"south"`, `"l"`), Delete clears it (""). Five seconds with no button
-   *  pressed stops a pad one. Its children are its look; they are `selected` while it waits. */
-  export function KeybindBase(props: InputProps & ChildrenProps & { value: string; pad?: boolean | "one";
-    onChange?: (key: string) => void }): UiNode;
+   *  `pad: "one"`, one input, named by its place, `"south"`, `"l"`; with ways too a way of the right stick, `"rsUp"`,
+   *  `"rsDown"`, `"rsLeft"`, `"rsRight"`, which only an ocarina note takes), Delete clears it (""). Five seconds with
+   *  no button pressed stops a pad one; with wheel, a notch of the wheel is a key too ("WheelUp", "WheelDown": for an
+   *  action, which reads presses; a key read held never sees one). Its children are its look; they are `selected` while it waits. */
+  export function KeybindBase(props: InputProps & ChildrenProps & { value: string; pad?: boolean | "one"; wheel?: boolean;
+    ways?: boolean; onChange?: (key: string) => void }): UiNode;
   /** The behaviour of the kit's TextInput: its text, caret and selection drawn by the engine, its box its style's. A text field: typed in Rust (IME included); onChange as it is typed, onSubmit on Enter. */
   export function TextInputBase(props: InputProps & { value: string; placeholder?: string; maxLength?: number;
     multiline?: boolean; onChange?: (text: string) => void; onSubmit?: (text: string) => void }): UiNode;
@@ -446,9 +451,13 @@ declare module "longshot/ui" {
   export function useCanvas(): CanvasHandle;
   /** The same handle made outside a component (a module's own drawing). */
   export function createCanvas(): CanvasHandle;
+  /** The control for an action as the player uses it now: the controller's button, or with the keys a key's cap.
+   *  keyName: the key of "key", and the key "confirm", "back" and "compact" show with the keys (else Enter, Esc, Right
+   *  Shift), by a Keybind's name ("MouseLeft"). gameIcon: the game's own icon of the button or key its cap names, no
+   *  cap; its cap where the game has none (feature `ui.buttonPrompt.gameIcon`). */
   export function ButtonPrompt(props: NodeProps & {
     action: "confirm" | "back" | "updown" | "leftright" | "tabs" | "key" | "compact";
-    keyName?: string }): UiNode;
+    keyName?: string; gameIcon?: boolean }): UiNode;
   /** A window: a window's and a debug page's root. The player drags it by its title bar; dock puts it at an edge;
    *  W, A, S and D are the arrows there and Space is Enter, as in the Insert menu; passInput leaves the game its keys and
    *  controller while it has the focus. */
@@ -820,15 +829,20 @@ declare module "longshot/ui/kit" {
    *  button's label. A Keybind with pad and a BindingRow's button show their value so. */
   export function chordLabel(text: string): string;
   /** A key (or with pad, a controller's button or chord, shown by chordLabel; `pad: "one"`, one input) the player
-   *  binds: its name; "Press a key" or "Press a button" while it waits. */
-  export function Keybind(props: InputProps & { value: string; pad?: boolean | "one"; onChange?: (key: string) => void }): UiNode;
+   *  binds: its name; "Press a key" or "Press a button" while it waits. With wheel, a notch of the wheel is a key too
+   *  (an action's). */
+  export function Keybind(props: InputProps & { value: string; pad?: boolean | "one"; wheel?: boolean; ways?: boolean;
+    onChange?: (key: string) => void }): UiNode;
   /** One binding on one line, as the Insert menu's Bindings page draws every one: its label, its keyboard key, its
    *  controller's button or chord (`pad: "one"`: one input), and with onMore a … button that opens the rest of it.
    *  Delete on a cell clears it, onReset puts the default back. Focus keys `focusKey` (the key's), `<focusKey>:pad`, `:more`; `keyOff`
    *  or `padOff` shows that cell's value with no Keybind, in the warning colour with `warn` (it shares an input with
-   *  another binding: a cell with a Keybind says so in its help). */
+   *  another binding: a cell with a Keybind says so in its help); `wheel` lets the key's cell take a notch of the wheel;
+   *  `ways` lets the button's cell take a way of the right stick (an ocarina note's); `icon` is drawn in the label at
+   *  `iconAt`, in place of its `iconSpan` characters there (Field's). */
   export function BindingRow(props: { label: string; focusKey: string; help?: string; disabled?: boolean;
-    autoFocus?: boolean; keyValue: string; padValue: string; pad?: true | "one"; keyOff?: boolean; padOff?: boolean;
+    autoFocus?: boolean; icon?: UiNode; iconAt?: number; iconSpan?: number; keyValue: string; padValue: string; pad?: true | "one"; wheel?: boolean; ways?: boolean;
+    keyOff?: boolean; padOff?: boolean;
     warn?: boolean; moreLabel?: string; onKey?: (key: string) => void; onPad?: (pad: string) => void; onReset?: () => void;
     onMore?: () => void; style?: StyleRef }): UiNode;
   /** A text field (typed in the engine, input methods included): onChange as it is typed, onSubmit on Enter. */
@@ -850,6 +864,10 @@ declare module "longshot/ui/kit" {
    *  hyphens aside, every word of the query. An empty query finds nothing. */
   export function searchItems<T extends { readonly label: string; readonly keywords?: string; readonly help?: string }>(
     query: string, items: readonly T[]): T[];
+  /** What searchItems finds, by rank: its four lists, in its order (by the label's start, by the label, with
+   *  `keywords`, with `help`), so results found elsewhere by the same rule are merged in their place. */
+  export function searchRanks<T extends { readonly label: string; readonly keywords?: string; readonly help?: string }>(
+    query: string, items: readonly T[]): T[][];
   /** One value of a few, each a row of its own that is pressed whole, under headings (each before the option whose value is
    *  its `first`): the one whose value is `value` checked and focused as the list opens; A or a click calls onPick.
    *  focusKey: each button's is `<focusKey>:<value>`. */
@@ -889,9 +907,12 @@ declare module "longshot/ui/kit" {
    *  compact: the control as wide as it is (a checkbox, a small button), the label taking all the rest of the row.
    *  enter: for a row of several controls: one stop of Up and Down that Confirm enters (Box's focusEnter).
    *  behind: what is drawn behind the row's label and control, across the row inside its edge, cut to its corners (a
-   *  bar of progress, a tint). */
-  export function Field(props: { label?: string; style?: StyleRef; compact?: boolean; enter?: boolean;
-    behind?: UiNode; children?: UiNode }): UiNode;
+   *  bar of progress, a tint).
+   *  icon: drawn in the label's line, between its first `iconAt` characters and the rest (its end when left out:
+   *  "Note (L" icon ")" with iconAt 7), in place of the `iconSpan` characters there (none when left out: an icon that
+   *  draws its own, in a box of its own width); a row with no label has none. */
+  export function Field(props: { label?: string; icon?: UiNode; iconAt?: number; iconSpan?: number; style?: StyleRef;
+    compact?: boolean; enter?: boolean; behind?: UiNode; children?: UiNode }): UiNode;
   /** A declared setting as its standard row, bound to its value. */
   export function SettingRow(props: { id: SettingId; style?: StyleRef }): UiNode;
 }

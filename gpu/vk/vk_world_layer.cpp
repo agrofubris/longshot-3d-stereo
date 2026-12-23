@@ -33,6 +33,7 @@
 #include <vector>
 
 #include "vk_draw.h"
+#include "vk_stereo_eyes.h"   // (stereo: the right eye's camera and twins)
 #include "vk_temporal.h"
 #include "vk_texture.h"
 #include "world_depth.h"
@@ -132,6 +133,8 @@ struct State {
     std::vector<Dead> dead;
     const char* told = nullptr;   // (the last reason the layer was not drawn, said when it changes)
     bool drew_once = false;
+    const char* told_right = nullptr;   // (stereo: the same for the right eye's, and whether it was drawn)
+    bool drew_right_once = false;
     // World roots drawn in the scene (world_labels_*): the atlas the thread that presents draws their labels into, and the
     // labels it published last
     Img atlas;
@@ -215,6 +218,9 @@ void not_drawn(State& s, const char* why) {   // (s.mu held)
 }
 
 /// The layouts, the two shader modules and the samplers, once. False (and never tried again) without push descriptors
+void not_drawn_right(State& s, const char* why) {   // (stereo, s.mu held: the right eye alone goes without; the left eye's says its own)
+    if (s.told_right != why) s.told_right = why, logf("vk: mods' world layer: not drawn in the right eye: %s", why);
+}
 bool make_shared(State& s) {
     if (s.made) return true;
     if (s.make_failed) return false;
@@ -831,7 +837,7 @@ void world_labels_release() {
     logf("vk: mods' World roots drawn in the scene: none for a while, their atlas let go");
 }
 
-bool world_layer_run(VkCommandBuffer cmd, Texture* picture) {
+bool world_layer_run(VkCommandBuffer cmd, Texture* picture, bool right_eye) {
     if (!any_on.load(std::memory_order_relaxed)) return false;
     State& s = st();
     std::lock_guard lk(s.mu);
@@ -847,6 +853,8 @@ bool world_layer_run(VkCommandBuffer cmd, Texture* picture) {
     if (!depth || !depth->image || !(depth->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) || depth->samples != VK_SAMPLE_COUNT_1_BIT ||
         !(depth->usage & VK_IMAGE_USAGE_SAMPLED_BIT))
         return not_drawn(s, "the scene's depth is not an image it can sample"), false;
+    if (right_eye && !stereo_eyes_view_projection(sc.view_projection, sc.projection))
+        return not_drawn_right(s, "the scene's camera is not the picture's"), false;
     const world_depth::Model model = world_depth::model_of(sc.projection);
     if (!model.ok) return not_drawn(s, "the scene's projection is not a perspective one"), false;
     if (!make_shared(s)) {
@@ -861,8 +869,19 @@ bool world_layer_run(VkCommandBuffer cmd, Texture* picture) {
     const bool shapes = list && !s.quads.empty();   // (empty: everything still waiting, images loading)
     if (models && !make_models_shared(s)) models = false;
     if (!shapes && s.label_quads.empty() && !models) return false;
-    const VkImageView target = view_of(s, picture->image, picture->format, VK_IMAGE_ASPECT_COLOR_BIT);
-    const VkImageView depth_view = view_of(s, depth->image, depth->format, VK_IMAGE_ASPECT_DEPTH_BIT);
+    // (stereo: the right eye's twins, kept in GENERAL as the left eye's images are. Its depth is its own: a flake the left eye
+    // sees past a wall's edge may be behind it in the right one)
+    if (right_eye && stereo_eyes_image(picture) == picture->image)
+        return not_drawn_right(s, "the right eye has no twin of the picture"), false;
+    const VkImageView target =
+        right_eye ? stereo_eyes_twin_view(picture, VK_IMAGE_VIEW_TYPE_2D, picture->format, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1,
+                                          VkComponentMapping{}, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)
+                  : view_of(s, picture->image, picture->format, VK_IMAGE_ASPECT_COLOR_BIT);
+    const VkImageView depth_view =
+        right_eye ? stereo_eyes_twin_view(depth, VK_IMAGE_VIEW_TYPE_2D, depth->format, VK_IMAGE_ASPECT_DEPTH_BIT, 0, 1, 0, 1,
+                                          VkComponentMapping{}, VK_IMAGE_USAGE_SAMPLED_BIT)
+                  : view_of(s, depth->image, depth->format, VK_IMAGE_ASPECT_DEPTH_BIT);
+    if (right_eye && (!target || !depth_view)) return not_drawn_right(s, "no view of the right eye's picture or of its depth"), false;
     if (!target || !depth_view) return not_drawn(s, "no view of the picture or of the scene's depth"), false;
     end_pass(cmd);
     struct Disturbed {   // (the draw path's pushes and bindings are gone: they are made again)
@@ -900,6 +919,8 @@ bool world_layer_run(VkCommandBuffer cmd, Texture* picture) {
         s.drew_once = true, logf("vk: mods' world layer: drawn (%zu quads in %zu groups, %zu World roots in the scene) on the "
                                  "picture, %ux%u, the scene %ux%u", shapes ? s.quads.size() : 0, shapes ? s.groups.size() : 0,
                                  s.label_quads.size(), picture->width, picture->height, sc.width, sc.height);
+    if (right_eye && (!s.drew_right_once || s.told_right))
+        s.drew_right_once = true, s.told_right = nullptr, logf("vk: mods' world layer: drawn in the right eye, with its own camera and depth");
     full_barrier(cmd, "mods' world layer: the picture and the scene's depth, written before");
     const uint32_t w = picture->width, h = picture->height;
     float pc[kPushBytes / 4]{};
@@ -913,7 +934,7 @@ bool world_layer_run(VkCommandBuffer cmd, Texture* picture) {
     if (!shapes && s.label_quads.empty()) {   // (models only)
         if (!drew_models) return false;
         full_barrier(cmd, "mods' world layer: drawn into the picture");
-        texture_written(picture);
+        if (!right_eye) texture_written(picture);   // (the right eye's twin is the stereo code's: vk_stereo_eyes.h)
         return true;
     }
     if (drew_models) full_barrier(cmd, "mods' world layer: its models, drawn before its shapes");
@@ -958,7 +979,7 @@ bool world_layer_run(VkCommandBuffer cmd, Texture* picture) {
     if (!s.label_quads.empty()) draw(label_quads, s.atlas, 0, (uint32_t)s.label_quads.size());
     vkCmdEndRendering(cmd);
     full_barrier(cmd, "mods' world layer: drawn into the picture");
-    texture_written(picture);   // (no reason: the picture is the upscale's output, as the effects after it write it)
+    if (!right_eye) texture_written(picture);   // (no reason: the picture is the upscale's output, as the effects after it write it)
     return true;
 }
 } // namespace mkwvk

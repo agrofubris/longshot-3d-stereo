@@ -58,8 +58,8 @@ const here = pageAt(player.state()!.position!);   // { page, floor } or null
 
 - `screen(options?)` is a screen as it is this frame: `{ kind, page, floor, view, open }`. `kind` is `"pause"` or
   `"minimap"`; `page` the page loaded into it (empty while none is); `floor` the floor shown, null for a page without
-  floors; `view` `"area"` or `"world"` (the pause map's world page); `open` whether it is drawn now. Null before the
-  game has made the screen.
+  floors; `view` `"area"` or `"world"` (the pause map's world page); `open` whether it is drawn now (not a minimap the game
+  hides, in a grotto, or `setHudVisibility` hides). Null before the game has made the screen.
 - `changed` fires when a screen opens or closes, or its page, floor or view changes: the screen now, and as it was
   (`was`, null the first time it is seen).
 - `pageAt(pos, { map }?)` is the page (and floor) a point of the world is on: on the page `map` names, else on the page
@@ -111,7 +111,7 @@ A marker:
 | `id` | The layer's own name for it, 1 to 64 bytes, unique in the layer |
 | `at` | Where it is: `{ page, xz: [x, z] }` on the page, or `{ page, pos: { x, y, z } }` in the world |
 | `floor` | The floor it is on, for a page with floors; left out, every floor |
-| `icon` | Its picture: `{ game: "MapIcon..." }`, one of the game's map icons by its texture's name (as `<Icon mapIcon>` names one), or `{ file: "icons/x.png" }`, a PNG of the mod's folder, read as a UI image is (a larger one made smaller to fit 256 pixels a side; centred on a square, as the game's icons are; its shadow drawn from its outline) |
+| `icon` | Its picture: `{ game: "MapIconTreasure_00" }`, one of the game's common UI textures by its name (letters, digits and `_`, 1 to 55 bytes), any of them, not only the `uiTexture:` names a Canvas draws: one of the map's icons, or another picture of the game's menus and HUD, a song's note (`OcarinaMelodyIcon_00`) or Navi (`HUDNaviIcon_Body_00`). It is drawn in the game's place icon's stead, filling its square (a picture that is not square is stretched to it), as its file holds it, untinted: a song's note, grey in its file, shows grey. Its shadow is the game's shadow of it where there is one (`HUDNaviIcon_BodySh_00`), else none. A name the game has not leaves the place icon there, which the log says once. Or `{ file: "icons/x.png" }`, a PNG of the mod's folder, read as a UI image is (a larger one made smaller to fit 256 pixels a side; centred on a square, as the game's icons are; its shadow drawn from its outline) |
 | `done` | Its picture once done; left out, the game's checked picture of `icon` where it has one, else `icon` with a tick drawn over its lower right corner (a badge of its own, in the screen's room for markers); for a PNG, the PNG with the same tick |
 | `state` | `"todo"` (the default), `"done"`, or `"hidden"`: kept, not drawn |
 | `show` | `{ pause, minimap }`: which screens show it; left out, both |
@@ -156,10 +156,15 @@ override("counters", { totals: true });                        // the area's cou
 ```
 
 - `gameIcons(page)` is the game's icons on a page, as the page was last loaded into a map screen: `{ kind, placement,
-  at, floor, shown, done }`. `kind` is `chest`, `skull` (a Gold Skulltula's sign), `heart`, `boss`, `tablet`,
+  at, floor, shown, done, drawnAt }`. `kind` is `chest`, `skull` (a Gold Skulltula's sign), `heart`, `boss`, `tablet`,
   `facility` or `other`; `placement` the placement's id (16 hex digits, as `content.read.placements` and
   `items.checked` give it) when the icon is of one; `shown` whether the game shows it now, after the overrides;
-  `done` whether it is drawn as done. Empty for a page not loaded yet this session.
+  `done` whether it is drawn as done; `drawnAt` where the map screen showing the page draws its picture's middle now,
+  or null while no screen draws it. Empty for a page not loaded yet this session.
+- `at` is the icon's own spot; the game draws a few icons off it, and `drawnAt` is where: the boss room's face beside
+  its door, towards the boss room (further while the door is locked), the Water Temple's tablets, and the Magic Bean
+  seller on Zora's River. To put the mod's own UI on an icon, take `drawnAt` to `toScreen`; the cursor and `markerAt`
+  find an icon there.
 - `override(select, options)` shows or hides the game's icons, or forces their done look, whatever the game would do:
   every icon of a kind, or one placement's (which stands over its kind's). `show` is `"always"`, `"never"` or
   `"game"` (as the game decides); `done` forces the done look on or off. `show: "game"` with no `done` lets the
@@ -170,17 +175,21 @@ override("counters", { totals: true });                        // the area's cou
   (`show: "game"`) leaves the one for both elsewhere; one for both replaces the selection's every override.
   `gameIcons` tells `shown` and `done` as the screen showing the page draws them (an open one first, then one closed on
   the page, the pause map's before the minimap's; a page neither shows, by the pause map's rules): the minimap draws
-  none of the game's `skull` and `heart` icons but those an override shows `"always"`.
-  `override("counters", { totals })` makes the area's chest and Gold Skulltula counters show the totals there are beside
-  those found. Overrides stand until the mod changes them or stops.
+  none of the game's `skull` and `heart` icons but those an override shows `"always"`. The game draws a `skull` or
+  `heart` only once it is taken, and as done: one not taken is neither `shown` nor `done`, whatever an override says.
+  It draws a `facility` only once it is found (the save's flag its place names; the Gerudo carpenters' four only while
+  one is left to help): one not found is not `shown` unless an override shows it `"always"`. A place of no name, or
+  whose name names no flag the save has, it draws at once, found or not. `override("counters", { totals })` makes the
+  area's chest and Gold Skulltula counters show the totals there are beside those found. Overrides stand until the mod
+  changes them or stops.
 
 | Kind | `show` by kind | `show` by placement | `done` |
 |---|---|---|---|
 | `chest` | yes | yes | yes |
-| `skull`, `heart` | yes | yes | no: their tick is the game's done mark itself |
+| `skull`, `heart` | yes, once taken | yes, once taken | no: their tick is the game's done mark itself |
 | `boss` | yes | yes | no |
 | `tablet` | yes | no: the game shows a page's tablets all or none | no |
-| `facility` | `"never"` (or `"game"`): the game draws every place it has | the same | no |
+| `facility` | yes | yes | no |
 | `other` | no | no | no |
 
 A placement's override is checked by its icon's kind when a page the game loaded this session has that icon; one not

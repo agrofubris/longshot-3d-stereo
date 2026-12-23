@@ -93,6 +93,9 @@ bool stereo_eyes_shifting();
 /// prog, slot: the program whose descriptors are being made, the block's slot: the game's light and shadow boxes' blocks
 /// (stereo_eyes_box) are moved too (stereo_math.h stereo_box_patch)
 bool stereo_eyes_camera(uint8_t* block, uint64_t n, uint64_t size, uint64_t prog = 0, int slot = -1);
+/// (vk_world_layer.cpp, the right eye) The scene's view-projection, row major, made the right eye's; p: its projection. True too
+/// when both eyes have one camera (no separation: the same-camera check, a cut's first frame). False: not the picture's camera
+bool stereo_eyes_view_projection(float vp[16], const float p[16]);
 /// Programs whose effects' block (0x210) keeps the left eye's position (0x000) and V^-1 (0x100) in the right eye: the window
 /// light shafts in Link's house (5b2f3e8c5fd94e0c, f0cdc6df0: their brightness alike in both eyes). That program is also the
 /// depth pass of the leaves lying on Kokiri's paths, whose colour pass 4a91d92f1b5a8d3e tests EQUAL against it with the same

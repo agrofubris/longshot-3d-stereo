@@ -9,8 +9,8 @@
 // questions asked first (the renderer's restart question and the Output resolution preview's countdown, from its
 // status), the Microphone level line, the bindings and what goes back to the game.
 
-import { BIND, FIXED_RESOLUTION_DEFAULT, MENU_OWN, takesKey, UPSCALER, optionTexts, askingOf, fitHelp, helpOf, hintLeads, isFullScaleUpscaler,
-  laidOut, leadOf, pageLines, percentOfTwelfth, resolutionChoices, resolutionStops, snapRenderResolution, swapOf, tabShown,
+import { BIND, FIXED_RESOLUTION_DEFAULT, MENU_OWN, takesKey, UPSCALER, optionTexts, askingOf, drsMinChoices, fitHelp, helpOf,
+  hintLeads, laidOut, leadOf, pageLines, percentOfTwelfth, resolutionChoices, resolutionStops, snapRenderResolution, swapOf, tabShown,
   upscalerEngines, upscalerLabels, valuesOf } from "../src/view.ts";
 import { textsOf } from "../src/shared.ts";
 import { isModsKeybind } from "../src/mods.ts";
@@ -127,7 +127,7 @@ function wantKeys(page: string): string[] {
     if (e === "save" || e === "restart" || e === "quit")
       continue;   // (the banner's power menu's)
     if (typeof e === "string" && (isRecording(e) || isPicked(e) || e === "dlss5" || e === "dlss_fg_through"
-      || e === "custom_output_size" || e === "headset_aim_hand"
+      || e === "dlss_pre_bloom" || e === "custom_output_size" || e === "headset_aim_hand"
       || declOf(e)?.hideWhen === "motion_style != 1"
       || declOf(e)?.hideWhen?.startsWith("stereo == 0"))) {
       // ((stereo port) the Stereo 3D rows past the mode are hidden while it is Off, the default: their own test)
@@ -158,7 +158,7 @@ function wantSections(page: string): string[] {
       continue;
     }
     // (as wantKeys: DLSS 5's rows, and a link shown with a row on, are not drawn in the fake: Neural Rendering is not)
-    const hidden = typeof e === "string" ? e === "dlss5" || e === "dlss_fg_through" || e === "drs_min_scale"
+    const hidden = typeof e === "string" ? e === "dlss5" || e === "dlss_fg_through" || e === "dlss_pre_bloom" || e === "drs_min_scale"
       || e === "headset_aim_hand" : "link" in e && !!e.shownWith && !e.whateverValue;
     if (pending && !hidden && (typeof e !== "string" || declOf(e))) {
       out.push(pending);
@@ -186,6 +186,9 @@ async function started(game: Game, decls: readonly Record<string, unknown>[]) {
     await game.frames(1);
   await drawn(game);
 }
+
+/** The system mod whose pages the Cheats' Progress and Collectibles links open. */
+const PROGRESS = "system/debug-progress";
 
 /** Frames enough for a change the menu did not make (the renderer's own) to be pushed and drawn. */
 const reread = (game: Game) => game.frames(3);
@@ -448,10 +451,10 @@ const PLACED: Record<string, readonly string[]> = {
   // (Graphics: Global (the preset, the profile, the frame rate cap, the FPS counter), Upscaling, Neural Rendering, then
   //  Detail as a section, Ray tracing first, and More graphics settings)
   graphics: [
-    "# global", "quality_preset", "handheld_profile", "frame_rate_cap", "frame_rate_cap_custom", "fps_counter",
+    "# global", "quality_preset", "handheld_profile", "gpu_clock", "frame_rate_cap", "frame_rate_cap_custom", "fps_counter",
     "> fps_details", "# resolution", "dlss", "dlss_model", "fsr4_model", "dlss_pre_bloom", "game_aa",
     "dynamic_resolution", "drs_target_fps", "drs_min_scale", "resolution", "sharpness", "# neural", "dlss5", "> dlss5_settings", "# detail",
-    "ray_tracing_preset", "> ray_tracing_settings", "anisotropic_filtering", "bloom_resolution", "shadow_resolution", "shadow_steady_fit",
+    "ray_tracing_preset", "> ray_tracing_settings", "anisotropic_filtering", "bloom_resolution", "depth_of_field", "shadow_resolution", "shadow_steady_fit",
     "character_shadow_bias", "sun_shadow_bias", "> sim_turf_settings", "fluid_simulation_off",
     "ground_mist_off", "> fog_settings",
     "tree_shadow_smoothing", "tree_shadow_radius", "# more", "gpu_device", "headset", "> graphics_stereo",
@@ -467,20 +470,27 @@ const PLACED: Record<string, readonly string[]> = {
   ],
   // (Gameplay: the HUD first (from Graphics), then Interface, then the game's own rows under General)
   gameplay: [
-    "# hud", "hud_layout", "> hud_custom", "ultrawide_menus", "fill_title_screen", "# interface",
+    "christmas_event_now", "# hud", "hud_layout", "> hud_custom", "ultrawide_menus", "fill_title_screen", "# interface",
     "menu_size", "compact_menu", "menu_theme", "game_language", "menu_language", "# general", "game_speed",
-    "pause_in_background", "field_of_view", "text_speed", "text_size", "skip_title_screen", "save_autosaves", "disable_low_health_warning", "area_name_banner", "skip_opening", "> discord_settings", "bug_report", "save",
+    "pause_in_background", "field_of_view", "text_speed", "text_size", "skip_title_screen", "save_autosaves",
+    "disable_low_health_warning", "area_name_banner",
+    "skip_opening", "> discord_settings", "> seasonal_events_page", "bug_report", "save",
     "restart", "quit", "# progress", "progress_open", "progress_corner", "progress_corner_scroll", "progress_corner_page",
     "progress_corner_toggle", "progress_page", "progress_marks", "progress_marks_distance",
+  ],
+  // (system/seasonal-events's page: a heading an event: its switch, then its mod's rows)
+  seasonal_events_page: [
+    "# christmas", "christmas_event", "fall_snow", "lie_snow", "weather", "# christmas_editors", "lights_editor", "spacing", "sag", "props_editor",
   ],
   hud_custom: [
     "hud_health_x", "hud_health_y", "hud_health_scale", "hud_buttons_x", "hud_buttons_y", "hud_buttons_scale",
     "hud_minimap_x", "hud_minimap_y", "hud_minimap_scale", "reset_hud_placement",
   ],
   controls: [
-    "# general", "> controls_page", "camera_speed", "menu_confirm_button", "menu_back_button", "disable_camera_centering", "sprint", "# controller",
+    "# general", "> controls_page", "camera_speed", "menu_confirm_button", "menu_back_button", "ocarina_n64_prompts", "disable_camera_centering", "sprint",
+    "# controller",
     "controller_in_background", "stick_dead_zone_percent", "stick_range", "invert_camera_x", "invert_camera_y", "invert_aim_x",
-    "invert_aim_y", "ocarina_controls", "vibration",
+    "invert_aim_y", "vibration",
     "rumble_strength", "test_vibration", "dualsense_hd_haptics", "dualsense_hd_triggers", "dualsense_light_bar", "touchpad_map_pause", "hookshot_deep_fire", "hookshot_cancel", "> motion", "dualsense_crisp_notes", "rumble_low_boost", "xbox_rumble_direct", "xbox_rumble_detail", "xbox_rumble_accents", "xbox_trigger_mix",
     "minimap_button",
     "# keyboard_mouse", "keyboard", "mouse_camera", "mouse_sensitivity", "mouse_aim_sensitivity",
@@ -498,14 +508,14 @@ const PLACED: Record<string, readonly string[]> = {
   developer: [
     "save_pipeline_list", "game_queue_priority", "frame_pacing", "threaded_rendering", "descriptor_reuse",
     "sampler_cache", "robust_buffers", "present_queue", "skip_upscaler_wait", "astc_as_rgba8", "intel_shader_compiles",
-    "intel_quick_compute_builds", "overlay", "pause_menu_button",
+    "intel_quick_compute_builds", "overlay", "pause_menu_button", "mock_now",
   ],
   // (the cheats, on Debug's Cheats page, grouped; the inventory's pages after it)
   cheats: [
-    "debug_tools", "> inventory", "# link", "heart_protection", "damage_taken", "invincible", "movement_speed",
+    "debug_tools", "> inventory", "> debug_progress", "> debug_collectibles", "# link", "heart_protection", "damage_taken", "invincible", "movement_speed",
     "fast_forward_toggle", "fast_forward_speed", "switch_age",
     "# movement", "no-clip_flight", "double-tap_to_fly", "free_camera", "mark_position", "return_to_mark", "# world", "set_time",
-    "clock_hour", "teleport", "teleport_to",
+    "clock_hour", "freeze_day_passage", "teleport", "teleport_to",
   ],
   inventory: [
     "> inv_equipment", "> inv_items", "> inv_masks", "> inv_upgrades", "> inv_quest",
@@ -623,12 +633,66 @@ const FOUND = {
 
 /** The system mods' settings that are no row of the menu, and why: each looked at when it is added. (A hidden setting,
  *  `hidden = true`, is none: the menu is never handed it, and its manifest refuses it a place.) */
-const NOT_ROWS: Record<string, string> = {};
+const NOT_ROWS: Record<string, string> = {
+  christmas_enabled: "on the Christmas mod's own page: the switch christmas_event, whose row is on the Seasonal events page",
+};
 /** The kinds the menu has no input for when they have no place: a mod's keybind is rebound on the Bindings page's Mods
  *  section, every mod's together, and on its mod's page (a placed one, a shortcut, is a row of its own). */
 const NOT_ROW_KINDS = new Set(["keybind"]);
 
+async function closeDuringSave(game: Game, assert: Assert, sameFrame: boolean) {
+  await started(game, [
+    { page: "", kind: "tab", key: "gameplay", label: "Gameplay", opens: "" },
+    { page: "gameplay", kind: "button", key: "save", label: "Save", opens: "" },
+    { page: "gameplay", kind: "button", key: "restart", label: "Restart", opens: "", confirm: "Restart the game?" },
+    { page: "gameplay", kind: "button", key: "quit", label: "Quit", opens: "", confirm: "Quit the game?" },
+  ]);
+  game.ui.click(game.ui.find({ focusKey: "@power" }));
+  await game.frames(2);
+  game.ui.pick(1);
+  await game.frames(3);
+  await press(game, "@save");
+  assert.equal(game.menu.asked.at(-1), "press save_power");
+  game.menu.status({ save: { run: 1, state: "saving" } });
+  await game.frames(2);
+  if (sameFrame) game.menu.status({ save: { run: 1, state: "saved" } });
+  game.menu.open(false);
+  await game.frames(3);
+  assert.equal(game.menu.asked.at(-1), "press cancel_save_power/1", "closing the menu disarms the pending exit");
+  if (!sameFrame) {
+    game.menu.status({ save: { run: 1, state: "saved" } });
+    await game.frames(3);
+  }
+  game.menu.open(true);
+  await game.frames(3);
+  assert.ok(!game.menu.asked.includes("press restart"), "a closed menu cannot restart the game");
+}
+
+const saveFailures: [string, string][] = [
+  ["busy", "Saving is taking longer than expected. The game may still finish saving."],
+  ["pending", "Another save is pending. Please try again shortly."],
+  ["no_slot", "Couldn't find a safe autosave slot."],
+  ["mod_storage_failed", "Longshot couldn't save mod data. Your game progress may still have been saved."],
+  ["published_unconfirmed", "Game progress was saved. Check the save list before trying again."],
+  ["unconfirmed", "Longshot couldn't confirm the save. The game may still finish saving."],
+  ["cutscene", "You can't save during a conversation or cutscene."],
+  ["loading", "You can't save while the game is loading."],
+  ["title", "You can't save on the title screen."],
+  ["paused", "Wait for the pause menu to open fully or return to the game, then try again."],
+  ["restricted", "The game has disabled saving for now."],
+  ["", "Couldn't save the game. Please try again."],
+];
+
 export default {
+  "GPU performance shows only the current modes in menu order": async (game: Game, assert: Assert) => {
+    const decls = menuDecls(game);
+    await started(game, decls.map(d => d.key === "gpu_clock" ? { ...d, default: 2 } : d));
+    await showTabOf(game, "graphics");
+    const clock = input(game, "gpu_clock");
+    assert.deepEqual(clock.props.options, ["Balanced", "Maximum performance", "System managed"]);
+    assert.equal(clock.value, 0, "Balanced is the first choice");
+  },
+
   "layout: every tab draws its rows, headings and links in the menu's own order, each with its label": async (game: Game,
     assert: Assert) => {
     const decls = menuDecls(game);
@@ -647,8 +711,8 @@ export default {
       for (const e of panelOf(tab.key).entries) {
         const d = typeof e === "string" ? declOf(e) : undefined;
         if (!d || !INPUT[d.kind] || isPicked(d.key) || d.key === "dlss5" || d.key === "dlss_fg_through"
-          || d.key === "custom_output_size" || d.key === "headset_aim_hand" || d.key === "save" || d.key === "restart"
-          || d.key === "quit")
+          || d.key === "dlss_pre_bloom" || d.key === "custom_output_size" || d.key === "headset_aim_hand"
+          || d.key === "save" || d.key === "restart" || d.key === "quit")
           continue;   // (Save, Restart and Quit: the banner's power menu's; Custom output size only while Custom; Aim
                       //  hand only with the VR Headset on)
         const n = input(game, d.key);
@@ -908,10 +972,10 @@ export default {
     assert.equal(out.find((d) => d.key === "crt_lines")?.section, "screen", "an anchored row in its anchor's section");
     assert.equal(out.find((d) => d.key === "late")?.section, "accessibility",
       "a section the page has not: the page's end");
-    assert.deepEqual(keys("gameplay"), ["area_name_banner", "fps_counter_size", "hud", "hud_custom", "interface",
-      "general", "discord_settings", "progress"],
-      "an anchor not on the page: none (each link at its section's end: Customize HUD Placement's, after HUD layout; " +
-      "Discord status's, before Bug report; the Progress heading after)");
+    assert.deepEqual(keys("gameplay"), ["area_name_banner", "fps_counter_size", "hud",
+      "hud_custom", "interface", "general", "discord_settings", "seasonal_events_page", "progress"],
+      "an anchor not on the page: none (each link at its section's end: Customize HUD Placement's, after HUD " +
+      "layout; Discord status's and Seasonal events', before Bug report; the Progress heading after)");
     assert.ok(!out.some((d) => d.key === "lost"), "a page the menu has not: not shown");
     assert.deepEqual(out.filter((d) => d.kind === "tab").map((d) => d.key), TABS.map((t) => t.key), "the tabs first");
   },
@@ -1681,8 +1745,10 @@ export default {
     const name = "Findme " + "Ж".repeat(57) + " Tails", label = "Findme " + "L".repeat(121);
     const translated = `${label} Wordy`;
     const folder = "Findme " + "Ж".repeat(150), cheat = "Findme " + "Ч".repeat(150);
+    const far = "Findme " + "Ш".repeat(130) + " Faraway";
     game.addMod("../mods-tab");
-    game.modsTab.put({ mods: [{ id, name, page: { settings: [{ kind: "keybind", key: action, label }] } },
+    game.modsTab.put({ mods: [{ id, name, page: { settings: [{ kind: "keybind", key: action, label },
+      { kind: "toggle", key: "far", label: "Far", translated: { label: far } }] } },
       { id: "local/files", folder, cheatsFolder: "codes", page: null }],
       cheats: [{ name: cheat, folder: "codes", kind: 1 }],
       keybinds: [{ modId: id, action, label: translated, key: "J", pad: null, clashes: [], setting: true }] });
@@ -1705,6 +1771,9 @@ export default {
     // (by the last word of its label, past the 128 bytes a manifest's label takes)
     const byLabel = (await find("wordy")).labels;
     assert.ok(byLabel.some((l) => l.endsWith(`: ${translated}`)), `the keybind by its whole label: ${byLabel}`);
+    // (by the last word of a setting's label as its mod's strings translate it, past the 256 bytes the result draws)
+    const byFar = (await find("faraway")).labels;
+    assert.ok(byFar.some((l) => /^Findme Ш+…$/.test(l)), `the setting by its whole label: ${byFar}`);
     const { results, labels } = await find("findme");
     assert.ok(labels.includes(name), `the mod by its name: ${labels}`);
     assert.ok(labels.some((l) => /^Findme Ж+…$/.test(l)), `the folder's mod, its name cut: ${labels}`);
@@ -2201,10 +2270,24 @@ export default {
     const question = dialog();
     await press(game, "@save");
     const saving = dialog();
-    assert.ok(saving.width < question.width && saving.height < question.height, "Saving shrinks both ways");
+    assert.ok(saving.height < question.height, "Saving has fewer buttons");
+    assert.ok(saving.width >= 1920 * 0.3 && saving.width <= question.width,
+      `Saving keeps about the question's width: ${saving.width} of ${question.width}`);
     game.menu.status({ save: { run: 1, state: "failed", why: "busy" } });
     await drawn(game);
     assert.ok(dialog().width > saving.width, "a longer message has room");
+    game.ui.click(input(game, "@no"));
+    await drawn(game);
+    await pick(0);
+    game.menu.status({ save: { run: 2, state: "failed", why: "unconfirmed" } });
+    await drawn(game);
+    assert.ok(shows(game, "Longshot couldn't confirm the save. The game may still finish saving."));
+    assert.ok(dialog().width > saving.width, "the confirmation warning has room");
+    game.menu.setLang("de");
+    await reread(game);
+    assert.ok(dialog().height > saving.height, "the longer German confirmation warning wraps above the button");
+    game.menu.setLang("en");
+    await reread(game);
     game.ui.click(input(game, "@no"));
     await drawn(game);
     await pick(1);
@@ -2219,10 +2302,27 @@ export default {
     game.ui.nav("back");
     await drawn(game);
     assert.ok(game.ui.query({ focusKey: "@power" }), "Back returns to the menu");
+    assert.deepEqual(game.menu.asked, ["press save_power", "press cancel_save_power/1", "press save"]);
+  },
+
+  "standalone Save reports its own commit and leaves the game running": async (game: Game, assert: Assert) => {
+    await started(game, [
+      { page: "", kind: "tab", key: "gameplay", label: "Gameplay", opens: "" },
+      { page: "gameplay", kind: "button", key: "save", label: "Save", opens: "" },
+    ]);
+    game.ui.click(game.ui.find({ focusKey: "@power" }));
+    await game.frames(2);
+    game.ui.pick(0);
+    await game.frames(3);
+    assert.ok(shows(game, "Saving…"));
+    game.menu.status({ save: { run: 1, state: "saved" } });
+    await game.frames(3);
+    assert.ok(shows(game, "Game saved."));
+    await press(game, "@no");
     assert.deepEqual(game.menu.asked, ["press save"]);
   },
 
-  "the power menu's Save and Quit quits only once the save is written, and not when it fails": async (game: Game,
+  "Save and Quit or Restart waits for its matching native save request": async (game: Game,
     assert: Assert) => {
     await started(game, [
       { page: "", kind: "tab", key: "gameplay", label: "Gameplay", opens: "" },
@@ -2230,42 +2330,58 @@ export default {
       { page: "gameplay", kind: "button", key: "restart", label: "Restart", opens: "", confirm: "Restart the game?" },
       { page: "gameplay", kind: "button", key: "quit", label: "Quit", opens: "", confirm: "Quit the game?" },
     ]);
-    const quit = async () => {
+    for (const [index, [action, pick]] of ([
+      ["quit", 2], ["restart", 1],
+    ] as const).entries()) {
       game.ui.click(game.ui.find({ focusKey: "@power" }));
       await game.frames(2);
-      game.ui.pick(2);
+      game.ui.pick(pick);
       await game.frames(3);
       await press(game, "@save");
-    };
-    await quit();
-    assert.deepEqual(game.menu.asked, ["press save"], "not quit before the save");
-    game.menu.status({ save: { run: 1, state: "failed" } });
-    await game.frames(3);
-    assert.ok(shows(game, "The game couldn't be saved now."));
-    await press(game, "@no");
-    // (the menu closed in the update that brings the save: nothing quits)
-    await quit();
-    game.menu.status({ save: { run: 1, state: "saved" } });
-    game.menu.open(false);
-    await game.frames(3);
-    game.menu.open(true);
-    await game.frames(3);
-    assert.deepEqual(game.menu.asked, ["press save", "press save"]);
-    // (cancelled, then asked again while the first save goes: the first one's end is not the second's)
-    game.menu.status({ save: { run: 2, state: "saving" } });
-    await quit();
-    await press(game, "@no");
-    game.menu.status({ save: { run: 3, state: "saving" } });
-    await quit();
-    game.menu.status({ save: { run: 3, state: "saved" } });
-    await game.frames(3);
-    assert.ok(!game.menu.asked.includes("press quit"), `quit on an earlier request: ${JSON.stringify(game.menu.asked)}`);
-    game.menu.status({ save: { run: 4, state: "saved" } });
-    await game.frames(3);
-    assert.equal(game.menu.asked.at(-1), "press quit");
+      const run = index + 1;
+      assert.equal(game.menu.asked.at(-1), "press save_power", `${action}: submit through the native power-save path`);
+      game.menu.status({ save: { run: run - 1, state: "saved" } });
+      await game.frames(3);
+      assert.notEqual(game.menu.asked.at(-1), `press ${action}`, `${action}: ignore a previous request's success`);
+      game.menu.status({ save: { run, state: "saved" } });
+      await game.frames(3);
+      assert.equal(game.menu.asked.at(-1), `press ${action}`, `${action}: act after its own request commits`);
+      game.menu.status({ save: { run, state: "saving" } });
+      await game.frames(3);
+      game.menu.status({ save: { run, state: "saved" } });
+      await game.frames(3);
+      assert.equal(game.menu.asked.filter((asked: string) => asked === `press ${action}`).length, 1,
+        `${action}: a repeated success cannot repeat the action`);
+    }
   },
 
-  "a delayed save does not restart or quit after the player dismisses the message": async (game: Game, assert: Assert) => {
+  "a newer save ends the power dialog and disarms the superseded exit": async (game: Game, assert: Assert) => {
+    await started(game, menuDecls(game));
+    for (const [action, pick, before, state] of [
+      ["quit", 2, 0xffff_fffe, "saving"], ["restart", 1, 7, "saved"],
+    ] as const) {
+      game.menu.status({ save: { run: before, state: "saved" } });
+      game.ui.click(input(game, "@power"));
+      await game.frames(2);
+      game.ui.pick(pick);
+      await drawn(game);
+      await press(game, "@save");
+      const run = (before + 1) >>> 0;
+      game.menu.status({ save: { run, state: "saving" } });
+      await game.frames(3);
+      assert.ok(shows(game, "Saving…"));
+      game.menu.status({ save: { run: (run + 1) >>> 0, state } });
+      await game.frames(3);
+      assert.ok(shows(game, "Couldn't save the game. Please try again."), action);
+      assert.equal(game.menu.asked.at(-1), `press cancel_save_power/${run}`);
+      game.menu.status({ save: { run, state: "saved" } });
+      await game.frames(3);
+      assert.ok(!game.menu.asked.includes(`press ${action}`), "late success cannot revive the exit");
+      await press(game, "@no");
+    }
+  },
+
+  "cancelling a pending power save disarms it before a late success": async (game: Game, assert: Assert) => {
     await started(game, [
       { page: "", kind: "tab", key: "gameplay", label: "Gameplay", opens: "" },
       { page: "gameplay", kind: "button", key: "save", label: "Save", opens: "" },
@@ -2279,13 +2395,141 @@ export default {
       game.ui.pick(action === "restart" ? 1 : 2);
       await game.frames(3);
       await press(game, "@save");
+      assert.equal(game.menu.asked.at(-1), "press save_power", `${action}: native power-save request`);
+      game.menu.status({ save: { run, state: "saving" } });
+      await game.frames(2);
+      assert.equal(game.ui.text(input(game, "@no")), "Cancel", `${action}: pending request can be cancelled`);
+      await press(game, "@no");
+      assert.equal(game.menu.asked.at(-1), `press cancel_save_power/${run}`, `${action}: disarm native power request`);
       game.menu.status({ save: { run, state: "failed", why: "busy" } });
       await game.frames(3);
-      assert.ok(shows(game, "Saving is delayed. The game may save once Link reaches a safe position."), `a delay cancels ${action}`);
-      await press(game, "@no");
+      assert.ok(!shows(game, "Saving is taking longer than expected. The game may still finish saving."),
+        `a cancelled ${action} stays dismissed`);
       game.menu.status({ save: { run, state: "saved" } });
       await game.frames(3);
-      assert.deepEqual(game.menu.asked, Array(run).fill("press save"), `a late save must not trigger ${action}`);
+      assert.ok(!game.menu.asked.includes(`press ${action}`), `a late save must not trigger ${action}`);
+    }
+  },
+
+  "closing the menu cancels a power save that succeeds in the same frame": (game: Game, assert: Assert) =>
+    closeDuringSave(game, assert, true),
+
+  "closing the menu cancels a power save that succeeds later": (game: Game, assert: Assert) =>
+    closeDuringSave(game, assert, false),
+
+  "a power save can wrap the request number and retry before the status catches up": async (game: Game, assert: Assert) => {
+    await started(game, [
+      { page: "", kind: "tab", key: "gameplay", label: "Gameplay", opens: "" },
+      { page: "gameplay", kind: "button", key: "save", label: "Save", opens: "" },
+      { page: "gameplay", kind: "button", key: "restart", label: "Restart", opens: "", confirm: "Restart the game?" },
+      { page: "gameplay", kind: "button", key: "quit", label: "Quit", opens: "", confirm: "Quit the game?" },
+    ]);
+    game.menu.status({ save: { run: 0xffff_ffff, state: "saved" } });
+    game.ui.click(game.ui.find({ focusKey: "@power" }));
+    await game.frames(2);
+    game.ui.pick(2);
+    await game.frames(3);
+    await press(game, "@save");
+    await press(game, "@no");
+    assert.equal(game.menu.asked.at(-1), "press cancel_save_power/0", "the wrapped Quit request is disarmed");
+
+    game.ui.click(game.ui.find({ focusKey: "@power" }));
+    await game.frames(2);
+    game.ui.pick(1);
+    await game.frames(3);
+    await press(game, "@save");
+    assert.equal(game.menu.asked.at(-1), "press save_power", "the Restart request replaces the cancelled request");
+    game.menu.status({ save: { run: 0, state: "saved" } });
+    await game.frames(3);
+    assert.ok(!game.menu.asked.includes("press quit") && !game.menu.asked.includes("press restart"),
+      "the cancelled request's late success triggers neither action");
+    game.menu.status({ save: { run: 1, state: "saved" } });
+    await game.frames(3);
+    assert.equal(game.menu.asked.at(-1), "press restart", "only the new request triggers its action");
+  },
+
+  "power-save refusals explain the reason and never trigger the requested power action": async (game: Game,
+    assert: Assert) => {
+    await started(game, [
+      { page: "", kind: "tab", key: "gameplay", label: "Gameplay", opens: "" },
+      { page: "gameplay", kind: "button", key: "save", label: "Save", opens: "" },
+      { page: "gameplay", kind: "button", key: "restart", label: "Restart", opens: "", confirm: "Restart the game?" },
+      { page: "gameplay", kind: "button", key: "quit", label: "Quit", opens: "", confirm: "Quit the game?" },
+    ]);
+    let run = 0;
+    for (const [why, text] of saveFailures) {
+      for (const [action, pick] of [["quit", 2], ["restart", 1]] as const) {
+        game.ui.click(game.ui.find({ focusKey: "@power" }));
+        await game.frames(2);
+        game.ui.pick(pick);
+        await game.frames(3);
+        await press(game, "@save");
+        run++;
+        assert.equal(game.menu.asked.at(-1), "press save_power", `${why}/${action}: native power-save request`);
+        game.menu.status({ save: { run, state: "failed", why } });
+        await game.frames(3);
+        assert.ok(shows(game, text), `${why}/${action}: its message is shown`);
+        assert.equal(game.menu.asked.at(-1), `press cancel_save_power/${run}`,
+          `${why}/${action}: failure is disarmed immediately`);
+        game.menu.status({ save: { run, state: "saved" } });
+        await game.frames(3);
+        assert.ok(!game.menu.asked.includes("press quit") && !game.menu.asked.includes("press restart"),
+          `${why}/${action}: late success cannot trigger either exit`);
+        assert.ok(shows(game, text), `${why}/${action}: failure stays visible until dismissed`);
+        await press(game, "@no");
+      }
+    }
+  },
+
+  "restricted saving keeps a safe focus order and each exit attempt checks again": async (game: Game, assert: Assert) => {
+    await started(game, [
+      { page: "", kind: "tab", key: "gameplay", label: "Gameplay", opens: "" },
+      { page: "gameplay", kind: "button", key: "save", label: "Save", opens: "" },
+      { page: "gameplay", kind: "button", key: "restart", label: "Restart", opens: "", confirm: "Restart the game?" },
+      { page: "gameplay", kind: "button", key: "quit", label: "Quit", opens: "", confirm: "Quit the game?" },
+    ]);
+    for (const [index, [action, pick]] of ([["quit", 2], ["restart", 1]] as const).entries()) {
+      const start = game.menu.asked.length;
+      const restricted = index * 3 + 1;
+      const cancelled = restricted + 1;
+      const completed = cancelled + 1;
+      const attempt = async () => {
+        game.ui.click(input(game, "@power"));
+        await game.frames(2);
+        game.ui.pick(pick);
+        await game.frames(3);
+        assert.equal(game.ui.focused().control, input(game, "@no").id, `${action}: Cancel receives focus first`);
+        game.ui.nav("down");
+        await game.frames(2);
+        assert.equal(game.ui.focused().control, input(game, "@save").id, `${action}: Down reaches Save`);
+        game.ui.nav("confirm");
+        await game.frames(3);
+        assert.equal(game.menu.asked.at(-1), "press save_power", `${action}: ask the core on activation`);
+      };
+
+      await attempt();
+      game.menu.status({ save: { run: restricted, state: "failed", why: "restricted" } });
+      await game.frames(3);
+      assert.ok(shows(game, "The game has disabled saving for now."), `${action}: explain the restriction`);
+      assert.equal(game.menu.asked.at(-1), `press cancel_save_power/${restricted}`);
+      await press(game, "@no");
+
+      await attempt();
+      game.menu.status({ save: { run: cancelled, state: "saving" } });
+      await game.frames(3);
+      await press(game, "@no");
+      assert.equal(game.menu.asked.at(-1), `press cancel_save_power/${cancelled}`);
+
+      await attempt();
+      for (const run of [restricted, cancelled]) {
+        game.menu.status({ save: { run, state: "saved" } });
+        await game.frames(3);
+        assert.ok(shows(game, "Saving…"), `${action}: await the current request`);
+        assert.ok(!game.menu.asked.slice(start).includes(`press ${action}`), `${action}: an earlier save cannot exit`);
+      }
+      game.menu.status({ save: { run: completed, state: "saved" } });
+      await game.frames(3);
+      assert.equal(game.menu.asked.at(-1), `press ${action}`, `${action}: the current request can exit`);
     }
   },
 
@@ -2294,24 +2538,17 @@ export default {
       { page: "", kind: "tab", key: "gameplay", label: "Gameplay", opens: "" },
       { page: "gameplay", kind: "button", key: "save", label: "Save", opens: "" },
     ]);
-    const reasons: [string, string][] = [
-      ["cutscene", "You can't save during a conversation or cutscene."],
-      ["loading", "You can't save while the game is loading."],
-      ["title", "You can't save on the title screen."],
-      ["paused", "Close the game's pause menu and try again."],
-      ["busy", "Saving is delayed. The game may save once Link reaches a safe position."],
-      ["", "The game couldn't be saved now."],
-    ];
-    for (const [i, [why, text]] of reasons.entries()) {
+    for (const [i, [why, text]] of saveFailures.entries()) {
       game.ui.click(game.ui.find({ focusKey: "@power" }));
       await game.frames(2);
       game.ui.pick(0);
       await game.frames(3);
+      assert.equal(game.menu.asked.at(-1), "press save", "standalone Save requests no exit");
       game.menu.status({ save: { run: i + 1, state: "failed", why } });
       await game.frames(3);
       assert.ok(shows(game, text), `the reason "${why}" shows: ${text}`);
       if (why)
-        assert.ok(!shows(game, "The game couldn't be saved now."), `the reason "${why}" is not the generic line`);
+        assert.ok(!shows(game, "Couldn't save the game. Please try again."), `the reason "${why}" is not the generic line`);
       await press(game, "@no");
     }
   },
@@ -2502,6 +2739,8 @@ export default {
 
   "Cheats: one row while they are off, the others at once when they are on; Autosave on Debug": async (game: Game,
     assert: Assert) => {
+    // (the mod Progress and Collectibles need running, so their links show with the cheats)
+    game.addMod("../debug-progress");
     // (each row's shownIf, as the fake game's rows take it)
     const decls = menuDecls(game).map((d) => d.page === "cheats" && d.key !== "debug_tools"
       ? { ...d, hideWhen: "debug_tools == 0" } : d);
@@ -2531,8 +2770,8 @@ export default {
     assert.equal(focusedKey(game), "debug_tools", "and the focus on it");
     await show(true);
     const [enable, ...rest] = wantKeys("cheats");
-    assert.deepEqual(drawnKeys(game), ["@back", enable, "inventory", ...rest],
-      "on: the inventory's link and every cheat, without leaving the page");
+    assert.deepEqual(drawnKeys(game), ["@back", enable, "inventory", "debug_progress", "debug_collectibles", ...rest],
+      "on: the inventory's, progress' and collectibles' links and every cheat, without leaving the page");
     await focusOn(game, "free_camera");
     await show(false);
     assert.deepEqual(drawnKeys(game), ["@back", "debug_tools"], "off again");
@@ -2540,6 +2779,72 @@ export default {
     game.ui.nav("back");
     await drawn(game);
     assert.equal(focusedKey(game), "cheats", "Back to the link");
+  },
+
+  "Progress and Collectibles show only while system/debug-progress runs; its page open as it stops says so, and Back leaves": async (game: Game, assert: Assert) => {
+    const progress = game.addMod("../debug-progress");
+    assert.equal(progress.id, PROGRESS);
+    await started(game, menuDecls(game));
+    game.menu.setRow("debug_tools", { value: 1 });
+    await showTabOf(game, "debug");
+    await openLink(game, "cheats");
+    assert.ok(game.ui.query({ focusKey: "debug_progress" }) && game.ui.query({ focusKey: "debug_collectibles" }), "running: both links");
+    await openLink(game, "debug_progress");
+    const NOTE = /not running now/;
+    assert.ok(!shows(game, NOTE), "running: its slot, no note");
+    progress.stop();
+    await drawn(game);
+    assert.ok(shows(game, NOTE), "stopped: the page says so");
+    assert.ok(shows(game, "Progress"), "the page's title: the menu's own");
+    game.ui.nav("back");
+    await drawn(game);
+    assert.equal(focusedKey(game), "debug_tools", "Back left the page, to the Cheats' (its link gone)");
+    assert.ok(!game.ui.query({ focusKey: "debug_progress" }) && !game.ui.query({ focusKey: "debug_collectibles" }),
+      "stopped: both links gone");
+  },
+
+  "search: a link to a mod's page is found while the mod runs, and no more once it stopped as the results show": async (
+    game: Game, assert: Assert) => {
+    const progress = game.addMod("../debug-progress");
+    await started(game, menuDecls(game));
+    game.menu.setRow("debug_tools", { value: 1 });
+    await drawn(game);
+    const results = () => drawnKeys(game).filter((k) => k.startsWith("@result:")).map((k) => k.slice(8));
+    game.ui.change(input(game, "@search"), "collectibles");
+    await game.frames(300);
+    await drawn(game);
+    assert.ok(results().includes("debug_collectibles"), `running: its link: ${results()}`);
+    progress.stop();
+    await game.frames(300);
+    await drawn(game);
+    assert.ok(!results().includes("debug_collectibles"), `stopped, the same words: ${results()}`);
+  },
+
+  "a mod's slot page is told to be on screen while it is, and not while the menu is shut or another page is up": async (game: Game, assert: Assert) => {
+    game.addMod("../debug-progress");
+    const heard: (string | null)[] = [];
+    game.fakeMod("test/hears").on("system/menu:slotShown", (data) => heard.push((data as { slot: string | null }).slot));
+    await started(game, menuDecls(game));
+    game.menu.setRow("debug_tools", { value: 1 });
+    heard.length = 0;
+    await showTabOf(game, "debug");
+    await openLink(game, "cheats");
+    assert.deepEqual(heard, [], "the link to it drawn, not the page");
+    await openLink(game, "debug_progress");
+    assert.deepEqual(heard.slice(-1), ["debug_progress"]);
+    game.menu.open(false);
+    await drawn(game);
+    assert.deepEqual(heard.slice(-1), [null], "the menu shut over it");
+    game.menu.open(true);
+    await drawn(game);
+    assert.deepEqual(heard.slice(-1), ["debug_progress"], "and open again at it");
+    game.ui.nav("back");
+    await drawn(game);
+    assert.deepEqual(heard.slice(-1), [null], "Back to the Cheats");
+    await openLink(game, "debug_collectibles");
+    assert.deepEqual(heard.slice(-1), ["debug_collectibles"]);
+    await showTabOf(game, "display");
+    assert.deepEqual(heard.slice(-1), [null], "another tab");
   },
 
   "Menu theme lists Classic last; its saved values keep their meaning": async (game: Game, assert: Assert) => {
@@ -2919,6 +3224,56 @@ export default {
     assert.ok(drawnKeys(game).includes("bind_a:more"), "Back: the Bindings page");
   },
 
+  "the Bindings page: each ocarina note row names its N64 button's disc in its label's brackets, the others none": async (
+    game: Game, assert: Assert) => {
+    const keys = ["bind_a", "bind_note_l", "bind_note_r", "bind_note_a", "bind_note_y", "bind_note_x"];
+    // (a translation's full-width bracket too, as Japanese and Chinese have it)
+    const labelOf = (key: string) => key === "bind_note_x" ? `${key}（X）` : `${key} (${key.slice(-1).toUpperCase()})`;
+    await started(game, [
+      { page: "", kind: "tab", key: "controls", label: "Controls", opens: "" },
+      ...keys.map((key) => ({ page: "controls_page", section: "bindings", kind: "binding", key, label: labelOf(key),
+        opens: "" })),
+    ]);
+    for (const key of keys)
+      game.menu.setBinding(key, { pad: [0, 1], keys: [0x20, 0] });
+    await showTabOf(game, "controls");
+    await press(game, "controls_page");
+    await reread(game);
+    // (a row's line up to its key's cell: its texts, and its disc as the hint's (a circle of the ink, the A's outline and
+    // its counter, or its arrow's triangle, whose tip says its way))
+    const nodes = page(game);
+    const lineOf = (key: string): string[] => {
+      const at = nodes.findIndex((n) => n.kind === "Text" && String(n.text).startsWith(key));
+      const cell = nodes.findIndex((n, i) => i > at && n.props?.focusKey === key);
+      return nodes.slice(at, cell).flatMap((n) => {
+        if (n.kind === "Text")
+          return [String(n.text)];
+        if (n.kind !== "Canvas")
+          return [];
+        const draws = game.ui.canvas(n);
+        // (a path's points as pairs, as the record keeps them pairs or flat)
+        const pairs = (ps: unknown[]): number[][] => typeof ps[0] === "number"
+          ? ps.flatMap((v, i) => i % 2 ? [] : [[v as number, ps[i + 1] as number]]) : ps as number[][];
+        const paths = draws.filter((d: Node) => d.op === "path").map((d: Node) => pairs(d.points as unknown[]));
+        if (draws[0]?.op !== "circle")
+          return ["no disc"];
+        if (paths.length === 2 && paths[0]!.length === 8 && paths[1]!.length === 3)
+          return ["(A)"];
+        const [x, y] = paths[0]![0]!, c = Number(draws[0].x);
+        return [paths.length !== 1 ? "?" : Math.abs(x! - c) > Math.abs(y! - c) ? (x! > c ? "(right)" : "(left)")
+          : (y! > c ? "(down)" : "(up)")];
+      });
+    };
+    assert.deepEqual(keys.map(lineOf), [
+      ["bind_a (A)"],
+      ["bind_note_l (", "L", " / ", "(A)", ")"],
+      ["bind_note_r (", "R", " / ", "(down)", ")"],
+      ["bind_note_a (", "A", " / ", "(right)", ")"],
+      ["bind_note_y (", "Y", " / ", "(left)", ")"],
+      ["bind_note_x（", "X", " / ", "(up)", "）"],
+    ], "the A for the low D, the C buttons' arrows for the others (L R A Y X), inside the bracket; none for A");
+  },
+
   "the Bindings page: Left and Right go along a control's line, Down to the next control": async (
     game: Game, assert: Assert) => {
     await startedBindings(game, ["bind_a", "bind_b"]);
@@ -2998,6 +3353,55 @@ export default {
     await reread(game);
     assert.equal(shown()[0], "Plain Test: Key 32", "back");
   },
+
+  "the Bindings page with every row and keybind Longshot ships, all tabs drawn: 1,000 nodes under the UI's cap (#4514)": {
+    fake: true, timeout: 20000, run: async (game: Game, assert: Assert) => {
+    // (as the game has it: every system mod's rows, its keybinds that are no row, and a player's mod with more than the
+    //  Mods section draws at once)
+    const shipped = (game.menu.unplacedSettings() as { mod: string; key: string; kind: string }[])
+      .filter((u) => u.kind === "keybind").map((u) => ({ modId: u.mod, action: u.key }));
+    const keys = [...shipped, ...Array.from({ length: 70 }, (_, i) => ({ modId: "local/plain-test", action: `k${i}` }))];
+    game.modsTab.put({ ...FOUND, keybinds: keys.map((k) => ({ ...k, label: k.action, key: "F6", pad: null, setting: true,
+      clashes: [] })) });
+    const decls = menuDecls(game);
+    for (const d of decls.filter((x) => x.kind === "binding"))
+      game.menu.setBinding(d.key, { pad: [0, 1], keys: [0x20, 0] });
+    /** The menu's nodes now, the ones out of sight too (what the UI counts); the most of any frame so far in `most`. */
+    let most = 0;
+    const nodes = (): number => {
+      const count = (n: Node): number => (n.children ?? []).reduce((a: number, c: Node) => a + count(c), 1);
+      const now = game.ui.tree().reduce((a: number, r: Node) => a + (r.surface === "settings" ? count(r.node) : 0), 0);
+      most = Math.max(most, now);
+      return now;
+    };
+    const settled = async (frames = 60) => {
+      for (let f = 0; f < frames; f++) {
+        await game.frames(1);
+        nodes();
+      }
+    };
+    await started(game, decls);
+    await settled(150);
+    const tabs = nodes();
+    await showTabOf(game, "controls");
+    const out = [`tabs ${tabs}`];
+    const act = async (key: string, what: string) => {
+      game.ui.activate(input(game, key));
+      await settled();
+      out.push(`${what} ${nodes()}`);
+    };
+    await act("controls_page", "Bindings");
+    assert.equal(drawnKeys(game).filter((k) => k.startsWith("@mod:") && k.endsWith(":more")).length, 32, "a whole part of keybinds");
+    await act("@mod_bindings:next", "its next part");
+    await act("bind_a:more", "a binding's page");
+    await act("@back", "back on Bindings");
+    await act("@back", "back on Controls");
+    log.info(`nodes: ${out.join(", ")}; the most in a frame ${most}`);
+    // (past the UI's cap, 4,000 (game/crates/ui/src/caps.rs NODES), the commit is refused, and three refusals stop the
+    //  menu. 1,000 are kept for rows this fake PC has not, a mod's rows on the tabs, a search's results: a menu grown
+    //  past this keeps fewer tabs drawn out of sight, or has a higher cap, before a player's stops)
+    assert.ok(most <= 3000, `the menu's nodes, at most 3000 of the UI's 4000: ${most} (${out.join(", ")})`);
+  } },
 
   "the Bindings page's Mods section says the game's own keybind of a mod in the menu's language": async (game: Game,
     assert: Assert) => {
@@ -3736,11 +4140,11 @@ export default {
     assert.equal(key().value, "RShift", "Delete on it: its default again");
   },
 
-  "the Upscaler row lists the engines, Off first and no native AA, however many upscalers are declared":
+  "the Upscaler row lists the engines, Off first, however many upscalers are declared":
   async (game: Game, assert: Assert) => {
-    // (the graphics mod's list, then one more: an upscaler added after must not turn the row back into the plain list)
-    const choices = ["Game's own", "NVIDIA DLSS", "NVIDIA DLAA", "AMD FSR 3.1", "AMD FSR 4", "AMD FSR 4 Native AA",
-      "Off (no upscaling)", "Intel XeSS", "Intel XeSS Native AA", "Snapdragon GSR 2"];
+    // (the graphics mod's dense 8-engine list, then one more: an upscaler added after keeps Off first)
+    const choices = ["Game's own", "NVIDIA DLSS", "AMD FSR 3.1", "AMD FSR 4",
+      "Intel XeSS", "Snapdragon GSR 2", "MAKO Scaler", "Off (no upscaling)"];
     for (const list of [choices, [...choices, "One more"]]) {
       await started(game, [
         { page: "", kind: "tab", key: "graphics", label: "Graphics", opens: "" },
@@ -3750,7 +4154,7 @@ export default {
       await showTabOf(game, "graphics");
       const options = input(game, "dlss").props.options as string[];
       assert.deepEqual(options, ["Off (no upscaling)", "Game's own", "NVIDIA DLSS", "AMD FSR 3.1", "AMD FSR 4",
-        "Intel XeSS", "Snapdragon GSR 2", ...list.slice(10)], `${list.length} upscalers declared`);
+        "Intel XeSS", "Snapdragon GSR 2", "MAKO Scaler", ...list.slice(8)], `${list.length} upscalers declared`);
     }
   },
 
@@ -3758,9 +4162,9 @@ export default {
     const choices = ["33%", "42%", "50%", "58%", "67%", "75%", "83%", "92%", "100%"];
     const dlssDecl = {
       page: "graphics", kind: "choice", key: "dlss", label: "Upscaler", opens: "",
-      lo: 0, hi: 8, step: 1, default: 0,
-      choices: ["Game's own", "NVIDIA DLSS", "NVIDIA DLAA", "AMD FSR 3.1", "AMD FSR 4", "AMD FSR 4 Native AA",
-        "Off (no upscaling)", "Intel XeSS", "Intel XeSS Native AA"],
+      lo: 0, hi: 7, step: 1, default: 0,
+      choices: ["Game's own", "NVIDIA DLSS", "AMD FSR 3.1", "AMD FSR 4",
+        "Intel XeSS", "Snapdragon GSR 2", "MAKO Scaler", "Off (no upscaling)"],
       notPickable: [],
     } as any;
     const resDecl = {
@@ -3768,9 +4172,8 @@ export default {
       lo: 4, hi: 12, step: 1, default: 8, choices, notPickable: [],
     } as any;
 
-    // Effective renderer scale in percent matching C++ effective_resolution_scale() / temporal_full_scale():
     const effectivePercent = (upscaler: number, res: number): number =>
-      isFullScaleUpscaler(upscaler) ? 100 : percentOfTwelfth(snapRenderResolution(upscaler, res));
+      percentOfTwelfth(snapRenderResolution(upscaler, res));
 
     const cases: {
       name: string;
@@ -3803,32 +4206,14 @@ export default {
         wantPercents: [33, 50, 58, 67, 75, 83, 92, 100],
       },
       {
-        name: "NVIDIA DLAA",
-        upscaler: UPSCALER.DLAA,
-        wantLabels: ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "100% (DLAA)"],
-        wantPercents: [33, 50, 58, 67, 75, 83, 92, 100],
-      },
-      {
         name: "AMD FSR 4",
         upscaler: UPSCALER.FSR4,
         wantLabels: ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "100% (FSR 4 Native AA)"],
         wantPercents: [33, 50, 58, 67, 75, 83, 92, 100],
       },
       {
-        name: "AMD FSR 4 Native AA",
-        upscaler: UPSCALER.FSR4_AA,
-        wantLabels: ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "100% (FSR 4 Native AA)"],
-        wantPercents: [33, 50, 58, 67, 75, 83, 92, 100],
-      },
-      {
         name: "Intel XeSS",
         upscaler: UPSCALER.XESS,
-        wantLabels: ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "100% (XeSS Native AA)"],
-        wantPercents: [33, 50, 58, 67, 75, 83, 92, 100],
-      },
-      {
-        name: "Intel XeSS Native AA",
-        upscaler: UPSCALER.XESS_AA,
         wantLabels: ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "100% (XeSS Native AA)"],
         wantPercents: [33, 50, 58, 67, 75, 83, 92, 100],
       },
@@ -3871,15 +4256,13 @@ export default {
       assert.deepEqual(built.choices.map((x) => x.label), c.wantLabels, `${c.name}: displayed labels`);
       assert.deepEqual(built.choices.map((x) => x.percent), c.wantPercents, `${c.name}: strictly ascending percents`);
       for (const ch of built.choices) {
-        const nextUpscaler = ch.upscaler ?? c.upscaler;
-        const nextRes = ch.resolution ?? 8;
         assert.notEqual(ch.resolution, 0, `${c.name}: never offers Auto (0)`);
         assert.notEqual(ch.resolution, 5, `${c.name}: never offers unsupported fixed 42% (5/12)`);
-        assert.equal(effectivePercent(nextUpscaler, nextRes), ch.percent,
+        assert.equal(effectivePercent(c.upscaler, ch.resolution), ch.percent,
           `${c.name} -> ${ch.label}: resulting renderer scale matches displayed choice`);
       }
-      if (isFullScaleUpscaler(c.upscaler))
-        assert.equal(built.index, built.choices.length - 1, `${c.name}: Native mode selects Native choice`);
+      assert.equal(resolutionChoices(resDecl, c.upscaler, 12).index, built.choices.length - 1,
+        `${c.name}: 100% (twelfth 12) selects last choice`);
     }
 
     // Real graphics mod declarations: Dynamic res. min. and Render resolution options are strictly ascending (no shownOrder).
@@ -3906,26 +4289,18 @@ export default {
     assert.equal(resolutionChoices(resDecl, UPSCALER.GAME, 10).index, 3, "Game's own keeps saved 83% (10) at index 3");
     assert.equal(resolutionChoices(resDecl, UPSCALER.GAME, 11).index, 4, "Game's own snaps saved 92% (11) to 100% (index 4)");
     assert.equal(resolutionChoices(resDecl, UPSCALER.GAME, 7).index, 0, "Game's own snaps saved 58% (7) to 50% (index 0, matching main)");
-    assert.equal(resolutionChoices(resDecl, UPSCALER.DLSS, 12).index, 6, "DLSS snaps saved 100% (12) to 92% (index 6)");
+    assert.equal(resolutionChoices(resDecl, UPSCALER.DLSS, 12).index, 7, "DLSS selects 100% (12) as Native AA (index 7)");
     assert.deepEqual(valuesOf(resDecl, 64, 6, UPSCALER.GAME), [6, 8, 9, 10, 12], "valuesOf(GAME) returns supported fixed stops");
     assert.deepEqual(valuesOf(resDecl, 64, 6, UPSCALER.FSR3), [4, 6, 7, 8, 9, 10, 11, 12], "valuesOf(FSR3) returns supported stops");
 
     // Host/renderer-supplied labels passed into resolutionChoices are preserved (e.g. DLSS mode names).
-    const namedLabels = ["Ultra Performance (33%)", "Performance (50%)", "Balanced (58%)", "Quality (67%)", "75%", "83%", "92%"];
-    const withNamed = resolutionChoices({ ...resDecl, choices: [] }, UPSCALER.DLSS, 8, (s) => s, namedLabels);
-    assert.deepEqual(withNamed.choices.map((x) => x.label), [...namedLabels, "100% (DLAA)"],
-      "resolutionChoices preserves renderer-supplied stop labels");
+    const namedLabels = ["Ultra Performance (33%)", "Performance (50%)", "Balanced (58%)", "Quality (67%)", "75%", "83%", "92%", "100%"];
+    const withNamed = resolutionChoices({ ...resDecl, choices: [] }, UPSCALER.DLSS, 8, namedLabels);
+    assert.deepEqual(withNamed.choices.map((x) => x.label), [...namedLabels.slice(0, 7), "100% (DLAA)"],
+      "resolutionChoices preserves renderer-supplied stop labels and appends DLAA to 100%");
 
-    // Gating Native AA entry/exit when Upscaler (`dlss`) is locked or fixed.
-    const lockedDlss = resolutionChoices(resDecl, UPSCALER.DLSS, 8, (s) => s, undefined, false);
-    assert.deepEqual(lockedDlss.choices.map((x) => x.label), ["33%", "50%", "58%", "67%", "75%", "83%", "92%"],
-      "locked dlss omits Native (DLAA) on DLSS");
-    const lockedDlaa = resolutionChoices(resDecl, UPSCALER.DLAA, 8, (s) => s, undefined, false);
-    assert.deepEqual(lockedDlaa.choices.map((x) => x.label), ["100% (DLAA)"],
-      "locked dlss keeps only Native (DLAA) on DLAA");
-
-    // Live UI wiring: switching Upscaler updates displayed Render resolution stops and Native/DLAA actions.
-    // (game.menu.setRow / game.menu.asked use 0-based choice indices: index 4 = 67% (8/12), index 2 = 50% (6/12), index 0 = 33% (4/12))
+    // Live UI wiring: switching Upscaler updates displayed Render resolution stops; 100% (DLAA) simply sets resolution=12.
+    // (game.menu.setRow / game.menu.asked use 0-based choice indices: index 4 = 67% (8/12), index 2 = 50% (6/12), index 8 = 100% (12/12))
     await started(game, [dlssDecl, resDecl]);
     await showTabOf(game, "graphics");
     game.menu.setRow("dlss", { value: UPSCALER.GAME });
@@ -3956,18 +4331,18 @@ export default {
     game.menu.setRow("resolution", { value: 4 });
     await drawn(game);
 
-    // Switch to DLSS: shows 33%..92% + Native (DLAA), selecting Native sets dlss=DLAA without overwriting resolution.
+    // Switch to DLSS: shows 33%..100% (DLAA), selecting 100% (DLAA) simply sets resolution to choice index 8 (twelfth 12).
     game.menu.setRow("dlss", { value: UPSCALER.DLSS });
     await reread(game);
     const dlssRes = input(game, "resolution");
     assert.deepEqual(dlssRes.props.options, ["33%", "50%", "58%", "67%", "75%", "83%", "92%", "100% (DLAA)"],
-      "DLSS rendered stops include Native (DLAA)");
+      "DLSS rendered stops include 100% (DLAA)");
     assert.equal(dlssRes.value, 3, "67% is index 3 under DLSS");
     const askedBeforeNative = (game.menu.asked as string[]).length;
     game.ui.change(dlssRes, 7);
     await reread(game);
-    assert.deepEqual((game.menu.asked as string[]).slice(askedBeforeNative), [`set dlss ${UPSCALER.DLAA}`],
-      "picking Native (DLAA) switches dlss to DLAA and preserves saved resolution");
+    assert.deepEqual((game.menu.asked as string[]).slice(askedBeforeNative), ["set resolution 8"],
+      "picking 100% (DLAA) sets resolution=8 (twelfth 12) without mutating dlss");
 
     // Reset on Render resolution resets to fixed 67% (choice index 4 -> twelfth 8), never 0 (Auto / DRS On).
     assert.equal(FIXED_RESOLUTION_DEFAULT, 8, "FIXED_RESOLUTION_DEFAULT is 8/12 (67%)");
@@ -3979,30 +4354,6 @@ export default {
     await reread(game);
     assert.deepEqual((game.menu.asked as string[]).slice(askedBeforeReset), ["set resolution 4"],
       "Reset sets fixed default 67% (choice index 4), never Auto");
-
-    // When on DLAA, picking 50% sets resolution=2 (6/12) first and switches dlss back to DLSS.
-    game.menu.setRow("dlss", { value: UPSCALER.DLAA });
-    await reread(game);
-    const dlaaRes = input(game, "resolution");
-    assert.equal(dlaaRes.value, 7, "DLAA selects Native (DLAA)");
-    const askedBeforeStep = (game.menu.asked as string[]).length;
-    game.ui.change(dlaaRes, 1);
-    await reread(game);
-    assert.deepEqual((game.menu.asked as string[]).slice(askedBeforeStep), [
-      "set resolution 2",
-      `set dlss ${UPSCALER.DLSS}`,
-    ], "leaving DLAA for 50% sets resolution=2 (6/12) then dlss=DLSS");
-
-    // When dlss is locked on DLSS, Native (DLAA) is omitted; on DLAA, ResolutionRow is disabled and reset is a no-op.
-    game.menu.setRow("dlss", { value: UPSCALER.DLSS, locked: "Locked upscaler." });
-    await reread(game);
-    assert.deepEqual(input(game, "resolution").props.options, ["33%", "50%", "58%", "67%", "75%", "83%", "92%"],
-      "locked dlss hides Native (DLAA) in UI");
-    game.menu.setRow("dlss", { value: UPSCALER.DLAA, locked: "Locked upscaler." });
-    await reread(game);
-    const lockedDlaaInput = input(game, "resolution");
-    assert.deepEqual(lockedDlaaInput.props.options, ["100% (DLAA)"], "locked DLAA shows only Native (DLAA)");
-    assert.equal(lockedDlaaInput.props.disabled, true, "locked DLAA disables Render resolution row");
 
     // Renderer/declaration-supplied stop labels flow through textsOf(d, stops) into ResolutionRow, and empty choices hit host.texts.
     const customChoices = ["Ultra Performance (33%)", "42%", "Performance (50%)", "Balanced (58%)",
@@ -4016,39 +4367,39 @@ export default {
       "100% (DLAA)",
     ], "ResolutionRow preserves declaration/host labels via textsOf");
     const textReadsBefore = game.menu.reads.texts;
-    textsOf({ ...resDecl, choices: [] }, [4, 6, 7, 8, 9, 10, 11]);
+    textsOf({ ...resDecl, choices: [] }, [4, 6, 7, 8, 9, 10, 11, 12]);
     assert.ok(game.menu.reads.texts > textReadsBefore, "textsOf calls host.texts when choices are empty");
 
-    // The Upscaler row lists the engines alone; DLAA shows NVIDIA DLSS (its 100% is on Render resolution).
+    // The Upscaler row lists Off first, then the dense engines 0..=6.
     game.menu.declare([dlssDecl, resDecl]);
-    game.menu.setRow("dlss", { value: UPSCALER.DLAA, locked: "" });
+    game.menu.setRow("dlss", { value: UPSCALER.DLSS, locked: "" });
     await drawn(game);
     const ups = input(game, "dlss");
     assert.deepEqual(ups.props.options, ["Off (no upscaling)", "Game's own", "NVIDIA DLSS", "AMD FSR 3.1", "AMD FSR 4",
-      "Intel XeSS"], "the Upscaler row lists Off, then the engines alone");
-    assert.equal(ups.value, 2, "DLAA shows NVIDIA DLSS");
+      "Intel XeSS", "Snapdragon GSR 2", "MAKO Scaler"], "the Upscaler row lists Off first, then the engines");
+    assert.equal(ups.value, 2, "NVIDIA DLSS is at index 2");
     const askedBeforeEngine = (game.menu.asked as string[]).length;
     game.ui.change(ups, 2);
     await reread(game);
-    assert.deepEqual((game.menu.asked as string[]).slice(askedBeforeEngine), [], "choosing DLSS again keeps DLAA");
+    assert.deepEqual((game.menu.asked as string[]).slice(askedBeforeEngine), [], "choosing DLSS again is a no-op");
     game.ui.change(input(game, "dlss"), 4);
     await reread(game);
     assert.deepEqual((game.menu.asked as string[]).slice(askedBeforeEngine), [`set dlss ${UPSCALER.FSR4}`],
-      "another engine is set as it is, scaled");
-    // (the fake game's declarations take no notPickable: the list's rule on its own)
-    const noNvidia = { ...dlssDecl, notPickable: [1, 2, 4, 5] };
-    assert.deepEqual(upscalerEngines(noNvidia, UPSCALER.GAME), [6, 0, 3, 7], "engines that do not run here are left out");
-    assert.deepEqual(upscalerEngines(noNvidia, UPSCALER.DLAA), [6, 0, 1, 3, 7], "the engine chosen stays listed");
-    assert.deepEqual(upscalerEngines({ ...dlssDecl, notPickable: [1] }, UPSCALER.GAME), [6, 0, 1, 3, 4, 7],
-      "an engine whose native AA alone runs here is listed");
-    // The engine chosen that cannot run here (Auto picks by the card; NVIDIA's runtime may refuse it) says so.
+      "another engine is set directly");
+    // (check the list's rule independently of the fake renderer)
+    const noNvidiaOrFsr4 = { ...dlssDecl, notPickable: [UPSCALER.DLSS, UPSCALER.FSR4] };
+    assert.deepEqual(upscalerEngines(noNvidiaOrFsr4, UPSCALER.GAME),
+      [UPSCALER.OFF, UPSCALER.GAME, UPSCALER.FSR3, UPSCALER.XESS, UPSCALER.SGSR2, UPSCALER.MAKO],
+      "engines that do not run here are left out");
+    assert.deepEqual(upscalerEngines(noNvidiaOrFsr4, UPSCALER.DLSS),
+      [UPSCALER.OFF, UPSCALER.GAME, UPSCALER.DLSS, UPSCALER.FSR3, UPSCALER.XESS, UPSCALER.SGSR2, UPSCALER.MAKO],
+      "the engine chosen stays listed");
+    // The engine chosen that cannot run here says so.
     const say = (english: string, vars: readonly string[]) => english.replace("%s", vars[0] ?? "");
     const names = ["Game's own", "NVIDIA DLSS"];
-    assert.deepEqual(upscalerLabels({ ...dlssDecl, notPickable: [1, 2] }, [0, 1], names, say),
+    assert.deepEqual(upscalerLabels({ ...dlssDecl, notPickable: [UPSCALER.DLSS] }, [0, 1], names, say),
       ["Game's own", "NVIDIA DLSS (not available)"], "DLSS chosen and not running here");
-    assert.deepEqual(upscalerLabels({ ...dlssDecl, notPickable: [2] }, [0, 1], names, say), names, "DLSS runs: its name");
-    assert.deepEqual(upscalerLabels({ ...dlssDecl, notPickable: [1] }, [0, 1], names, say), names,
-      "its native AA runs: its name");
+    assert.deepEqual(upscalerLabels({ ...dlssDecl, notPickable: [] }, [0, 1], names, say), names, "DLSS runs: its name");
 
     // Regression: even when d.default is 4 (33% / mod.toml manifest index), resetting under Game's own and DLSS selects 8 (67%, index 4).
     game.menu.declare([dlssDecl, { ...resDecl, default: 4 }]);
@@ -4061,6 +4412,107 @@ export default {
       await reread(game);
       assert.deepEqual((game.menu.asked as string[]).slice(before), ["set resolution 4"],
         `${label}: reset selects 8 (67%, index 4), not 4 (33%)`);
+    }
+  },
+
+  "Dynamic res. min. filters unsupported stops per upscaler while preserving saved floor": async (game: Game, assert: Assert) => {
+    const dlssDecl = {
+      page: "graphics", kind: "choice", key: "dlss", label: "Upscaler", opens: "",
+      lo: 0, hi: 7, step: 1, default: 0,
+      choices: ["Game's own", "NVIDIA DLSS", "AMD FSR 3.1", "AMD FSR 4",
+        "Intel XeSS", "Snapdragon GSR 2", "MAKO Scaler", "Off (no upscaling)"],
+      notPickable: [],
+    } as any;
+    const drsMinDecl = {
+      page: "graphics", kind: "choice", key: "drs_min_scale", label: "Dynamic res. min.", opens: "",
+      lo: 0, hi: 5, step: 1, default: 2,
+      choices: ["33%", "42%", "50% (default)", "58%", "67%", "75%"],
+      notPickable: [],
+    } as any;
+
+    await started(game, [dlssDecl, drsMinDecl]);
+    await showTabOf(game, "graphics");
+
+    // FSR 4: all 6 stops pickable; saved 42% (opt 1) highlights index 1.
+    game.menu.setRow("dlss", { value: UPSCALER.FSR4 });
+    game.menu.setRow("drs_min_scale", { value: 1 });
+    await reread(game);
+    assert.deepEqual(input(game, "drs_min_scale").props.options,
+      ["33%", "42%", "50% (default)", "58%", "67%", "75%"], "FSR 4 offers all 6 stops");
+    assert.equal(input(game, "drs_min_scale").value, 1, "FSR 4 highlights saved 42% (index 1)");
+
+    // Switch to DLSS: omits 42%, highlights effective 50% (index 1) without mutating saved value.
+    const askedBeforeSwitch = (game.menu.asked as string[]).length;
+    game.menu.setRow("dlss", { value: UPSCALER.DLSS });
+    await reread(game);
+    const dlssDrs = input(game, "drs_min_scale");
+    assert.deepEqual(dlssDrs.props.options,
+      ["33%", "50% (default)", "58%", "67%", "75%"], "DLSS excludes unsupported 42%");
+    assert.equal(dlssDrs.value, 1, "DLSS highlights effective 50% (index 1) for saved 42%");
+    assert.deepEqual(
+      (game.menu.asked as string[]).slice(askedBeforeSwitch).filter((a) => a.startsWith("set drs_min_scale ")),
+      [],
+      "switching to DLSS does not overwrite saved 42%",
+    );
+
+    // Switch to Game's own: omits 33% and 42%, highlights effective 50% (index 0) without mutating saved value.
+    game.menu.setRow("dlss", { value: UPSCALER.GAME });
+    await reread(game);
+    const gameDrs = input(game, "drs_min_scale");
+    assert.deepEqual(gameDrs.props.options,
+      ["50% (default)", "58%", "67%", "75%"], "Game's own excludes unsupported 33% and 42%");
+    assert.equal(gameDrs.value, 0, "Game's own highlights effective 50% (index 0) for saved 42%");
+    assert.deepEqual(
+      (game.menu.asked as string[]).slice(askedBeforeSwitch).filter((a) => a.startsWith("set drs_min_scale ")),
+      [],
+      "switching to Game's own does not overwrite saved 42%",
+    );
+
+    // Switch back to FSR 4: saved 42% returns automatically.
+    game.menu.setRow("dlss", { value: UPSCALER.FSR4 });
+    await reread(game);
+    assert.equal(input(game, "drs_min_scale").value, 1, "saved 42% returns on FSR 4");
+
+    // Picking a stop on DLSS sends the real underlying option index (index 2 -> option 3 = 58%) and Reset sends 2 (50%).
+    game.menu.setRow("dlss", { value: UPSCALER.DLSS });
+    await reread(game);
+    const askedBeforePick = (game.menu.asked as string[]).length;
+    game.ui.change(input(game, "drs_min_scale"), 2);
+    await reread(game);
+    assert.deepEqual((game.menu.asked as string[]).slice(askedBeforePick), ["set drs_min_scale 3"],
+      "picking index 2 on DLSS sets underlying option 3 (58%)");
+    const askedBeforeReset = (game.menu.asked as string[]).length;
+    game.ui.reset(input(game, "drs_min_scale"));
+    await reread(game);
+    assert.deepEqual((game.menu.asked as string[]).slice(askedBeforeReset), ["set drs_min_scale 2"],
+      "Reset on DLSS sets option 2 (50% default)");
+
+    // Strictly ascending numerical resolution order for Dynamic res. min. across EVERY upscaler.
+    for (const [name, upscaler, wantPercents] of [
+      ["Game's own", UPSCALER.GAME, [50, 58, 67, 75]],
+      ["DLSS", UPSCALER.DLSS, [33, 50, 58, 67, 75]],
+      ["FSR 3.1", UPSCALER.FSR3, [33, 42, 50, 58, 67, 75]],
+      ["FSR 4", UPSCALER.FSR4, [33, 42, 50, 58, 67, 75]],
+      ["XeSS", UPSCALER.XESS, [33, 42, 50, 58, 67, 75]],
+      ["GSR 2", UPSCALER.SGSR2, [33, 42, 50, 58, 67, 75]],
+      ["MAKO", UPSCALER.MAKO, [33, 42, 50, 58, 67, 75]],
+      ["Off", UPSCALER.OFF, [33, 42, 50, 58, 67, 75]],
+    ] as const) {
+      const built = drsMinChoices(drsMinDecl, upscaler, 2);
+      const percents = built.options.map((label) => Number.parseInt(label, 10));
+      assert.deepEqual(percents, wantPercents, `${name}: filtered Dynamic res. min. percents`);
+      for (let i = 1; i < percents.length; i++) {
+        assert.ok(
+          percents[i]! > percents[i - 1]!,
+          `${name}: Dynamic res. min. choices must be strictly ascending: ${built.options.join(", ")}`,
+        );
+      }
+      for (let i = 1; i < built.values.length; i++) {
+        assert.ok(
+          built.values[i]! > built.values[i - 1]!,
+          `${name}: Dynamic res. min. option indices must be strictly ascending: ${built.values.join(", ")}`,
+        );
+      }
     }
   },
 };

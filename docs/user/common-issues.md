@@ -74,21 +74,35 @@ A false alarm on unsigned programs: Longshot isn't code-signed yet.
 
 ### The game opens and closes, shows a black screen, or the log says "device lost"
 
-1. **Update your graphics driver.** On Linux, update Mesa or the NVIDIA driver.
-2. **Check your graphics card.** Longshot needs **Vulkan 1.3**; see [the requirements](requirements.md). A
+1. **Restart the PC** (Restart, not Shut down: Windows can keep part of its state through a shutdown). After a crash, for
+   example when the PC hibernated with the game open, the graphics driver can keep failing every time you load a save
+   until you restart. This is known on Windows with AMD integrated graphics (Radeon 780M, Z1 Extreme): handhelds such as the
+   ROG Ally, Legion Go and GPD's, and some laptops.
+2. **Update your graphics driver.** On Linux, update Mesa or the NVIDIA driver.
+3. **Check your graphics card.** Longshot needs **Vulkan 1.3**; see [the requirements](requirements.md). A
    driver update can't add it to an older card that doesn't have it.
-3. **AMD cards** have known crashes. To try the other drawing path, add the line `RX_VK_MESH_SHADERS=compute` to your
-   profile's [`longshot_env.txt`](advanced.md#switches-longshot_envtxt) (usually a little slower; delete the line to
-   undo it).
-4. **Frame generation at 3x or more** can be more than a card takes. When the game crashes or is stopped before you
+4. **AMD cards** have known crashes. To try the other drawing path, add the line `RX_VK_MESH_SHADERS=compute` to your
+   profile's [`longshot_env.txt`](advanced.md#switches-longshot_envtxt) (usually a little slower, and the shaders are
+   prepared again; delete the line to undo it).
+5. **Frame generation at 3x or more** can be more than a card takes. When the game crashes or is stopped before you
    are in the world, with Frame generation **Fixed** at 3x or more, Longshot turns it off for the next start by itself
    and says so; turn it on again in the menu at a lower multiplier. It leaves Auto and 2x alone, and does nothing when
    you quit or when the PC ran out of memory. To turn it off by hand, open `settings/settings.toml` in your profile's folder, delete the
    `frame_generation` and `frame_generation_multiplier` lines under `["system/graphics"]` and save it.
-5. **Read the end of the log.** **Settings → Troubleshooting → Open logs** in the launcher shows the game's last run;
+6. **Read the end of the log.** **Settings → Troubleshooting → Open logs** in the launcher shows the game's last run;
    its last lines usually say what failed.
 
 [Search crash reports](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=crash) · [Search black-screen reports](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=black+screen)
+
+### The crash window names a mod
+
+- **"The game stopped in the code of the mod"**: turn the mod off in the launcher or look for an update of it, then
+  build the game again: a mod's code stays in the game until the next build. If the mod is up to date, report it with
+  the log, since Longshot may have built the mod's code wrong.
+- **"replaces functions of the game in a way Longshot doesn't support"**: the mod can't work here yet, and the game was
+  stopped before it opened your save. Turn the mod off and build the game again.
+
+[Search mod reports](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=mod)
 
 ### Windows, Intel: the game closes in the first scene
 
@@ -205,6 +219,31 @@ SDR: ..."), and `longshot_log.txt` has the same in its `vk: HDR:` line.
 [Search HDR reports](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=hdr)
 
 ## In game: performance and freezes
+
+### "Longshot could not read part of your game file", or a black, white or loading screen that never ends
+
+The game reads its files from your `.nup` while you play. When the drive can't read a part of it, the game can wait for
+good at the place that needs that part, the same place each time. The log has a line starting
+`romfs: the game file could not be read`, with the reason.
+
+1. **Check that the drive that holds the `.nup` is connected.** If it had come loose, reconnect it and start Longshot
+   again.
+2. **If the message comes back, copy the `.nup` to another drive**, then choose the copy in the launcher (**Settings →
+   Game**, **Change** beside **Your original game**). The next **Play** builds the game again from it.
+3. **If the copy fails with the drive connected, the drive may be failing.** Back up your saves and other files from that
+   drive first, then dump the game again onto another one.
+
+When the message gives another reason:
+
+- **Another program has the file locked:** close backup, sync and antivirus programs that may be using it, and start
+  Longshot again.
+- **The drive is not ready:** reconnect the drive that holds the `.nup`, and start Longshot again.
+- **The data there is damaged** (an `.nx` whose contents fail their own check): dump the game again, and build again from
+  the new file.
+- **The system refused the read:** close any program that may be using the file, and start Longshot again. If it comes
+  back, copy the `.nup` to another drive as above.
+
+[Search .nup reports](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=nup) · [Search black-screen reports](https://git.magicbean.dev/MagicBeanDev/Longshot/issues?q=black+screen)
 
 ### It stutters the first time you see something
 

@@ -253,6 +253,8 @@ void hos_pages_mark_given_back(uint64_t a, uint64_t n, int back);   /* (longshot
 int hos_pages_given_back(uint64_t a, uint64_t n);   /* (hos_mem.c) 1: a page of [a, a + n) given back and not mapped again */
 int hos_regions(uint64_t (*out)[2], int cap);   /* the regions: {start, end}, at most cap; how many */
 void hos_mem_init(uint64_t image_end);
+void hos_mem_fit_rt_pool(uint64_t pool);
+uint64_t hos_rt_pool_planned(uint64_t game);
 int hos_output_page_change_begin(uint64_t addr, uint64_t size);
 void hos_output_page_change_end(void);
 void hos_output_boot_region(uint64_t *addr, uint64_t *size);
@@ -298,6 +300,7 @@ int hos_vcore_away(void);
 void hos_vcore_back(void);
 int hos_vcore_held(void);   /* 1 unless the calling guest thread gave its core up (host/game_call.c game_call) */
 int hos_vcore_kicked(void);   /* 1 while another thread asks the calling one for its core (game_call keeps the ask) */
+int hos_vcore_has_waiter(void);   /* 1 while the calling thread holds a core and another waits for one (a wait's spin ends) */
 void hos_vcore_checkpoint(void);
 /* HOS_CHAIN=<path> (hos_chain.c, diagnostic): blocks, wake-ups, sleeps and presents of the guest threads for
    scripts/perf.py chain's critical path. kind: a wait that blocks begins / ends, a signal that can end one, a sleep begins /
@@ -306,7 +309,7 @@ enum { HOS_CHAIN_WAIT = 1, HOS_CHAIN_WOKE, HOS_CHAIN_SIGNAL, HOS_CHAIN_SLEEP, HO
 extern volatile int hos_chain_on;
 void hos_chain_note(int kind, uint64_t key, uint64_t lr);
 #define HOS_CHAIN(kind, key) do { if (__builtin_expect(hos_chain_on, 0)) hos_chain_note((kind), (key), 0); } while (0)
-void hos_vcore_yield(void);
+int hos_vcore_yield(void);   /* 0: the calling thread held no virtual core to offer */
 int hos_cv_sleep(void *cv, void *srw_lock, unsigned ms);   /* SleepConditionVariableSRW (exclusive) for guest threads */
 void hos_thread_boost(int level);
 void hos_thread_stack(HosThread *t, uint64_t *addr, uint64_t *size);

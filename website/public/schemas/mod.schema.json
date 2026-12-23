@@ -670,6 +670,12 @@
       "pattern": "^(?:(?:[^/\\\\:\\x00-\\x1f\\x7f]{3,}|[^./\\\\:\\x00-\\x1f\\x7f]|[^./\\\\:\\x00-\\x1f\\x7f][^/\\\\:\\x00-\\x1f\\x7f]|\\.[^./\\\\:\\x00-\\x1f\\x7f])/)*(?:[^/\\\\:\\x00-\\x1f\\x7f]{3,}|[^./\\\\:\\x00-\\x1f\\x7f]|[^./\\\\:\\x00-\\x1f\\x7f][^/\\\\:\\x00-\\x1f\\x7f]|\\.[^./\\\\:\\x00-\\x1f\\x7f])$",
       "type": "string"
     },
+    "minNightly": {
+      "description": "The first nightly the mod loads on: 1748 for nightly-1748-0e5fdd4a. Only nightlies are judged by it; for releases, use longshot >= x.y.z in dependencies. Prefer requires when a feature names what the mod needs",
+      "maximum": 4294967295,
+      "minimum": 1,
+      "type": "integer"
+    },
     "multiplayer": {
       "default": "local",
       "description": "Who in a room needs the mod: local (each player's choice), all (everyone, the same version), host (only the host). A mod with state.write, items.grant, content.add, actors.spawn or actors.remove, in either permission list, cannot be local",
@@ -820,6 +826,10 @@
             "description": "Can run its own graphics effects on your GPU"
           },
           {
+            "const": "gfx.coat",
+            "description": "Can cover the game's world with a coat of one colour (snow)"
+          },
+          {
             "const": "gfx.capture",
             "description": "Can save screenshots of the game to your screenshots folder"
           },
@@ -842,6 +852,10 @@
           {
             "const": "gfx.constants",
             "description": "Can change numbers the game's graphics programs read (draw distances)"
+          },
+          {
+            "const": "gfx.particles",
+            "description": "Can hide or change the game's own particle effects (sparks, dust, smoke)"
           },
           {
             "const": "net:*",
@@ -942,6 +956,10 @@
           {
             "const": "actors.sound",
             "description": "Can make the game's characters and objects play their own sounds"
+          },
+          {
+            "const": "progress.host",
+            "description": "(Longshot's own system mods only) Can change your save's story progress, chests and collectibles"
           },
           {
             "description": "net:<scheme>://<host>[:<port>]: talk to one server. Scheme wss or https only (ws: and http: are refused), a lower-case host, no path",
@@ -1074,6 +1092,10 @@
             "description": "Can run its own graphics effects on your GPU"
           },
           {
+            "const": "gfx.coat",
+            "description": "Can cover the game's world with a coat of one colour (snow)"
+          },
+          {
             "const": "gfx.capture",
             "description": "Can save screenshots of the game to your screenshots folder"
           },
@@ -1096,6 +1118,10 @@
           {
             "const": "gfx.constants",
             "description": "Can change numbers the game's graphics programs read (draw distances)"
+          },
+          {
+            "const": "gfx.particles",
+            "description": "Can hide or change the game's own particle effects (sparks, dust, smoke)"
           },
           {
             "const": "net:*",
@@ -1196,6 +1222,10 @@
           {
             "const": "actors.sound",
             "description": "Can make the game's characters and objects play their own sounds"
+          },
+          {
+            "const": "progress.host",
+            "description": "(Longshot's own system mods only) Can change your save's story progress, chests and collectibles"
           },
           {
             "description": "net:<scheme>://<host>[:<port>]: talk to one server. Scheme wss or https only (ws: and http: are refused), a lower-case host, no path",
@@ -1660,6 +1690,8 @@
                             "Backspace",
                             "Tab",
                             "Enter",
+                            "WheelUp",
+                            "WheelDown",
                             "Shift",
                             "Ctrl",
                             "Alt",
@@ -1722,6 +1754,8 @@
                                     "Backspace",
                                     "Tab",
                                     "Enter",
+                                    "WheelUp",
+                                    "WheelDown",
                                     "Shift",
                                     "Ctrl",
                                     "Alt",
@@ -1877,6 +1911,34 @@
                 ]
               }
             }
+          },
+          {
+            "if": {
+              "properties": {
+                "readOnly": {
+                  "const": true
+                }
+              },
+              "required": [
+                "readOnly"
+              ]
+            },
+            "then": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "place"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "presetValues"
+                    ]
+                  }
+                ]
+              }
+            }
           }
         ],
         "properties": {
@@ -1897,12 +1959,9 @@
               "enum": [
                 "",
                 "dlss",
-                "dlaa",
                 "fsr3",
                 "fsr4",
-                "fsr4Aa",
                 "xess",
-                "xessAa",
                 "dlssFg",
                 "builtinFg",
                 "fsr3Fg",
@@ -1969,7 +2028,8 @@
               "outputText",
               "preset",
               "theme",
-              "resolution"
+              "resolution",
+              "upscaler"
             ]
           },
           "commitOnRelease": {
@@ -1993,17 +2053,39 @@
             "pattern": "^[^\\x00-\\x1f\\x7f]*$",
             "type": "string"
           },
+          "developer": {
+            "description": "A developer's or a test's row: a launcher shows it only when the player asks for those rows. Not read by the game's own rows",
+            "type": "boolean"
+          },
           "displayScale": {
             "description": "(slider, number) its value shown times this, with as many decimals as it has (at most 4): 0.1 shows a value kept in tenths, 40, as 4.0; kept and set unscaled",
             "exclusiveMinimum": 0,
             "maximum": 1000000.0,
             "type": "number"
           },
+          "experimental": {
+            "description": "Not yet well tested: a launcher's row carries a badge saying so. Not read by the game's own rows",
+            "type": "boolean"
+          },
           "first": {
             "description": "(Longshot's own area mods only; choice) the first option's value in the file and the snapshot: the value is first plus the index",
             "maximum": 1000,
             "minimum": -1000,
             "type": "integer"
+          },
+          "group": {
+            "description": "The tab a launcher shows its row in, on the mod's settings page (\"World\"); rows keep their order within it. Not read by the game's own rows",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "type": "string"
+          },
+          "heading": {
+            "description": "A small heading inside its tab on a launcher's settings page (\"Doors\"), drawn before the first of a run of rows with it. Not read by the game's own rows",
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "type": "string"
           },
           "headings": {
             "description": "(Longshot's own system mods only; choice) the headings of its options on a picking button's page: each a title and the index of the first option under it, in order",
@@ -2229,12 +2311,9 @@
             "description": "(Longshot's own area mods only) a capability of this PC its row needs to be shown at all",
             "enum": [
               "dlss",
-              "dlaa",
               "fsr3",
               "fsr4",
-              "fsr4Aa",
               "xess",
-              "xessAa",
               "dlssFg",
               "builtinFg",
               "fsr3Fg",
@@ -2431,6 +2510,34 @@
             "description": "Quality presets leave its row alone",
             "type": "boolean"
           },
+          "presetValues": {
+            "additionalProperties": false,
+            "description": "Its value under each option of a preset setting, a suggestion: choosing one of those options fills the row in with its value, and the row stays the player's to change",
+            "properties": {
+              "setting": {
+                "description": "The preset: a choice of the mod's own, by its id, kept where this one is, with no presetValues of its own",
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              "values": {
+                "description": "Each option's label it names, and this setting's value under it",
+                "maxProperties": 1024,
+                "minProperties": 1,
+                "propertyNames": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[^\\x00-\\x1f\\x7f]*$"
+                },
+                "type": "object"
+              }
+            },
+            "required": [
+              "setting",
+              "values"
+            ],
+            "type": "object"
+          },
           "presets": {
             "description": "(Longshot's own area mods only; slider) named values of its scale: the menu lists them with a Custom after them, and shows the slider's field while the value is none of them",
             "items": {
@@ -2455,6 +2562,10 @@
             "maxItems": 1023,
             "minItems": 1,
             "type": "array"
+          },
+          "readOnly": {
+            "description": "The mod writes it and the player only reads it: a launcher shows its value to copy, the Mods tab's row is greyed out, and the player's changes are refused. Not with a place",
+            "type": "boolean"
           },
           "renamedFrom": {
             "anyOf": [

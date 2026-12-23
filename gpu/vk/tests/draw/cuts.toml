@@ -215,6 +215,67 @@ parts = [
   { between = ["    cb.dyn_fast.on = true, cb.dyn_fast.nb = nb", "}\n#undef DYN_CHANGED"] },
 ]
 
+[sun_fns]
+source = "gpu/vk/vk_draw.cpp"
+block = "float sun_bias_slope("
+
+[[sun_fns.mutant]]
+name = "cut-out casters get the sun bias"
+replace = [
+  ["d.cut_out = true;", ";"],
+]
+
+[sun_state_head]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { between = ["    const float sun = sun_bias_slope(", "\n"] },
+  { between = ["    if (!dump_on() && !hud_xf.active && !(pipeline_hooks", "    FINE_N(FC_DYN_FULL, 1);"] },   # (stereo: the HUD transform)
+]
+
+[[sun_state_head.mutant]]
+name = "the fast path ignores the sun decision"
+replace = [
+  ["cb.dyn_fast.sun == sun && ", ""],
+]
+
+[sun_gen_hit]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { block = "[[gnu::noinline]] void dyn_fast_note_gen(" },
+  { block = "inline bool dynamic_state_gen_hit(" },
+]
+
+[[sun_gen_hit.mutant]]
+name = "the generations' fast path ignores the sun decision"
+replace = [
+  ["if (cb.dyn_fast.sun != sun_bias_slope(s, at, p, hooks, pipeline_hooks)) return false;", ""],
+]
+
+[[sun_gen_hit.mutant]]
+name = "the generations' fast path asks for a bias, not its slope"
+replace = [
+  ["cb.dyn_fast.sun != sun_bias_slope(s, at, p, hooks, pipeline_hooks)", "(cb.dyn_fast.sun != 0.0f) != (sun_bias_slope(s, at, p, hooks, pipeline_hooks) != 0.0f)"],
+]
+
+[sun_state_tail]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { between = ["    d.bias[0] = s.poly_offset[1]", "    // (longshot) the mods' depth bias"] },
+  { between = ["    if (sun != 0.0f) d.bias[0]", "    d.cull = "] },
+  { between = [
+    "    if (DYN_CHANGED(bias)) vkCmdSetDepthBias(",
+    "    if (!cb.dyn_valid) vkCmdSetLineWidth",
+  ] },
+  { between = ["    cb.dyn = d;\n    cb.dyn_valid = true;", "\n    cb.dyn_ver++;"] },   # (stereo port: emit_dyn_state's snapshot, then the fast path's)
+  { between = ["    cb.dyn_fast.on = true, cb.dyn_fast.nb = nb", "}\n#undef DYN_CHANGED"] },
+]
+
+[[sun_state_tail.mutant]]
+name = "the sun bias is never set"
+replace = [
+  ["if (sun != 0.0f) d.bias[0]", "if (false) d.bias[0]"],
+]
+
 [mask_retire]
 source = "gpu/vk/vk_draw.cpp"
 between = [
@@ -266,6 +327,30 @@ name = "other work ignored"
 replace = [
   ["always_full || other_work_since_barrier || cmd != last_barrier_cmd ||", "always_full || cmd != last_barrier_cmd ||"],
 ]
+
+[[pb_barriers.mutant]]
+name = "a dispatch after any work taken for one of the game's run"
+replace = [["    if (run) game_dispatch_epoch = work_epoch;", "    game_dispatch_epoch = work_epoch;"]]
+
+[[pb_barriers.mutant]]
+name = "the renderer's own work on a left-out dispatch barrier"
+replace = [["        dispatch_barrier_owed = true, owed_cmd = cmd;\n", ""]]
+
+[[pb_barriers.mutant]]
+name = "a dispatch right after a full barrier past full_barrier's diagnostics"
+replace = [["    if (!wait && work_epoch != last_barrier_epoch && only_game_dispatches(cmd)) {", "    if (!wait && only_game_dispatches(cmd)) {"]]
+
+[[pb_barriers.mutant]]
+name = "a barrier owed to the game's own dispatch"
+replace = [["run(only_game_dispatches(cmd)) { dispatch_barrier_owed = false; }", "run(only_game_dispatches(cmd)) {}"]]
+
+[[pb_barriers.mutant]]
+name = "a barrier owed past the dispatch's way out"
+replace = [["DispatchOwedEnd::~DispatchOwedEnd() { dispatch_barrier_owed = false; }", "DispatchOwedEnd::~DispatchOwedEnd() {}"]]
+
+[[pb_barriers.mutant]]
+name = "a dispatch on another command buffer not waiting"
+replace = [["return cmd == last_barrier_cmd && (work_epoch == last_barrier_epoch", "return (work_epoch == last_barrier_epoch"]]
 
 [[pb_barriers.mutant]]
 name = "another command buffer trusted"
@@ -750,3 +835,37 @@ replace = [["eq_hit == leg_hit && (!serial_hit || leg_hit)", "eq_hit == leg_hit"
 [draw_pass_keeps]
 source = "gpu/vk/vk_draw.cpp"
 block = "bool pass_keeps("
+
+# (RX_VK_PROG_MEMO: compiled answer validation + 64 KiB FastSlotAns + 512x4 ProgMemoTable + ProgFastMru)
+[pm_memo_body]
+source = "gpu/vk/vk_draw.cpp"
+parts = [
+  { between = ["struct MemoAnsKnown {", "TLS_OBJECT(memo_ans_tbl"] },
+  { between = ["struct FastSlotAns {", "TLS_OBJECT(fast_slot_ans_tls"] },
+  { block = "[[gnu::always_inline]] inline FastSlotAns& fast_slot_ans_sync(" },
+  { between = ["struct ProgMemoCompiledAns {", "TLS_OBJECT(pm_compiled_store_tls"] },
+  { between = ["struct ProgMemoEntry {", "TLS_OBJECT(prog_memo_tls"] },
+  { between = ["struct ProgFastMru {", "TLS_OBJECT(prog_fast_mru_tls"] },
+  { block = "[[gnu::noinline, gnu::cold]] uint8_t pm_tex_ans_slow(" },
+  { block = "[[gnu::noinline, gnu::cold]] const ProgMemoCompiled& pm_get_compiled_cold(" },
+  { block = "[[gnu::noinline, gnu::cold]] void pm_slow_gen_pair_cold(" },
+  { block = "[[gnu::noinline, gnu::cold]] const Program* pm_validate_slow_cold(" },
+  { block = "[[gnu::noinline, gnu::cold]] const Program* pm_miss_and_store_cold(" },
+  { block = "[[gnu::noinline, gnu::hot]] const Program* program_for_fast(" },
+]
+
+[vrs_state_struct]
+source = "gpu/vk/vk_draw.cpp"
+block = "struct VrsState {"
+
+[vrs_gameplay_active]
+source = "gpu/vk/vk_draw.cpp"
+block = "bool vrs_gameplay_active_locked("
+
+[vrs_note_upscale]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "static void vrs_note_upscale_pair("}, {block = "static void vrs_note_upscale_dispatch("}]
+
+[vrs_retired_and_memwrite]
+source = "gpu/vk/vk_draw.cpp"
+parts = [{block = "void vrs_collect_retired("}, {block = "bool vrs_frag_writes_memory("}]

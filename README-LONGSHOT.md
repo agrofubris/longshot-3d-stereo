@@ -42,7 +42,7 @@ project.
 ## Stereo 3D (this fork)
 
 > [!NOTE]
-> This is an **unofficial fork** of Longshot 4.2.0 that adds stereo 3D output (see [README.md](README.md)). The Longshot team doesn't make or
+> This is an **unofficial fork** of Longshot 4.3.1 that adds stereo 3D output (see [README.md](README.md)). The Longshot team doesn't make or
 > support it: report stereo problems here, not to Longshot. The launcher and download links below install official
 > Longshot, without stereo. To play this fork, build it from this repository
 > ([developer setup](docs/dev/setup.md)).
@@ -176,7 +176,7 @@ are Longshot's.
     Longshot: Copyright (C) 2026 the Longshot contributors
     Stereo 3D fork: Copyright (C) 2026 agrofubris
 
-This fork is a modified version of Longshot 4.1.0 (December 2026): it adds stereo 3D output and the movie converter,
+This fork is a modified version of Longshot 4.3.1 (December 2026): it adds stereo 3D output and the movie converter,
 under the same license.
 
 It includes code from Eden and suyu, which are under the GPL too. Third-party parts under other licenses that

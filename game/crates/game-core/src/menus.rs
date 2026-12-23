@@ -699,7 +699,8 @@ static MAP_PAGE: AtomicBool = AtomicBool::new(false);
 /// The game's HUD screen, kept as the screens are seen.
 static HUD_SCREEN: AtomicU64 = AtomicU64::new(0);
 
-/// The overlay's page: the Minus menu's panel's (Key Items 10, Threads of Time 0, the Map 3) or the pause menu's.
+/// The overlay's page: the Minus menu's panel's (Key Items 10, Threads of Time 0, the Map 3, 17, 2 or 19) or the pause
+/// menu's.
 const PANEL_PAGE_FIELD: u64 = 0x354;
 
 /// The panel's frame (`MenuOverlay_00`: the pause menu's tab bar and button hints), and when its update last ran.
@@ -1763,6 +1764,31 @@ pub fn pause_page_covered() -> bool {
             && now - s.seen_ns < 100_000_000
             && !matches!(s.vt, layout::PAUSE_BODY_VTABLE | layout::PAUSE_OVERLAY_VTABLE)
     })
+}
+
+/// The manual Save confirmation owns the game's prepared caption until the screen is unloaded.
+/// An autosave in the meantime would replace that caption, including its manual-save marker.
+/// None while the loaded screen directory cannot be read.
+pub(crate) fn manual_save_confirmation() -> Option<bool> {
+    // The directory and screens can be released on another guest thread.
+    let ptr = |base, offset| mem::copy::<u64>(base, offset).filter(|&p| p != 0 && p.is_multiple_of(8));
+    let holder = ptr(crate::locations::Location::saves_screenMgrRef.addr(), 0)?;
+    let manager = ptr(holder, 0)?;
+    let count = layout::SCREEN_MGR_COUNT.copy(manager).filter(|&n| n <= 256)?;
+    if count == 0 {
+        return Some(false);
+    }
+    let screens = ptr(manager, layout::SCREEN_MGR_SCREENS.offset())?;
+    for i in 0..u64::from(count) {
+        let screen = mem::copy::<u64>(screens, 8 * i)?;
+        if screen != 0
+            && mem::copy::<u64>(screen, 0)? == layout::SAVE_CONFIRM_VTABLE
+            && layout::SAVE_CONFIRM_MODE.copy(screen)? == 0
+        {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
 impl Screens {

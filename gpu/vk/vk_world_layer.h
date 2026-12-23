@@ -26,7 +26,8 @@ bool world_layer_any();
 /// The gameplay upscale's picture written (vk_draw.cpp upscale_written, level 0, outside a pass): the list held drawn into it
 /// with the scene the temporal chain took this frame (vk_temporal.h temporal_world_scene). True: it recorded commands
 /// (pipelines, descriptors and the viewport bound are not the caller's any more)
-bool world_layer_run(VkCommandBuffer cmd, Texture* picture);
+/// right_eye (stereo): into the right eye's twin of the picture, with the right eye's camera and its own twin of the scene's depth
+bool world_layer_run(VkCommandBuffer cmd, Texture* picture, bool right_eye = false);
 
 // ---- World roots drawn in the scene (a <World occlude="depth">, vk_ui.cpp): docs/dev/reference/architecture.md, the world
 // layer, rule 7. The thread that presents draws their labels into one atlas (world_layer::Atlas's cells) on the present's command

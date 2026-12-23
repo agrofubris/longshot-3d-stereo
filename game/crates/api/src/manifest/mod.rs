@@ -199,6 +199,9 @@ pub struct ModManifest {
     pub optional_permissions: Vec<ManifestPermission>,
     /// Its dependencies, in order.
     pub dependencies: Vec<Dep>,
+    /// The first nightly it loads on (`"minNightly"`), `None` when not given. It says nothing of a release: that is a
+    /// `longshot` dependency's.
+    pub min_nightly: Option<u32>,
     /// The API features it requires.
     pub requires: Vec<String>,
     /// What it claims: what only one loading mod may hold.
@@ -623,6 +626,13 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
             return bad("dependencies", format!("\"{}\" twice", short(t, 80)));
         }
     }
+    let min_nightly = match root.get("minNightly") {
+        Some(v) => match v.as_u64().and_then(|n| u32::try_from(n).ok()).filter(|n| *n > 0) {
+            Some(n) => Some(n),
+            None => return bad("minNightly", "not a nightly's number (1748 for nightly-1748-0e5fdd4a)"),
+        },
+        None => None,
+    };
     let requires = match root.get("requires") {
         Some(v) => strings("requires", v, feature_ok, "an API feature's name")?,
         None => Vec::new(),
@@ -800,6 +810,56 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
         }) {
             return bad("settings", format!("\"{}\": \"lockedBy\" names no setting of the mod", short(&s.id, 80)));
         }
+        // (a "presetValues" names a choice of the mod's own, and its options by their labels)
+        for s in &settings {
+            let Some(p) = &s.preset_values else { continue };
+            let preset = settings.iter().find(|t| t.id == p.setting).and_then(|t| match &t.kind {
+                setting::SettingType::Choice { options } => Some((t, options)),
+                _ => None,
+            });
+            let Some((preset, options)) = preset else {
+                return bad(
+                    "settings",
+                    format!("\"{}\": \"presetValues\" names no choice of the mod", short(&s.id, 80)),
+                );
+            };
+            // (a preset set by another, or by itself, would change without the player choosing it, and lose what its own
+            // Custom had)
+            if preset.preset_values.is_some() {
+                return bad(
+                    "settings",
+                    format!(
+                        "\"{}\": \"presetValues\" names \"{}\", which has \"presetValues\" of its own: a preset cannot be set by a preset",
+                        short(&s.id, 80),
+                        short(&p.setting, 80)
+                    ),
+                );
+            }
+            if let Some((label, _)) = p.values.iter().find(|(l, _)| !options.contains(l)) {
+                return bad(
+                    "settings",
+                    format!(
+                        "\"{}\": \"presetValues\" names \"{}\", no option of \"{}\"",
+                        short(&s.id, 80),
+                        short(label, 80),
+                        short(&p.setting, 80)
+                    ),
+                );
+            }
+            // (kept for the same place, or another launcher profile or save would have the preset chosen and rows that
+            // are not its own. The options file and a profile's store are both the launcher profile's, yet two files: one
+            // written without the other would do the same)
+            if s.store != preset.store {
+                return bad(
+                    "settings",
+                    format!(
+                        "\"{}\": \"presetValues\" names \"{}\", which is not kept where it is (the same \"scope\" or \"store\")",
+                        short(&s.id, 80),
+                        short(&p.setting, 80)
+                    ),
+                );
+            }
+        }
     }
     let save_flags = match root.get("saveFlags") {
         Some(v) => read_save_flags(v, asks(Permission::Storage))?,
@@ -883,6 +943,7 @@ fn read(root: &serde_json::Map<String, J>, reader: Reader) -> Result<ModManifest
         permissions,
         optional_permissions,
         dependencies,
+        min_nightly,
         requires,
         claims,
         replaces,
@@ -1113,6 +1174,15 @@ mod tests {
         }
     }
 
+    #[test]
+    fn min_nightly_is_a_nightlys_number() {
+        assert_eq!(toml("", "").unwrap().min_nightly, None);
+        assert_eq!(toml("minNightly = 1748", "").unwrap().min_nightly, Some(1748));
+        for bad in ["0", "-1", "1.5", "true", "4294967296", "\"nightly-1748-0e5fdd4a\""] {
+            assert_eq!(toml(&format!("minNightly = {bad}"), "").unwrap_err().field, "minNightly", "{bad}");
+        }
+    }
+
     /// A choice `speed` locked by the toggle `other`, `fields` its own beside them.
     fn speed(fields: &str) -> String {
         format!(
@@ -1197,6 +1267,94 @@ mod tests {
             let e = m(more).unwrap_err();
             assert_eq!(e.field, field, "{more}");
             assert!(e.to_string().contains(says), "{more}: {e}");
+        }
+    }
+
+    /// A row's `presetValues` names a choice of the mod's own, and each of its options by its label: checked with the
+    /// whole manifest, as a `shownIf` is.
+    #[test]
+    fn preset_values_name_a_choice_of_the_mod_and_its_options() {
+        let with = |preset: &str, values: &str| {
+            let text = format!(
+                r#"{{"id": "me/a", "name": "A", "version": "1.0.0", "settings": [{preset},
+                    {{"id": "doors", "type": "toggle", "label": "Doors",
+                     "presetValues": {{"setting": "preset", "values": {values}}}}}]}}"#
+            );
+            parse(text.as_bytes(), Reader::Player)
+        };
+        let choice = r#"{"id": "preset", "type": "choice", "label": "Preset", "options": ["Custom", "Beginner"]}"#;
+        let m = with(choice, r#"{"Beginner": true}"#).unwrap();
+        assert_eq!(m.settings[1].preset_values.as_ref().map(|p| p.setting.as_str()), Some("preset"));
+        let e = with(choice, r#"{"Expert": true}"#).unwrap_err();
+        assert_eq!(e.field, "settings");
+        assert!(e.message.contains("\"Expert\""), "{}", e.message);
+        let toggle = r#"{"id": "preset", "type": "toggle", "label": "Preset"}"#;
+        assert_eq!(with(toggle, r#"{"Beginner": true}"#).unwrap_err().field, "settings", "not a choice");
+        let other = r#"{"id": "other", "type": "choice", "label": "Other", "options": ["Beginner"]}"#;
+        assert_eq!(with(other, r#"{"Beginner": true}"#).unwrap_err().field, "settings", "no such setting");
+    }
+
+    /// A preset and the rows it sets are kept for the same place, or a change of place (another launcher profile,
+    /// another save) would leave the preset chosen and the rows not its own. The options file and a profile's store are
+    /// two files, though both the launcher profile's: one written without the other would do the same.
+    #[test]
+    fn a_preset_and_the_rows_it_sets_are_kept_for_the_same_place() {
+        let with = |preset: &str, row: &str| {
+            let text = format!(
+                r#"{{"id": "me/a", "name": "A", "version": "1.0.0", "settings": [
+                    {{"id": "preset", "type": "choice", "label": "P", "options": ["Custom", "Beginner"], {preset}}},
+                    {{"id": "doors", "type": "toggle", "label": "Doors", {row},
+                     "presetValues": {{"setting": "preset", "values": {{"Beginner": true}}}}}}]}}"#
+            );
+            parse(text.as_bytes(), Reader::Player)
+        };
+        let (options, run) = (r#""store": "options""#, r#""store": "run""#);
+        let (global, profile, save) = (r#""scope": "global""#, r#""scope": "profile""#, r#""scope": "save""#);
+        for place in [options, run, global, profile, save] {
+            assert!(with(place, place).is_ok(), "{place}");
+        }
+        for (preset, row) in [
+            (global, profile),
+            (profile, global),
+            (global, options),
+            (options, save),
+            (save, profile),
+            (run, options),
+            (options, profile),
+            (profile, options),
+        ] {
+            let e = with(preset, row).expect_err(&format!("{preset}, {row}"));
+            assert_eq!(e.field, "settings");
+            assert!(e.message.contains("\"doors\""), "{}", e.message);
+        }
+    }
+
+    /// A preset is no row of another preset, nor of itself: the other would change it, and what it sets, with no word
+    /// from the player, over its own Custom's values.
+    #[test]
+    fn a_preset_has_no_preset_values_of_its_own() {
+        let choice = |id: &str, of: &str| {
+            format!(
+                r#"{{"id": "{id}", "type": "choice", "label": "C", "options": ["Custom", "Beginner"],
+                     "presetValues": {{"setting": "{of}", "values": {{"Beginner": 1}}}}}}"#
+            )
+        };
+        let outer = r#"{"id": "outer", "type": "choice", "label": "O", "options": ["Custom", "Beginner"]}"#;
+        let row = r#"{"id": "doors", "type": "toggle", "label": "D",
+                      "presetValues": {"setting": "inner", "values": {"Beginner": true}}}"#;
+        let with = |settings: &[&str]| {
+            let list = settings.join(", ");
+            parse(
+                format!(r#"{{"id": "me/a", "name": "A", "version": "1.0.0", "settings": [{list}]}}"#).as_bytes(),
+                Reader::Player,
+            )
+        };
+        let (inner, itself) = (choice("inner", "outer"), choice("inner", "inner"));
+        assert!(with(&[outer, &inner]).is_ok(), "a choice a preset sets, itself no preset");
+        for list in [&[outer, &inner, row][..], &[row, &inner, outer], &[&itself]] {
+            let e = with(list).expect_err("nested");
+            assert_eq!(e.field, "settings");
+            assert!(e.message.contains("\"inner\"") && e.message.contains("preset"), "{}", e.message);
         }
     }
 

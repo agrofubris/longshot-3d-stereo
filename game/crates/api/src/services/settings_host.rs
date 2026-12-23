@@ -965,18 +965,25 @@ fn input_code(slot: i64, input: &Json) -> ApiResult<(u16, Option<u16>)> {
             let vk = host_sys::input::key_vk(&name)
                 .and_then(|v| u16::try_from(v).ok())
                 .ok_or_else(|| ApiError::argument(format!("{name:?} is no key's name (a Keybind's: \"F6\", \"A\")")))?;
+            // (the game reads its controls' keys held: the wheel's notches are only pressed, a mod's action's alone)
+            if key_names::press_only(vk) {
+                return Err(ApiError::argument(format!("{name:?}: a control's key is held, and the wheel never is")));
+            }
             Some(vk)
         }
-        // (a gamepad's input by its place's name, as a one-input pad Keybind writes it: "south", "l", "gl")
+        // (a gamepad's input by its place's name, as a one-input pad Keybind writes it: "south", "l", "gl"; an ocarina
+        // note's a way of the right stick too, "rsUp", which the binding then takes only for a note, binds::pad_takes)
         J::String(name) if bind::PAD.contains(&slot) => Some(
-            binds::chord::parse(&name, [0; 4])
+            binds::chord::parse_of(&name, [0; 4], binds::chord::NOTE_INPUTS)
                 .map(|c| c.all)
                 .filter(|m| m.count_ones() == 1)
                 .map(u32::trailing_zeros)
-                .filter(|c| i32::try_from(*c).is_ok_and(|c| c < hb::PAD_N))
+                .filter(|c| i32::try_from(*c).is_ok_and(|c| c < hb::PAD_N || hb::RS_WAYS.contains(&c)))
                 .and_then(|c| u16::try_from(c).ok())
                 .ok_or_else(|| {
-                    ApiError::argument(format!("{name:?} is no gamepad input a control takes (\"south\", \"l\")"))
+                    ApiError::argument(format!(
+                        "{name:?} is no gamepad input a control takes (\"south\", \"l\"; a note's \"rsUp\")"
+                    ))
                 })?,
         ),
         J::Bool(on) if slot == bind::TOGGLE => Some(u16::from(on)),
@@ -1014,10 +1021,16 @@ fn binding_json(r: Option<&MenuRow>, button: i32, face: i32, switch2_pro: bool) 
     let keys = [0, 1].map(|slot| key_text(hb::binding(hb::Set::Key, button, slot)));
     let on = r.map_or(button == hb::SPRINT, |r| r.value == SettingValue::Bool(true));
     let default = r.map_or(button == hb::SPRINT, |r| r.default == SettingValue::Bool(true));
-    // (None first, its code null: a gamepad slot can be left unbound, and one that is shows None, not the first button)
+    // (None first, its code null: a gamepad slot can be left unbound, and one that is shows None, not the first button;
+    // an ocarina note's the right stick's ways last)
     let inputs: Vec<J> = if pad {
         std::iter::once(json!({ "code": null, "name": lit("None") }))
-            .chain((0..hb::PAD_N).map(|c| json!({ "code": c, "name": lit(hb::pad_name(c, face, switch2_pro)) })))
+            .chain(
+                (0..hb::PAD_N)
+                    .chain(hb::RS_WAYS)
+                    .filter(|&c| hb::pad_takes(button, c))
+                    .map(|c| json!({ "code": c, "name": lit(hb::pad_name(c, face, switch2_pro)) })),
+            )
             .collect()
     } else {
         Vec::new()
@@ -1100,9 +1113,9 @@ fn service_state_json_in(
     // (an upscaler's choice this PC does not run: why, as the renderer says it)
     if let (Some(c), Some(need)) = (caps, usize::try_from(index).ok().and_then(|i| r.native.choice_needs.get(i))) {
         let vendor = match need.as_str() {
-            "dlss" | "dlaa" => Some(0),
-            "fsr3" | "fsr4" | "fsr4Aa" => Some(1),
-            "xess" | "xessAa" => Some(2),
+            "dlss" => Some(0),
+            "fsr3" | "fsr4" => Some(1),
+            "xess" => Some(2),
             _ => None,
         };
         if !need.is_empty()
@@ -1144,6 +1157,12 @@ fn service_state_json_in(
     };
     let mut row = json!({ "value": value, "shown": shown, "fixed": false, "text": text, "hint": hint,
         "locked": text_json(&locked) });
+    // (a preset's row, its option's values changed since: "<option> (changed)")
+    if r.preset_changed
+        && let J::Object(o) = &mut row
+    {
+        o.insert("presetChanged".to_owned(), J::Bool(true));
+    }
     // (a keybind's controller button or chord, binds::chord's names, `""` none)
     if let SettingValue::Keybind { pad, .. } = &r.value
         && let J::Object(o) = &mut row
@@ -1225,6 +1244,7 @@ pub fn status_json(s: Option<&host_sys::settings_link::LsRendererStatus>) -> J {
             "levels": s.map_or([0, 0], |s| [s.mic_levels[0].clamp(0, 1000), s.mic_levels[1].clamp(0, 1000)]),
         },
         "upscaler": s.and_then(|s| upscaler_id(s.upscaler)),
+        "runningUpscaler": s.and_then(|s| (s.running_upscaler > 0).then(|| s.running_upscaler - 1)),
         "menuOpen": host_sys::settings_link::menu_open(),
         // (the Command palette keybind's presses that opened the menu: at a new one it shows the palette)
         "palette": super::menu_input::palette_opened(),
@@ -1627,9 +1647,8 @@ impl Services {
         let Some(row) = self.service_row(key) else { return false };
         let value = match (&row.kind, &row.value) {
             (SettingKind::Text { .. }, _) => SettingValue::Text(text.to_owned()),
-            (SettingKind::Keybind, SettingValue::Keybind { pad, .. })
-                if text.is_empty() || key_names::is_name(text) =>
-            {
+            // (the engine's own keys are read held: never the wheel, which only a mod's action can take)
+            (SettingKind::Keybind, SettingValue::Keybind { pad, .. }) if key_names::is_held_name(text) => {
                 SettingValue::Keybind { key: (!text.is_empty()).then(|| text.to_owned()), pad: pad.clone() }
             }
             _ => return false,
@@ -1651,8 +1670,9 @@ impl Services {
     /// second's would put the first's field back.)
     fn put_service_keybind(&self, key: &str, name: &str, pad: &str) -> bool {
         let Some(row) = self.service_row(key) else { return false };
+        // (the engine's own keys are read held: never the wheel, as put_service)
         if !matches!((&row.kind, &row.value), (SettingKind::Keybind, SettingValue::Keybind { .. }))
-            || !(name.is_empty() || key_names::is_name(name))
+            || !key_names::is_held_name(name)
         {
             return false;
         }
@@ -2306,7 +2326,7 @@ impl SettingsHostApi for Services {
             return Ok(());
         };
         let (set, at) = if bind::PAD.contains(&slot) { (hb::Set::Pad, slot) } else { (hb::Set::Key, slot - 2) };
-        if set == hb::Set::Pad && !hb::has_pad(button) {
+        if set == hb::Set::Pad && (!hb::has_pad(button) || code.is_some_and(|c| !hb::pad_takes(button, i32::from(c)))) {
             promise.reject(ApiError::settings_host("off_step", "No step of this setting reaches that value."));
             return Ok(());
         }
@@ -2472,6 +2492,10 @@ mod tests {
         assert_eq!(options.line("menu_shortcut").as_deref(), Some("F6+home"));
         assert!(!services.put_service_keybind("menu_shortcut", "Nope", ""), "no key by that name");
         assert!(!services.put_service_keybind("menu_shortcut", "", "q"), "no button by that name");
+        // (the engine's keys are read held: the wheel's notches are a mod's action's alone, by every write)
+        assert!(!services.put_service_keybind("menu_shortcut", "WheelUp", ""), "putKeybind: no wheel");
+        assert!(!services.put_service("menu_shortcut", "WheelDown"), "putText: no wheel");
+        assert_eq!(options.line("menu_shortcut").as_deref(), Some("F6+home"), "as it was");
     }
 
     #[test]
@@ -2587,6 +2611,7 @@ mod tests {
             default: SettingValue::None,
             shown: true,
             locked: String::new(),
+            preset_changed: false,
             native: crate::settings::NativeUse::default(),
         };
         let rows = [row("test_microphone", "audio"), row("vsync", "graphics"), row("fov", "mods")];
@@ -2693,6 +2718,10 @@ mod tests {
         assert!(input_code(0, &j("\"F7\"")).is_err(), "a pad's input by its code");
         assert!(input_code(5, &j("1")).is_err(), "no slot 5");
         assert!(input_code(0, &j("65535")).is_err(), "the clear code is null's");
+        // (a control's key is read held: the wheel's notches, only pressed, are a mod's action's alone)
+        assert_eq!(input_code(2, &j("\"MouseMiddle\"")).expect("a mouse button"), (2, Some(0x04)));
+        assert!(input_code(2, &j("\"WheelUp\"")).is_err(), "the wheel is no control's key");
+        assert!(input_code(3, &j("\"WheelDown\"")).is_err(), "the wheel is no control's key");
     }
 
     /// A choice of the graphics area's, as the settings service gives its row.
@@ -2718,6 +2747,7 @@ mod tests {
             default: SettingValue::Int(0),
             shown: true,
             locked: String::new(),
+            preset_changed: false,
             native: crate::settings::NativeUse { choices_from: list.map(str::to_owned), ..Default::default() },
         }
     }
@@ -3077,13 +3107,13 @@ mod tests {
 
     #[test]
     fn a_choice_this_pc_cannot_run_is_listed_only_while_it_is_the_value() {
-        let mut r = choice("dlss", &["Game's own", "NVIDIA DLSS", "NVIDIA DLAA", "AMD FSR 3.1"], None, 0);
-        r.native.choice_needs = vec![String::new(), "dlss".into(), "dlaa".into(), "fsr3".into()];
+        let mut r = choice("dlss", &["Game's own", "NVIDIA DLSS", "AMD FSR 4", "AMD FSR 3.1"], None, 0);
+        r.native.choice_needs = vec![String::new(), "dlss".into(), "fsr4".into(), "fsr3".into()];
         r.native.shown_order = vec![0, 3, 2, 1];
         let at = |c: &str| host_sys::settings_link::CAP_NAMES.iter().position(|n| *n == c).unwrap();
         let caps = LsCapabilities { has: 1 << at("fsr3"), ..LsCapabilities::default() };
         let d = service_decl_json(&r, Some(&caps));
-        assert_eq!(d["notPickable"], json!([1, 2]), "DLSS and DLAA do not run here: not offered");
+        assert_eq!(d["notPickable"], json!([1, 2]), "DLSS and FSR 4 do not run here: not offered");
         assert_eq!(d["choices"].as_array().map(Vec::len), Some(4), "the values keep their numbers");
         assert_eq!(d["shownOrder"], json!([0, 3, 2, 1]), "its list's order, by value");
         assert_eq!(service_decl_json(&r, None)["notPickable"], json!([]), "no capabilities yet: every one offered");
@@ -3194,7 +3224,7 @@ mod tests {
         let mut r = choice("nvidia_reflex", &["Off", "On"], None, 0);
         r.native.needs = Some("reflex".into());
         assert_eq!(service_state_json(&r, None, false)["shown"], false);
-        let caps = LsCapabilities { has: 1 << 12, ..LsCapabilities::default() };
+        let caps = LsCapabilities { has: 1 << 9, ..LsCapabilities::default() };
         assert_eq!(service_state_json(&r, Some(&caps), false)["shown"], true, "Reflex here");
     }
 
@@ -3221,6 +3251,7 @@ mod tests {
             default: SettingValue::Int(0),
             shown: true,
             locked: "Visit an area with simulated turf to tune it.".into(),
+            preset_changed: false,
             native: crate::settings::NativeUse::default(),
         };
         let d = service_decl_json(&r, None);
@@ -3265,6 +3296,7 @@ mod tests {
             default: SettingValue::Bool(false),
             shown: true,
             locked: String::new(),
+            preset_changed: false,
             native: crate::settings::NativeUse::default(),
         };
         let j = binding_json(Some(&r), a, 0, false);

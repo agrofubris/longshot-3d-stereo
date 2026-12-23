@@ -5,7 +5,7 @@ This distribution is a community stereoscopic 3D edition of Longshot. It include
 Paths are those of the source archive that comes with each release. The notices in each folder and in each file's header are the authoritative ones; this file is the list of them.
 
 ## Upstream Project
-- **Longshot (`v4.2.0`)** — Licensed under **GPL-3.0-or-later** (`LICENSE`).
+- **Longshot (`v4.3.1`)** — Licensed under **GPL-3.0-or-later** (`LICENSE`).
   - Upstream repository: `https://git.magicbean.dev/MagicBeanDev/Longshot`
   - Historical ancestor: Hookshot, by NotRexed (GPL-3.0).
   - Stereoscopic 3D modifications: Copyright © 2026 agrofubris, licensed under GPL-3.0-or-later.
@@ -68,6 +68,7 @@ Each has its license and origin in its folder.
 - **Libertinus** — **SIL Open Font License 1.1** (`third_party/fonts/libertinus/`).
 - **Longshot Display** — A renamed instance of **Encode Sans**, Copyright © 2020 The Encode Project Authors, **SIL Open Font License 1.1** (`builder/crates/ui/fonts/`).
 - **Kenney Input Prompts** — By Kenney, **CC0** (`third_party/kenney_input/`, `third_party/kenney_input_keyboard/`).
+- **Christmas** (the seasonal mod's models, textures and code) — By omgitsgela, **CC0-1.0** (`game/mods/christmas/`).
 
 ## Tools and Libraries Carried in `Longshot.exe`
 The program builds the game on the user's PC with these, unpacked from itself. Their versions and download addresses are in `tools.lock`, and the scripts that make them in `builder/tools/`. Their license texts are in the release's `LICENCES/tools/` folder.

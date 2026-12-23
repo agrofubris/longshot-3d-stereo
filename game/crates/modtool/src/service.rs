@@ -544,8 +544,9 @@ fn search(a: &SearchArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
             Hit { r, o, beta, latest, held }
         })
         .filter(|h| a.include_unsafe || !h.shown().is_some_and(crate::tier::is_unsafe))
-        // (what fits: a release that loads here, and whose API this game can tell)
-        .filter(|h| !a.fits || h.latest.as_ref().and_then(repo::fits) == Some(true))
+        // (what fits: a release that loads here, unless its API is known to be another; one that names no minor stays,
+        // as a content-only mod names no API and loads on every one)
+        .filter(|h| !a.fits || h.latest.as_ref().is_some_and(|r| repo::fits(r) != Some(false)))
         .collect();
     let name = |h: &Hit| h.o.m.name.clone().unwrap_or_else(|| h.o.m.id.clone()).to_lowercase();
     match a.sort {
@@ -748,7 +749,7 @@ fn details(a: &DetailsArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
                 json!({"version": r.version, "api": r.api, "sha256": r.sha256, "size": r.size,
                    "permissions": r.permissions, "git": r.git, "files": r.files, "prerelease": r.prerelease,
                    "dependencies": r.dependencies, "api_minor": r.api_minor, "fits": repo::fits(r),
-                   "requires": r.requires, "game_builds": r.game_builds,
+                   "requires": r.requires, "min_nightly": r.min_nightly, "game_builds": r.game_builds,
                    "loads": held.is_none(), "why": held.map(|h| h.text),
                    "licence": r.licence, "withdrawn": r.withdrawn,
                    "risk": crate::tier::of(r).0, "unsafe": crate::tier::is_unsafe(r),
@@ -897,11 +898,51 @@ fn order(a: &OrderArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
     Ok(json!({"id": a.id, "from": from + 1, "to": to + 1, "order": ids}))
 }
 
+/// One of this build's built-in mods, a script one (`game/mods/<name>` with TypeScript) or a Rust one: its switch as
+/// its manifest sets it, and whether the player may switch it off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BuiltIn {
+    /// On until the player switches it (its manifest's default).
+    pub on: bool,
+    /// The player cannot switch it off.
+    pub required: bool,
+}
+
+/// The built-in mod `id` (`system/<name>`) of this build, script or Rust; `None` for any other id.
+#[must_use]
+pub fn built_in(id: &str) -> Option<BuiltIn> {
+    use api::system::built::{SYSTEM_MODS, SYSTEM_ON, SYSTEM_REQUIRED};
+    let name = id.strip_prefix("system/")?;
+    if let Some(m) = SYSTEM_MODS.iter().find(|m| m.name == name) {
+        return Some(BuiltIn { on: m.flags & SYSTEM_ON != 0, required: m.flags & SYSTEM_REQUIRED != 0 });
+    }
+    // (a Rust one has no "off" default: on until the player switches it; its manifest parsed once, at its first use)
+    let k = api::system::built::NATIVE_JSON.iter().position(|(n, _)| *n == name)?;
+    Some(BuiltIn { on: true, required: api::system::built::NATIVE_MANIFESTS[k].required })
+}
+
+/// Whether the built-in mod `id` may be switched `on` (or off) by the Mods tab's rules, whether the profile has an
+/// entry for it or not (it gets one at its first switch): `system_not_loaded` for an id that is no built-in mod of this
+/// build, `system_required` for a required one switched off. The game's `set_mods` and `enable`/`disable` ask here.
+pub fn built_in_switch(id: &str, on: bool) -> Result<(), OpError> {
+    let Some(b) = built_in(id) else {
+        return Err(OpError::new(
+            "system_not_loaded",
+            format!("{id}: this build has no such system mod: it cannot be switched"),
+        ));
+    };
+    if !on && b.required {
+        return Err(OpError::new("system_required", format!("{id} is required: it stays on")));
+    }
+    Ok(())
+}
+
 /// Whether a mod may be switched `on` (or off), by the Mods tab's rules; each refusal has its own code:
 ///
 /// - `system_required`: a system mod the player cannot switch off (its `"enabled": "always"` required);
 /// - `system_not_loaded`: a system mod this build does not have (it cannot load, so it cannot be switched);
-/// - `not_found`: no such mod in the profile;
+/// - `not_found`: no such mod in the profile (a built-in mod of this build is one with or without an entry: its first
+///   switch writes it, [`built_in_switch`]);
 /// - `needs_trust`: switched on, a mod whose code (its hook sites, ExeFS patches) waits for the player's acceptance
 ///   of its warning, or whose required unsafe permissions are not granted (`mod allow`, the game's prompt).
 ///
@@ -916,15 +957,10 @@ pub(crate) fn switch_allowed(
     if entry.is_some_and(|e| e.on() == on) {
         return Ok(());
     }
-    if let Some(name) = id.strip_prefix("system/") {
-        let Some(m) = api::system::built::SYSTEM_MODS.iter().find(|m| m.name == name) else {
-            return Err(OpError::new(
-                "system_not_loaded",
-                format!("{id}: this build has no such system mod: it cannot be switched"),
-            ));
-        };
-        if !on && m.flags & api::system::built::SYSTEM_REQUIRED != 0 {
-            return Err(OpError::new("system_required", format!("{id} is required: it stays on")));
+    if id.starts_with("system/") {
+        built_in_switch(id, on)?;
+        if entry.is_none() {
+            return Ok(());
         }
     }
     let Some(e) = entry else {
@@ -985,23 +1021,28 @@ fn switch(a: &IdArgs, on: bool, env: &Env<'_, '_>) -> Result<Value, OpError> {
         let p = Profile::read(&dir)?;
         switch_allowed(env.cx, &dir, &a.id, p.entry(&a.id), on)?;
     }
-    let was = profile::edit(&dir, |p| {
+    let (was, created) = profile::edit(&dir, |p| {
+        // (a built-in mod's first switch: its entry written now, at its manifest's default, then switched; the entry
+        // is the change even when the switch is as the default was, since the player's choice now holds over a later
+        // release's default)
+        let created = p.entry(&a.id).is_none() && built_in(&a.id).inspect(|b| p.put_built_in(&a.id, b.on)).is_some();
         let e =
             p.entry_mut(&a.id).ok_or_else(|| profile::ProfileError::NotFound(format!("{}: not installed", a.id)))?;
         let was = e.on();
         e.set_on(on);
-        Ok(was)
+        Ok((was, created))
     })?;
+    let changed = created || was != on;
     let code = was != on
         && Profile::read(&dir)?
             .entry(&a.id)
             .and_then(|e| profile::files_of(env.cx, &dir, e).ok())
             .and_then(|f| profile::inspect(&f).ok())
             .is_some_and(|i| !i.code.is_empty());
-    if was != on {
+    if changed {
         (env.events)(Event::ProfileChanged { code_changed: code });
     }
-    Ok(json!({"id": a.id, "on": on, "changed": was != on, "code": code, "restart": code}))
+    Ok(json!({"id": a.id, "on": on, "changed": changed, "code": code, "restart": code}))
 }
 
 fn unpin(a: &IdArgs, env: &Env<'_, '_>) -> Result<Value, OpError> {
@@ -1948,8 +1989,9 @@ fn read_add(path: &Path, env: &Env<'_, '_>, scratch: &Path) -> Result<(ModBundle
     let m = sources::read_package_file(
         &staged,
         &scratch.join("files"),
-        // (a package's own files: no package in it, as the game's reader takes none)
-        &content::archive::Limits { packages: false, ..crate::unpack::zip_limits() },
+        // (a package's own files: no package in it, as the game's reader takes none; a Windows tool's '\' between a
+        // name's parts in a .zip only, never in a package (.lsmod), which every other reader of it refuses)
+        &content::archive::Limits { packages: false, backslashes: zip, ..crate::unpack::zip_limits() },
         None,
         env.cancelled,
     )?;

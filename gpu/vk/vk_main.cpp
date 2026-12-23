@@ -231,6 +231,52 @@ int part_adaptive_mode() {
     return v == 5 ? v : std::clamp(v, 0, 2);
 }
 
+static int vrs_parse_mode(const char* s) {
+    if (!s || !*s) return 0;
+    if (!strcmp(s, "0") || !strcmp(s, "off") || !strcmp(s, "OFF") || !strcmp(s, "false") || !strcmp(s, "no")) return 0;
+    if (!strcmp(s, "1") || !strcmp(s, "1x1") || !strcmp(s, "1X1")) return 1;
+    if (!strcmp(s, "2") || !strcmp(s, "2x2_3d") || !strcmp(s, "2X2_3D")) return 2;
+    if (!strcmp(s, "3") || !strcmp(s, "2x2_lightmask") || !strcmp(s, "2X2_LIGHTMASK")) return 3;
+    if (!strcmp(s, "4") || !strcmp(s, "2x2_all") || !strcmp(s, "2X2_ALL")) return 4;
+    if (!strcmp(s, "5") || !strcmp(s, "foveated") || !strcmp(s, "FOVEATED")) return 5;
+    char* end = nullptr;
+    const long v = strtol(s, &end, 10);
+    if (end && end != s && *end == 0) return (int)std::clamp<long>(v, 0, 5);
+    return 0;
+}
+
+static int vrs_ab_target() {
+    const char* ab = getenv("HOS_AB");
+    if (!ab || strncmp(ab, "RX_VK_VRS=", 10) != 0) return -1;
+    const char* p = ab + 10;
+    const char* comma = strchr(p, ',');
+    const size_t len = comma ? (size_t)(comma - p) : strlen(p);
+    if (!len || len >= 16) return -1;
+    char buf[16]{};
+    memcpy(buf, p, len);
+    char* end = nullptr;
+    const long v = strtol(buf, &end, 10);
+    if (!end || end == buf || *end != 0 || v < 0 || v > 5) return -1;
+    return (int)v;
+}
+
+int vrs_base_mode() {
+    static const int base = vrs_parse_mode(getenv("RX_VK_VRS"));
+    return base;
+}
+
+const char* vrs_mode_name(int mode) {
+    switch (mode) {
+    case 0: return "0";
+    case 1: return "1x1";
+    case 2: return "2x2_3d";
+    case 3: return "2x2_lightmask";
+    case 4: return "2x2_all";
+    case 5: return "foveated";
+    default: return "unknown";
+    }
+}
+
 /// (longshot) Milliseconds on the steady clock: the log's last line and the preparation's watchdog
 int64_t steady_ms() {
     return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -736,6 +782,12 @@ bool create_device() {
     bool atomic_float = false;
     if (fadd_wanted) optional(VK_EXT_SHADER_ATOMIC_FLOAT_EXTENSION_NAME, atomic_float);
     optional(VK_KHR_SWAPCHAIN_MUTABLE_FORMAT_EXTENSION_NAME, dev.swap_mutable);   // (longshot: the overlays, vk_paint.cpp)
+    bool vrs_ext = false;
+    const int vrs_base = vrs_base_mode();
+    const int vrs_ab = vrs_ab_target();
+    // (stereo: not while Stereo 3D is on, whose own rate, stereo_vrs.h, is the same extension, feature struct and dynamic state)
+    const bool vrs_wanted = (vrs_base > 0 || vrs_ab > 0) && !stereo_eyes_mode();
+    if (vrs_wanted) optional(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME, vrs_ext);
 #ifdef _WIN32
     if (fse_instance) optional(VK_EXT_FULL_SCREEN_EXCLUSIVE_EXTENSION_NAME, fse_device);
 #endif
@@ -869,6 +921,8 @@ bool create_device() {
     if (atomic_float) *tail = &afloat, tail = &afloat.pNext;
     VkPhysicalDeviceDescriptorBufferFeaturesEXT descriptor_buffer{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_BUFFER_FEATURES_EXT};
     if (fsr_descriptor_buffer) *tail = &descriptor_buffer, tail = &descriptor_buffer.pNext;
+    VkPhysicalDeviceFragmentShadingRateFeaturesKHR fsr_feat{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR};
+    if (vrs_ext) *tail = &fsr_feat, tail = &fsr_feat.pNext;
     reflex_device_features(tail);   // (present ids, when NVIDIA Reflex's extensions are there)
     dlssg_layer_device_features(tail);   // (longshot: present timing's, when its extensions were added)
     VkPhysicalDevicePresentIdFeaturesKHR present_id{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR};
@@ -1034,6 +1088,34 @@ bool create_device() {
     }
 #endif
     mesh.multiviewMeshShader = mesh.primitiveFragmentShadingRateMeshShader = VK_FALSE;   // (not used)
+    bool vrs_pipe_ok = false, vrs_tile_ok = false;
+    VkExtent2D vrs_max_size{1, 1}, vrs_min_tile{0, 0}, vrs_max_tile{0, 0};
+    bool vrs_prim_avail = false, vrs_attach_avail = false, vrs_nontriv_comb = false, vrs_r8ui_ok = false;
+    if (vrs_ext) {
+        vrs_pipe_ok = fsr_feat.pipelineFragmentShadingRate == VK_TRUE;
+        vrs_prim_avail = fsr_feat.primitiveFragmentShadingRate == VK_TRUE;
+        vrs_attach_avail = fsr_feat.attachmentFragmentShadingRate == VK_TRUE;
+        VkPhysicalDeviceFragmentShadingRatePropertiesKHR fp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_PROPERTIES_KHR};
+        VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+        p2.pNext = &fp;
+        vkGetPhysicalDeviceProperties2(dev.physical, &p2);
+        vrs_max_size = fp.maxFragmentSize;
+        vrs_min_tile = fp.minFragmentShadingRateAttachmentTexelSize;
+        vrs_max_tile = fp.maxFragmentShadingRateAttachmentTexelSize;
+        vrs_nontriv_comb = fp.fragmentShadingRateNonTrivialCombinerOps == VK_TRUE;
+        vrs_tile_ok = vrs_min_tile.width > 0 && vrs_min_tile.height > 0 &&
+                      (vrs_min_tile.width & (vrs_min_tile.width - 1)) == 0 &&
+                      (vrs_min_tile.height & (vrs_min_tile.height - 1)) == 0 &&
+                      vrs_min_tile.width <= vrs_max_tile.width &&
+                      vrs_min_tile.height <= vrs_max_tile.height;
+        VkFormatProperties2 fmt_p{VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_2};
+        vkGetPhysicalDeviceFormatProperties2(dev.physical, VK_FORMAT_R8_UINT, &fmt_p);
+        vrs_r8ui_ok = (fmt_p.formatProperties.optimalTilingFeatures &
+                       VK_FORMAT_FEATURE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR) != 0;
+        fsr_feat.pipelineFragmentShadingRate = vrs_pipe_ok ? VK_TRUE : VK_FALSE;
+        fsr_feat.primitiveFragmentShadingRate = VK_FALSE;
+        fsr_feat.attachmentFragmentShadingRate = (vrs_attach_avail && vrs_r8ui_ok && vrs_tile_ok) ? VK_TRUE : VK_FALSE;
+    }
     dev.mesh_shader = dev.mesh_shader && mesh.meshShader && mesh.taskShader;
     // (task and mesh shader counts in pipeline statistics, a feature of their own: RADV has it off on RDNA2, and a query
     // pool made with those counts all the same can hang the GPU)
@@ -1394,6 +1476,19 @@ bool create_device() {
 
 
     load_device(dev.device);
+    dev.vrs = vrs_pipe_ok && vkx::vkCmdSetFragmentShadingRateKHR != nullptr &&
+              vrs_max_size.width >= 2 && vrs_max_size.height >= 2;
+    dev.vrs_tile = vrs_tile_ok ? vrs_min_tile : VkExtent2D{0, 0};
+    dev.vrs_attach = dev.vrs && vrs_attach_avail && vrs_r8ui_ok && vrs_tile_ok;
+    if (vrs_wanted) {
+        logf("vk: vrs: ext=%d pipeline=%d prim=%d attach=%d max_size=%ux%u min_tile=%ux%u max_tile=%ux%u "
+             "non_trivial_comb=%d r8ui=%d tile_ok=%d base=%s(%d) ab=%d active=%d attach_active=%d",
+             (int)vrs_ext, (int)vrs_pipe_ok, (int)vrs_prim_avail, (int)vrs_attach_avail,
+             vrs_max_size.width, vrs_max_size.height, vrs_min_tile.width, vrs_min_tile.height,
+             vrs_max_tile.width, vrs_max_tile.height, (int)vrs_nontriv_comb, (int)vrs_r8ui_ok, (int)vrs_tile_ok,
+             vrs_mode_name(vrs_base), vrs_base, vrs_ab,
+             (int)dev.vrs, (int)dev.vrs_attach);
+    }
     perf_device_made();   // (PerfInstr: the switches, and T1's functions and first calibration with RX_VK_GPU_TIMELINE)
     rt::scene_device_made();   // (its functions, and whether the device traces)
     // (longshot: when programs are loaded, vk_programs.h. Without mesh shaders, or with the task + mesh draws through the
@@ -1420,7 +1515,9 @@ bool create_device() {
     antilag_device_created();
     // (longshot: on the Steam Deck the GPU held at amdgpu's peak power state while the game runs (RX_VK_GPU_CLOCK=0: not), gpu_clock.h;
     // the device's render node from VK_EXT_physical_device_drm, which needs no enabling to be asked)
-    gpu_clock_device_created(has_extension(exts, VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME));
+    const bool clock_drm = has_extension(exts, VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME);
+    dev.gpu_clock_supported = gpu_clock_probe(clock_drm);
+    if (dev.gpu_clock_supported) gpu_clock_device_created(clock_drm);
     // (longshot: the PCIe link measured and read once, and logged: pcie_link.h; the PCI address from VK_EXT_pci_bus_info,
     // which needs no enabling to be asked either)
     pcie_link_probe(has_extension(exts, VK_EXT_PCI_BUS_INFO_EXTENSION_NAME));
@@ -2405,7 +2502,7 @@ bool started_up() {
         // (the run archives this preparation filled saved now: its windowless end never reaches the renderer's close)
         vkx::metal_archives.close();
 #endif
-        log_psycho_preparation_status();
+        log_rgba16f_preparation_status();
         program_cache_publish();   // (the next game folder begins from it: vk_progcache.cpp seed_path)
         remove(skipped_path().c_str());
         if (prepare_left_workers() || driver_faults() > 0) {   // (exit() would unload a driver that may still hold workers)
@@ -2743,6 +2840,7 @@ void mkwvk_close_asked(void) {
     pipe_fast_close();                // (RX_VK_PIPE_FAST: pipeline L1 cache summary and check counts, vk_draw.cpp)
     stereo_right_desc_memo_close();   // (RX_VK_STEREO_RIGHT_DESC_MEMO=check summary, vk_draw.cpp)
     stereo_pair_close();              // (RX_VK_STEREO_PAIR_COUNT summary, vk_draw.cpp)
+    vrs_close();                      // (RX_VK_VRS: stats-only close summary; cached images live until process exit)
     present_probe_close();            // (RX_VK_PRESENT_PROBE: its lines queued written, its file flushed and closed, vk_replay.cpp)
     import_stats_log("close");        // (guest-memory imports made, refused by the driver, held after a refusal: vk_memory.cpp)
     fsr4_close();             // (AMD FSR 4's tuned layers: their background builds stopped first, what they made then saved below)

@@ -44,6 +44,21 @@ use crate::{fog_profiles, settings_file};
 const WRITE_AFTER: Duration = Duration::from_millis(500);
 /// Index of Auto in the Layout preset row. The manual presets keep their original indices.
 const AUTO_LAYOUT: i64 = 5;
+/// The Ocarina controls row's line, retired (#4349): 1 played the notes as an N64's A and C buttons did, A and the right
+/// stick (kingo's, #1303). Its N64 / GameCube is read once as [`N64_OCARINA_PROMPTS`] on: the N64's icons, the notes left
+/// on their own rows' inputs, which a player sets (the right stick's ways among them).
+const OLD_OCARINA_CONTROLS: &str = "ocarina_controls";
+/// The N64 ocarina button prompts row (the Controls page's General): the notes drawn as the N64's A and C buttons
+/// (host/prompts_binds.c).
+const N64_OCARINA_PROMPTS: &str = "ocarina_n64_prompts";
+
+/// Whether the retired Ocarina controls row's line says N64 / GameCube: its choice's name, as the file saved it
+/// (`n64-gamecube`, api's `choice_name` of its label), its label, or its number (1).
+fn old_ocarina_n64(text: &str) -> bool {
+    const LABEL: &str = "N64 / GameCube";
+    let t = text.trim().trim_matches('"').trim();
+    t == "1" || t.eq_ignore_ascii_case(LABEL) || t.eq_ignore_ascii_case(&api::settings::choice_name(LABEL))
+}
 const FACE_CONTROLS: [usize; 4] = [binds::control::A, binds::control::B, binds::control::X, binds::control::Y];
 
 fn controller_preset() -> i64 {
@@ -349,17 +364,53 @@ impl DocOptions {
         // (the record an older Longshot made holds the old choice's key and index: the same value as the slider's)
         options_store::migrate_legacy_pairs(&mut before, &self.decls);
         let (mut read, mut set) = (Vec::new(), Vec::new());
+        let mut launcher_forced_aa = false;
+        let mut launcher_left_aa = false;
+        // Pre-check whether launcher.ini keeps a legacy Native AA choice that is still active in doc, so a
+        // resolution-only change in launcher.ini is recorded as its fallback without displacing Native AA.
+        let max_legacy_u = i64::try_from(host_sys::upscaler_legacy_codec::LEGACY_UPSCALER_COUNT - 1).unwrap_or(10);
+        let launcher_keeps_aa = launcher.value_text("dlss").is_some_and(|t| {
+            let raw = options_store::atoi(t.trim()).clamp(0, max_legacy_u);
+            let (engine, is_aa) = host_sys::upscaler_legacy_codec::decode_legacy_upscaler(raw);
+            let max_twelfth = host_sys::scale_twelfth::MAX_TWELFTH.to_string();
+            is_aa
+                && doc.value_text("dlss") == Some((engine as u8).to_string().as_str())
+                && doc.value_text("resolution") == Some(max_twelfth.as_str())
+        });
         for key in launcher.keys() {
             let (Some(d), Some(t)) = (self.decl(key), launcher.value_text(key)) else { continue };
+            if d.native.codec == api::settings::Codec::Upscaler {
+                let raw = options_store::atoi(t.trim()).clamp(0, max_legacy_u);
+                let raw_text = raw.to_string();
+                let was_raw = before.get(key).map(|s| options_store::atoi(s.trim()).clamp(0, max_legacy_u));
+                let was = was_raw.map(|n| n.to_string());
+                if was.as_ref() != Some(&raw_text) {
+                    let (engine, is_aa) = host_sys::upscaler_legacy_codec::decode_legacy_upscaler(raw);
+                    doc.set(key, &(engine as u8).to_string());
+                    set.push(key.to_owned());
+                    if is_aa {
+                        launcher_forced_aa = true;
+                        if !set.iter().any(|k| k == "resolution") {
+                            set.push("resolution".to_owned());
+                        }
+                    } else if was_raw.is_some_and(|w| host_sys::upscaler_legacy_codec::decode_legacy_upscaler(w).1) {
+                        launcher_left_aa = true;
+                    }
+                }
+                read.push(format!("{key}={raw_text}"));
+                continue;
+            }
             if d.native.codec == api::settings::Codec::Resolution {
                 let max_legacy = i64::try_from(host_sys::upscaler_legacy_codec::LEGACY_RES_COUNT - 1).unwrap_or(9);
                 let raw = options_store::atoi(t.trim()).clamp(0, max_legacy);
                 let raw_text = raw.to_string();
                 let was = before.get(key).map(|s| options_store::atoi(s.trim()).clamp(0, max_legacy).to_string());
-                if was.as_ref() != Some(&raw_text) {
+                if was.as_ref() != Some(&raw_text) && !launcher_keeps_aa {
                     let twelfth = host_sys::upscaler_legacy_codec::twelfth_from_legacy_resolution(raw);
                     doc.set(key, &twelfth.to_string());
-                    set.push(key.to_owned());
+                    if !set.iter().any(|k| k == key) {
+                        set.push(key.to_owned());
+                    }
                 }
                 read.push(format!("{key}={raw_text}"));
                 continue;
@@ -371,6 +422,18 @@ impl DocOptions {
                 set.push(key.to_owned());
             }
             read.push(format!("{key}={text}"));
+        }
+        if launcher_forced_aa {
+            doc.set("resolution", &host_sys::scale_twelfth::MAX_TWELFTH.to_string());
+        } else if launcher_left_aa && !set.iter().any(|k| k == "resolution") {
+            let twelfth = launcher.value_text("resolution").map_or(host_sys::scale_twelfth::TWELFTH_DYNAMIC, |r| {
+                let max_res = i64::try_from(host_sys::upscaler_legacy_codec::LEGACY_RES_COUNT - 1).unwrap_or(9);
+                host_sys::upscaler_legacy_codec::twelfth_from_legacy_resolution(
+                    options_store::atoi(r.trim()).clamp(0, max_res),
+                )
+            });
+            doc.set("resolution", &twelfth.to_string());
+            set.push("resolution".to_owned());
         }
         let record = read.join(";");
         if doc.value_text(settings_file::LAUNCHER_READ).unwrap_or_default() != record {
@@ -849,6 +912,19 @@ impl DocOptions {
         if self.layout_is_auto() {
             table.apply_preset(controller_preset());
         }
+        // (the retired Ocarina controls row, OLD_OCARINA_CONTROLS: its N64 / GameCube as N64 ocarina button prompts on,
+        // once, no binding changed (a player's own bindings stay theirs); its line read and left out, as the profile's
+        // file is written again)
+        let old = self.doc().value_text(OLD_OCARINA_CONTROLS).map(old_ocarina_n64);
+        if let Some(n64) = old {
+            self.doc().remove(OLD_OCARINA_CONTROLS);
+            lock(&self.owners).remove(OLD_OCARINA_CONTROLS);
+            if n64 && self.doc().value_text(N64_OCARINA_PROMPTS).is_none() {
+                self.doc().set(N64_OCARINA_PROMPTS, "1");
+                host_sys::log::info("game: Ocarina controls N64 / GameCube: N64 ocarina button prompts on");
+            }
+            self.dirty.store(true, Ordering::Release);
+        }
         *lock(&self.binds) = table;
     }
 
@@ -957,24 +1033,20 @@ impl DocOptions {
         self.changed();
     }
 
-    /// Dynamic resolution as its row shows it: on while the Render resolution is Auto and the upscaler runs below
-    /// full scale.
+    /// Dynamic resolution as its row shows it: on while the Render resolution is Auto.
     #[must_use]
     pub fn dynamic_resolution(&self) -> bool {
         let int = |k: &str| self.line(k).map_or(0, |t| options_store::atoi(&t));
-        engine_rules::dynamic_resolution_on(int("dlss"), int("resolution"))
+        engine_rules::dynamic_resolution_on(int("resolution"))
     }
 
-    /// Dynamic resolution turned on or off, as the renderer's row did it (#2434, the game's now): the Render
-    /// resolution's and the Upscaler's lines set ([`engine_rules::toggle_dynamic_resolution`]), the last fixed stop kept.
+    /// Dynamic resolution turned on or off, as the renderer's row did it (#2434, the game's now): sets the Render
+    /// resolution line ([`engine_rules::toggle_dynamic_resolution`]) without mutating `dlss`, keeping the last fixed stop.
     pub fn set_dynamic_resolution(&self, on: bool) {
         let int = |k: &str| self.line(k).map_or(0, |t| options_store::atoi(&t));
         let mut last = self.last_fixed.load(Ordering::Relaxed);
-        let (res, upscaler) = engine_rules::toggle_dynamic_resolution(int("dlss"), int("resolution"), on, &mut last);
+        let res = engine_rules::toggle_dynamic_resolution(int("dlss"), int("resolution"), on, &mut last);
         self.last_fixed.store(last, Ordering::Relaxed);
-        if upscaler != int("dlss") {
-            self.set_line("dlss", &upscaler.to_string());
-        }
         self.set_line("resolution", &res.to_string());
     }
 
@@ -1318,11 +1390,34 @@ static BEFORE_WRITE: Mutex<Option<BeforeWrite>> = Mutex::new(None);
 /// The game's options file for the run, once [`open`] made it.
 static DOC: OnceLock<Arc<DocOptions>> = OnceLock::new();
 
+thread_local! {
+    /// This thread is in [`open`]'s first call, making the start's settings: a host function it calls that reads the
+    /// start ([`game_settings_at_start`]) must not open them again, as that would wait on this open.
+    static OPENING: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+/// [`OPENING`] for as long as it lives, a panic too.
+struct Opening;
+
+impl Opening {
+    fn enter() -> Self {
+        OPENING.set(true);
+        Self
+    }
+}
+
+impl Drop for Opening {
+    fn drop(&mut self) {
+        OPENING.set(false);
+    }
+}
+
 /// Opens the options file as the game's own and makes its first snapshot, the start's. Once, at `game_init`, before
 /// the settings service starts and before the renderer loads (the host hands it the snapshot then); later calls give
 /// the same.
 pub fn open() -> Arc<DocOptions> {
     Arc::clone(DOC.get_or_init(|| {
+        let _opening = Opening::enter();
         let schema = settings_file::Schema::native();
         let mut bad = Vec::new();
         let (files, cli, env) = (crate::modtool::run_settings().1, crate::run_set::cli(), crate::run_set::env());
@@ -1681,11 +1776,17 @@ pub extern "C" fn game_settings() -> *const LsSettings {
 
 /// The settings as this run started with them (a setting that applies at the next start is read from it): the host's
 /// start-time reads, and the renderer's with [`game_settings`] when the host loads it. The settings file is read now
-/// when nothing read it yet (a host read before `game_init`: the Aspect ratio at boot), so it is never NULL in a run.
-/// Valid for the run. Any thread.
+/// when nothing read it yet (a host read before `game_init`: the Aspect ratio at boot), so it is never NULL in a run,
+/// but from inside that first read itself: a host function [`open`] calls on its way (the controller the Auto layout
+/// asks for, `hos_pad_device`, reads the start's Headset row while no pad has been read yet, as at the open) gets the
+/// start's settings where they are made already, else NULL, each setting its default, instead of waiting on the open it
+/// is part of. Valid for the run. Any thread.
 #[unsafe(no_mangle)]
 pub extern "C" fn game_settings_at_start() -> *const LsSettings {
-    let _ = open();
+    // (once the file is read, a load: no open asked)
+    if DOC.get().is_none() && !OPENING.get() {
+        let _ = open();
+    }
     at_start().map_or(core::ptr::null(), core::ptr::from_ref)
 }
 
@@ -1829,6 +1930,53 @@ fullscreen = true
         assert_eq!(face(&doc("", &[])), [pad::EAST, pad::SOUTH], "Switch");
         set_pad_device(5);
         assert_eq!(face(&doc("", &[])), [pad::EAST, pad::SOUTH], "keyboard and mouse");
+    }
+
+    /// The retired Ocarina controls row's N64 / GameCube: N64 ocarina button prompts on, once, every binding as it was
+    /// (the notes on their buttons: a player's own bindings are never moved), its line gone; Switch 2 (0) leaves the
+    /// prompts off. The line is never written back, and a prompts row already set wins.
+    #[test]
+    fn the_old_ocarina_controls_row_turns_the_n64_prompts_on_and_binds_nothing() {
+        let _one = lock(&FAKE_LINK);
+        use binds::{Set, control};
+        host_sys::fake::set_pad_device(0);
+        let notes = |d: &DocOptions| {
+            d.with_binds(|t| {
+                (control::NOTE_FIRST..=control::NOTE_LAST).map(|i| t.binding(Set::Pad, i, 0)).collect::<Vec<_>>()
+            })
+        };
+        let toml =
+            |v: &str| format!("[\"system/controls\"]\nlayout_preset = \"Nintendo (Def)\"\nocarina_controls = {v}\n");
+        // (as players' files hold it: the choice's name; the number too)
+        let number = DocOptions::from_file(&toml("1"), None, options_store::area_decls(), &[]);
+        let d = DocOptions::from_file(&toml("\"n64-gamecube\""), None, options_store::area_decls(), &[]);
+        for d in [&number, &d] {
+            assert_eq!(notes(d), [-1; 5], "the notes on their buttons, no binding made");
+            assert_ne!(d.snapshot().ocarina_n64_prompts, 0, "N64 ocarina button prompts on");
+            assert_eq!(d.file_line(N64_OCARINA_PROMPTS).as_deref(), Some("1"), "as a toggle keeps it");
+        }
+        assert_eq!(d.file_line(OLD_OCARINA_CONTROLS), None, "the line read and gone");
+        assert!(d.dirty.load(Ordering::Acquire), "written again");
+        let text = d.file_text();
+        assert!(!text.contains("ocarina_controls"), "{text}");
+        assert!(text.contains("ocarina_n64_prompts = true"), "written as the toggle's line\n{text}");
+        let again = DocOptions::from_file(&text, None, options_store::area_decls(), &[]);
+        assert_ne!(again.snapshot().ocarina_n64_prompts, 0, "kept on");
+        assert_eq!(notes(&again), [-1; 5]);
+        for other in ["\"switch-2\"", "0", "\"garbage\""] {
+            let switch2 = DocOptions::from_file(&toml(other), None, options_store::area_decls(), &[]);
+            assert_eq!(notes(&switch2), [-1; 5], "{other}: the notes on their buttons");
+            assert_eq!(switch2.snapshot().ocarina_n64_prompts, 0, "{other}: the prompts off");
+            assert!(!switch2.file_text().contains("ocarina_controls"), "{other}: the line gone");
+        }
+        // (the prompts row already in the file, off: the player's, kept)
+        let off = DocOptions::from_file(
+            &format!("{}ocarina_n64_prompts = false\n", toml("1")),
+            None,
+            options_store::area_decls(),
+            &[],
+        );
+        assert_eq!(off.snapshot().ocarina_n64_prompts, 0, "the row's own line wins");
     }
 
     #[test]
@@ -2834,6 +2982,39 @@ fog_sky_scattering_percent = 150
         let d = DocOptions::open(Some(file), options_store::area_decls(), None, &[]);
         assert_eq!(d.line("game_language").as_deref(), Some("it"));
         assert_eq!(d.snapshot().game_language, 6);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn launcher_leaving_legacy_native_aa_restores_resolution_when_resolution_line_is_unchanged() {
+        let dir = scratch("launcher-leave-aa");
+        let file = dir.join("settings.toml");
+        let launcher = dir.join(settings_file::LAUNCHER_FILE);
+        std::fs::write(&launcher, "dlss=2\nresolution=3\n").expect("launcher DLAA + 67%");
+        let d = DocOptions::open(Some(file.clone()), options_store::area_decls(), None, &[]);
+        assert_eq!(d.snapshot().dlss, 1, "legacy DLAA -> dense Dlss");
+        assert_eq!(d.snapshot().resolution, 12, "legacy DLAA forces 100% (twelfth 12)");
+        assert!(d.flush());
+        drop(d);
+
+        // F5: Changing only launcher resolution (3 -> 4 = 50%) while launcher stays on DLAA (2) must keep DLAA (12)
+        // active and record the new scale as its fallback for when leaving Native AA.
+        std::fs::write(&launcher, "dlss=2\nresolution=4\n").expect("launcher DLAA + 50%");
+        let d = DocOptions::open(Some(file.clone()), options_store::area_decls(), None, &[]);
+        assert_eq!(d.snapshot().dlss, 1, "still dense Dlss");
+        assert_eq!(d.snapshot().resolution, 12, "inactive launcher resolution change must keep DLAA (12)");
+        assert!(d.flush());
+        drop(d);
+
+        // Switch launcher from DLAA (2) back to DLSS (1) while leaving resolution=4 unchanged.
+        std::fs::write(&launcher, "dlss=1\nresolution=4\n").expect("launcher DLSS + 50%");
+        let d = DocOptions::open(Some(file), options_store::area_decls(), None, &[]);
+        assert_eq!(d.snapshot().dlss, 1, "still dense Dlss");
+        assert_eq!(
+            d.snapshot().resolution,
+            6,
+            "leaving legacy Native AA restores latest launcher resolution=4 -> 50% (6)"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -222,6 +222,48 @@ export default {
     }
 }
 
+/// A test that enters a map before the mod starts is already in play there: what the mod's start writes to
+/// `storage.save` stays, as no title is left for a new game after it (a new game started from the title begins empty),
+/// and so does what a mod that starts before it writes at its own start.
+#[test]
+fn a_mod_started_in_play_keeps_what_its_start_wrote() {
+    let s = Scratch::new("start-writes");
+    // (the tested mod, and a mod beside it, which starts before it: it needs nothing of it. Each writes at its start
+    // and reads it back at each update)
+    for (dir, id, key) in [("t", "local/sw", "k"), ("first", "local/first", "f")] {
+        s.write(
+            &format!("{dir}/mod.toml"),
+            crate::testing::toml_of(&format!(
+                r#"{{ "id": "{id}", "name": "SW", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["storage", "state.read"] }}"#
+            )),
+        );
+        s.write(
+            &format!("{dir}/src/main.js"),
+            format!(
+                r#"import {{ update }} from "longshot/game";
+import {{ save }} from "longshot/storage";
+import log from "longshot/log";
+save.set("{key}", 1);
+update.on(() => log.info(`{key} ${{save.get("{key}")}}`));"#
+            ),
+        );
+    }
+    s.write(
+        "t/test/t.test.js",
+        r#"export default {
+  "the start's write, in play": async (game, assert) => {
+    const first = game.addMod("../first");
+    game.enterMap("test-field");
+    await game.frames(3);
+    assert.equal(game.logs.at(-1)?.text, "k 1");
+    assert.equal(first.logs.at(-1)?.text, "f 1", "the mod that started before it keeps its start's write too");
+  },
+};"#,
+    );
+    passes(&s, "t");
+}
+
 /// `game.state().savedPlace` is the save caption's place in play, and nothing on the title screen, where the game keeps
 /// the last save's flags (as `map` and `age`).
 #[test]
@@ -1318,6 +1360,110 @@ export default {
     passes(&s, "pick");
 }
 
+/// `gfx.particles` through the script API: an effect's name is replaced or hidden from the next frame, a pattern takes
+/// what it matches, the later mod in the load order wins (of one mod's, the rule made later), and a release or a stop
+/// gives the game's own back; bad names are refused (#4221).
+#[test]
+fn the_particle_rules_replace_and_hide_effects_by_name() {
+    let s = Scratch::new("particles");
+    let manifest = |id: &str| {
+        crate::testing::toml_of(&format!(
+            r#"{{ "id": "{id}", "name": "Fx", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["gfx.particles"] }}"#
+        ))
+    };
+    s.write("fx/mod.toml", manifest("local/fx"));
+    s.write("fx/src/main.js", "export {};\n");
+    s.write("other/mod.toml", manifest("local/other"));
+    // (a mod beside it, earlier in the load order (added before the first frame, so started first): every hit's
+    //  sparks its own)
+    s.write(
+        "other/src/main.js",
+        r#"import gfx from "longshot/gfx";
+gfx.particles.replace("RctHit_*", "Other_Spark");
+"#,
+    );
+    s.write(
+        "fx/test/t.test.js",
+        r#"import gfx from "longshot/gfx";
+import { has } from "longshot";
+export default {
+  "replaced, hidden and given back": async (game, assert) => {
+    const other = game.addMod("../other");
+    await game.frames(2);
+    assert.ok(has("gfx.particles.replace") && has("gfx.particles.hide"), "here in the fake game's build");
+    assert.equal(game.particleName("RctHit_Damage"), "Other_Spark", "the other mod's rule");
+    assert.equal(game.particleName("Wpn_Swing"), "Wpn_Swing", "a name no rule takes: the game's own");
+    const hit = gfx.particles.replace("RctHit_Damage", "Wpn_Sword_Spark");
+    const smoke = gfx.particles.hide("Enm_*_Die_Smoke");
+    assert.equal(game.particleName("RctHit_Damage"), "Other_Spark", "from the next frame");
+    await game.frames(1);
+    assert.equal(game.particleName("RctHit_Damage"), "Wpn_Sword_Spark", "this mod, later in the load order, wins");
+    assert.equal(game.particleName("RctHit_Guard"), "Other_Spark", "the other's pattern takes what this one leaves");
+    assert.equal(game.particleName("Enm_Octarock_Die_Smoke"), "", "hidden by the pattern: the empty text");
+    assert.equal(game.particleName("Enm_Die_Smoke"), "Enm_Die_Smoke", "the pattern needs both its underscores");
+    // (of one mod's, the later wins)
+    const all = gfx.particles.replace("RctHit_*", "Any_Spark");
+    await game.frames(1);
+    assert.equal(game.particleName("RctHit_Damage"), "Any_Spark", "the later rule of the mod's");
+    assert.equal(game.particleName("RctHit_Guard"), "Any_Spark");
+    // (the fake game makes no effect: nothing missed; a hide misses nothing ever)
+    assert.equal(all.unplayed(), 0);
+    assert.equal(smoke.unplayed(), 0);
+    all.release();
+    all.release();
+    assert.throws(() => all.unplayed(), { name: "StaleHandleError" });
+    await game.frames(1);
+    assert.equal(game.particleName("RctHit_Damage"), "Wpn_Sword_Spark", "released: the one before again");
+    assert.equal(game.particleName("RctHit_Guard"), "Other_Spark");
+
+    other.stop();
+    await game.frames(1);
+    assert.equal(game.particleName("RctHit_Guard"), "RctHit_Guard", "the other mod stopped: its rules gone");
+    assert.equal(game.particleName("RctHit_Damage"), "Wpn_Sword_Spark", "this mod's stand");
+
+    hit.release();
+    smoke.release();
+    await game.frames(1);
+    assert.equal(game.particleName("RctHit_Damage"), "RctHit_Damage", "all released: the game's own");
+    assert.equal(game.particleName("Enm_Octarock_Die_Smoke"), "Enm_Octarock_Die_Smoke");
+
+    for (const bad of ["", "*", "**", "a\tb", "x".repeat(64), "a*b*c*d*e*f*g*h*i*j"]) {
+      assert.throws(() => gfx.particles.hide(bad), /printable ASCII characters/, `hide(${JSON.stringify(bad)}) refused`);
+    }
+    for (const bad of ["", "A_*", "x".repeat(64)]) {
+      assert.throws(() => gfx.particles.replace("A", bad), /effect's name/, `to ${JSON.stringify(bad)} refused`);
+    }
+    // (the game plays nothing for a name that begins so: a hide by another name)
+    for (const blank of ["@Blank", "@Blanket"]) {
+      assert.throws(() => gfx.particles.replace("A", blank), /gfx[.]particles[.]hide/, `to ${blank} refused`);
+    }
+    // (a mod's 256 at once)
+    const many = [];
+    for (let i = 0; i < 256; i++) many.push(gfx.particles.hide(`Many_${i}`));
+    assert.throws(() => gfx.particles.hide("Many_256"), /at most 256/, "the mod's limit");
+    for (const r of many) r.release();
+    gfx.particles.hide("Many_256").release();
+  },
+  "a new game keeps no name or rule of the last": async (game, assert) => {
+    await game.frames(2);
+    assert.equal(game.particleName("Enm_A"), "Enm_A", "no rule of the test before");
+    // (a name first given here, and one again after `fresh`: each world's memory is new)
+    gfx.particles.replace("Enm_*", "Second_Test");
+    await game.frames(1);
+    assert.equal(game.particleName("Enm_A"), "Second_Test");
+    await game.fresh();
+    await game.frames(2);
+    assert.equal(game.particleName("Enm_A"), "Enm_A", "no rule of the session before");
+    gfx.particles.replace("Enm_*", "After_Fresh");
+    await game.frames(1);
+    assert.equal(game.particleName("Enm_A"), "After_Fresh");
+  },
+};"#,
+    );
+    passes(&s, "fx");
+}
+
 /// The rupees' range is the wallet's size, read from the flag `player.state().maxRupees` reads, up to the Giant's
 /// Wallet's 1000: both setters take 1000 with it, refuse 501 with the Adult's Wallet and leave the balance (#3516).
 #[test]
@@ -1467,6 +1613,145 @@ export default {
     assert_eq!(t.status, Status::Passed, "{t:?}");
 }
 
+/// A mod with no code of its own, its manifest listing `permissions`, and one test file (test/t.test.js).
+fn a_mod_granted(name: &str, permissions: &str, tests: &str) -> Scratch {
+    let s = a_mod(name, "", tests);
+    let manifest = MANIFEST
+        .replace(r#"["state.read", "ui.hud"]"#, permissions)
+        .replace(r#""runtime": "js","#, r#""runtime": "js", "multiplayer": "all","#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    s
+}
+
+/// A test's own write to the game is made as its mod's would be (it was refused at the frame's end: the test runs as
+/// `tests:<id>`, which is no running mod).
+#[test]
+fn a_tests_own_flag_write_is_made() {
+    let s = a_mod_granted(
+        "test-writes",
+        r#"["state.read", "state.write"]"#,
+        r#"import { flags } from "longshot/game";
+export default {
+  "the write": async (game, assert) => {
+    game.enterMap("test-field").setFlag("Test.Count", 1, { kind: "int" });
+    await game.frames(1);
+    assert.equal(flags.set("Test.Count", 5), true);
+    await game.frames(2);
+    assert.equal(game.flag("Test.Count"), 5, JSON.stringify(game.writes));
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "the write").status, Status::Passed, "{r:#?}");
+}
+
+/// A test's own answer hook is asked as its mod's would be; an actor it does not match keeps the game's answer.
+#[test]
+fn a_tests_own_answer_reaches_the_game() {
+    let s = a_mod_granted(
+        "test-answers",
+        r#"["state.read", "actors.read", "actors.write"]"#,
+        r#"import { answer } from "longshot/actors";
+export default {
+  "the answer": async (game, assert) => {
+    game.enterMap("test-field")
+      .setActor("k", { type: "Enemy_Keese", life: 2, maxLife: 2, position: { x: 1, y: 0, z: 0 } })
+      .setActor("k2", { type: "Enemy_Keese", life: 2, maxLife: 2, position: { x: 3, y: 0, z: 0 } })
+      .setActor("o", { type: "Enemy_Octorok", life: 8, maxLife: 8, position: { x: 2, y: 0, z: 0 } });
+    await game.frames(1);
+    answer("isDead", { type: "Enemy_Keese" }, () => true);
+    await game.frames(2);
+    assert.deepEqual(game.answers("isDead"), { k: true, k2: true });
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "the answer").status, Status::Passed, "{r:#?}");
+}
+
+/// An actor a test spawned itself is made and stays, as its mod's would (it was removed in the frame it was asked for,
+/// and its Promise never settled).
+#[test]
+fn a_tests_own_spawned_actor_is_made_and_stays() {
+    let s = a_mod_granted(
+        "test-spawns",
+        r#"["state.read", "actors.read", "actors.spawn"]"#,
+        r#"import actors from "longshot/actors";
+export default {
+  "the spawn": async (game, assert) => {
+    game.enterMap("HyruleField_Child").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    await game.frames(1);
+    let key;
+    actors.spawn({ type: "Enemy_Octorok", position: { x: 0, y: 0, z: 6 } }).then((k) => { key = k; });
+    await game.frames(130);
+    assert.equal(typeof key, "string", "its Promise settled with its key");
+    assert.deepEqual(game.spawned.live.map((a) => a.type), ["Enemy_Octorok"]);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "the spawn").status, Status::Passed, "{r:#?}");
+}
+
+/// A test whose mod stops while its spawn waits is told at once (null), and goes on; the actor is not made.
+#[test]
+fn a_tests_spawn_is_settled_when_its_mod_stops() {
+    let s = a_mod_granted(
+        "test-spawn-stop",
+        r#"["state.read", "actors.read", "actors.spawn"]"#,
+        r#"import actors from "longshot/actors";
+export default {
+  "the spawn": async (game, assert) => {
+    game.enterMap("HyruleField_Child").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    await game.frames(1);
+    let key = "waits";
+    actors.spawn({ type: "Enemy_Octorok", position: { x: 0, y: 0, z: 6 } }).then((k) => { key = k; });
+    await game.turnOff();
+    await game.frames(3);
+    assert.equal(key, null);
+    assert.deepEqual(game.spawned.live, []);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "the spawn").status, Status::Passed, "{r:#?}");
+}
+
+/// A test names its mod's own actor as the mod does (`:id`): to spawn it, in a list's filter and in an answer's.
+#[test]
+fn a_test_names_its_mods_own_actor() {
+    let s = a_mod_granted(
+        "test-own-actor",
+        r#"["state.read", "actors.read", "actors.write", "actors.spawn", "content.add"]"#,
+        r#"import actors from "longshot/actors";
+export default {
+  "its own actor": async (game, assert) => {
+    game.enterMap("test-field").setPlayer({ position: { x: 0, y: 0, z: 0 } });
+    await game.frames(1);
+    assert.equal(game.content.error, null);
+    const red = game.content.names.Red;
+    game.setActor("red", { type: red, file: red, life: 2, maxLife: 2, position: { x: 1, y: 0, z: 0 } });
+    await game.frames(1);
+    assert.deepEqual(actors.list({ type: ":Red" }).map((a) => a.type), [red]);
+    assert.deepEqual(actors.list({ file: ":Red" }).map((a) => a.file), [red]);
+    actors.answer("isDead", { type: ":Red" }, () => true);
+    await game.frames(2);
+    assert.deepEqual(game.answers("isDead"), { red: true });
+    void actors.spawn({ type: ":Red", position: { x: 0, y: 0, z: 6 } });
+    assert.throws(() => void actors.spawn({ type: ":Blue", position: { x: 0, y: 0, z: 6 } }), /this mod's content/);
+  },
+};"#,
+    );
+    let toml = std::fs::read_to_string(s.path().join("mod.toml")).expect("the mod.toml");
+    s.write("mod.toml", toml.replacen("entry = ", "content = \"src/content.js\"\nentry = ", 1));
+    s.write(
+        "src/content.js",
+        r#"import { actor } from "longshot/content"; actor({ id: "Red", from: "Enemy_Octorok" });"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "its own actor").status, Status::Passed, "{r:#?}");
+}
+
 /// Willow Woods report, part 4: a grant of a name the game has no pouch content of settles `dropped` when its turn
 /// comes, with a line in the log (the game's add finishes having added nothing, as for a pouch with no room, and the
 /// grant waited for room for ever); a name the game has (its PouchActorInfo row, or a running mod's content item) whose
@@ -1608,6 +1893,124 @@ fn the_filter_keeps_the_tests_whose_name_holds_it() {
     let names: Vec<&str> = r.tests.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(names, ["one a", "one b"]);
     assert!(run_dir(&s, Some("nothing")).tests.is_empty());
+}
+
+/// `particleLimit` in a content module: one call declares its two patches (the effects' slots and their heap), a second
+/// two of its own (each `$atLeast`, so the highest holds), the game's own 512 none; a count outside the range is an
+/// error at the call, naming the range.
+#[test]
+fn the_particle_limit_is_one_call_in_the_content_module() {
+    let s = a_mod(
+        "particle-limit",
+        "",
+        r#"export default { "one call": async (game, assert) => {
+    await game.frames(1);
+    assert.equal(game.content.error, null);
+    const [a, heap, b, heapB, none] = [0, 1, 2, 3, 4].map((k) => game.content.outputs[`patches/patch-${k}.json`]);
+    assert.equal(a.target, "gsys/ParticleConfigParam/Main.gsys__ParticleConfigParam.bgyml");
+    assert.deepEqual(a.ops, [{ op: "set", path: "MaxEmitterSet", value: { $atLeast: 1024 } }]);
+    assert.equal(heap.target, "System/HeapSize/Product.Nin_Ounce_NVN2.HeapDef.byml.zs");
+    assert.deepEqual(heap.ops, [{ op: "set", path: "Heaps/Effect/Size", value: { $atLeast: 2560 } }]);
+    assert.equal(b.ops[0].value.$atLeast, 700);
+    assert.equal(heapB.ops[0].value.$atLeast, 2236);
+    assert.equal(none, undefined, "512 is the game's own");
+  } };"#,
+    );
+    let mut manifest: serde_json::Value = serde_json::from_str(MANIFEST).expect("the manifest");
+    manifest["content"] = "src/content.js".into();
+    manifest["multiplayer"] = "all".into();
+    manifest["permissions"] = serde_json::json!(["content.patch"]);
+    s.write("mod.toml", crate::testing::toml_of(&manifest.to_string()));
+    s.write(
+        "src/content.js",
+        r#"import { particleLimit } from "longshot/content";
+particleLimit(1024);
+particleLimit(512);
+particleLimit(700);
+for (const n of [511, 1025, -1]) {
+  let why = "";
+  try { particleLimit(n); } catch (e) { why = `${e.name}: ${e.message}`; }
+  if (!why.startsWith("ArgumentError") || !why.includes("512") || !why.includes("1024")) throw new Error(`${n}: ${why}`);
+}"#,
+    );
+    let t = run_dir(&s, None);
+    let t = status_of(&t, "one call");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
+/// Every replacement name the game keeps for a session taken: the fake game answers the last as it does the first (its
+/// place ends the memory the names are in), and a name longer than any the game has as it was given.
+#[test]
+fn the_last_particle_name_kept_is_answered_in_the_fake_game() {
+    let s = Scratch::new("particle-names");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/fx", "name": "Fx", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["gfx.particles"] }"#,
+        ),
+    );
+    s.write("src/main.js", "export {};\n");
+    s.write(
+        "test/t.test.js",
+        r#"import gfx from "longshot/gfx";
+export default {
+  "the last name": async (game, assert) => {
+    await game.frames(2);
+    let last = "";
+    assert.throws(() => {
+      for (let i = 0; i < 600; i++) {
+        gfx.particles.replace("Last", `Kept_${i}`).release();
+        last = `Kept_${i}`;
+      }
+    }, /names a session/);
+    gfx.particles.replace("Last", last);
+    await game.frames(1);
+    assert.equal(game.particleName("Last"), last);
+    const long = "x".repeat(5000);
+    assert.equal(game.particleName(long), long);
+  },
+};"#,
+    );
+    let t = run_dir(&s, None);
+    let t = status_of(&t, "the last name");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
+}
+
+/// `particleLimit` in a module with room for one declaration more: refused, and neither of its two patches is made (the
+/// slots raised without the heap's room would crash the game at its start), though the module goes on.
+#[test]
+fn the_particle_limit_is_both_its_patches_or_neither() {
+    let s = a_mod(
+        "particle-limit-room",
+        "",
+        r#"export default { "both or neither": async (game, assert) => {
+    await game.frames(1);
+    assert.equal(game.content.error, null);
+    const made = Object.keys(game.content.outputs).filter((k) => k.startsWith("patches/"));
+    assert.equal(made.length, 1023, "the module's own alone");
+    const raised = made.filter((k) => game.content.outputs[k].ops[0].path === "MaxEmitterSet");
+    assert.deepEqual(raised, [], "the slots are not raised alone");
+  } };"#,
+    );
+    let mut manifest: serde_json::Value = serde_json::from_str(MANIFEST).expect("the manifest");
+    manifest["content"] = "src/content.js".into();
+    manifest["multiplayer"] = "all".into();
+    manifest["permissions"] = serde_json::json!(["content.patch"]);
+    s.write("mod.toml", crate::testing::toml_of(&manifest.to_string()));
+    s.write(
+        "src/content.js",
+        r#"import { particleLimit, patch } from "longshot/content";
+for (let k = 0; k < 1023; k++) {
+  patch({ target: "gsys/Test.bgyml", ops: [{ op: "set", path: `K${k}`, value: 1 }] });
+}
+let why = "";
+try { particleLimit(1024); } catch (e) { why = `${e.name}: ${e.message}`; }
+if (!why.startsWith("ArgumentError") || !why.includes("at most 1024")) throw new Error(why || "taken");"#,
+    );
+    let t = run_dir(&s, None);
+    let t = status_of(&t, "both or neither");
+    assert_eq!(t.status, Status::Passed, "{t:?}");
 }
 
 #[test]
@@ -2342,6 +2745,53 @@ update.on(() => log.info(`exp ${flags.evaluate("Door_IsAfter_Step01_Exp")} ${fla
     );
     let r = run_dir(&s, None);
     assert_eq!(status_of(&r, "exps").status, Status::Passed, "{r:#?}");
+}
+
+#[test]
+fn array_flags_by_name() {
+    let s = a_mod(
+        "arrays",
+        "",
+        r#"import { has } from "longshot";
+import { flags } from "longshot/game";
+export default {
+  "arrays": async (game, assert) => {
+    const spots = "PoeBigInfoData.FenceId", sold = "PoeBigInfoData.IsCompleted", bottles = "PoeBigInfoData.BottleType";
+    // (40 switches: past a word of the game's 32)
+    const many = Array.from({ length: 40 }, (_, i) => i % 3 === 0);
+    game.setGameDataList({ enumArrays: { [bottles]: ["Empty", "BottleA", "BottleB"] } });
+    game.enterMap("test-field")
+      .setFlag(spots, [1, 6, -1], { kind: "intarray" })
+      .setFlag(sold, many, { kind: "boolarray" })
+      .setFlag(bottles, ["Empty", "BottleB", "Gone"], { kind: "enumarray" })
+      .setFlag("Counts", [7, 4294967295], { kind: "uintarray" })
+      .setFlag("PlayerStatus.Life", 12, { kind: "int" });
+    await game.frames(1);
+    assert.ok(has("game.flags.getArray") && has("game.flags.enumArray"));
+    assert.deepEqual(flags.getArray(spots), [1, 6, -1]);
+    assert.deepEqual(flags.getArray(sold), many.map(Number));
+    assert.deepEqual(flags.getArray("Counts"), [7, 4294967295]);
+    assert.deepEqual(flags.enumArray(bottles), ["Empty", "BottleB", null]);
+    assert.deepEqual(flags.enumValues(bottles), ["Empty", "BottleA", "BottleB"]);
+    assert.deepEqual([spots, sold, "Counts", bottles].map((n) => flags.kind(n)),
+      ["integerArray", "booleanArray", "naturalArray", "enumerationArray"]);
+    assert.ok(flags.exists(spots));
+    assert.equal(flags.has(spots), false);
+    assert.deepEqual(flags.getMany([spots]), [null]);
+    assert.throws(() => flags.get(spots), { name: "UnknownNameError" });
+    for (const name of ["PlayerStatus.Life", "MissingArray"]) {
+      assert.throws(() => flags.getArray(name), { name: "UnknownNameError", list: "flags", value: name });
+    }
+    assert.throws(() => flags.enumArray(spots), { name: "UnknownNameError", list: "flags", value: spots });
+    assert.throws(() => flags.enumValue(bottles), { name: "UnknownNameError", list: "flags", value: bottles });
+    game.setFlag(spots, [1, 6, 5], { kind: "intarray" });
+    await game.frames(1);
+    assert.deepEqual(flags.getArray(spots), [1, 6, 5]);
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "arrays").status, Status::Passed, "{r:#?}");
 }
 
 #[test]
@@ -3897,19 +4347,24 @@ mount(jsx(MapSide, { children: jsx(Text, { children: "side" }) }), { surface: "m
 }
 
 /// `gameIcons` answers as the open screen draws the page, as the game's: the minimap before a pause map closed on it,
-/// and the minimap draws none of the game's Skulltulas and hearts but those an override shows always.
+/// and the minimap draws none of the game's Skulltulas and hearts but those an override shows always. An icon is drawn
+/// at its `drawn` point, where `markerAt` and the cursor find it, and the cursor stays on it as it moves.
 #[test]
 fn game_icons_answer_as_the_open_screen_draws_them() {
     let s = a_mod(
         "game-icons-screen",
-        r#"import { override } from "longshot/map";
+        r#"import { cursor, focused, override } from "longshot/map";
+import log from "longshot/log";
+cursor.enable();
+focused.on((t) => log.info(`focused ${t.target}`));
 override("skull", { show: "always", screen: "minimap" });
 override({ placement: "00000000000000a1" }, { show: "never" });
 override({ placement: "00000000000000a1" }, { show: "game", screen: "minimap" });"#,
-        r#"import { gameIcons } from "longshot/map";
+        r#"import { gameIcons, markerAt } from "longshot/map";
 export default {
   "as the open screen": async (game, assert) => {
-    game.map.page("Field", { icons: [{ kind: "skull", xz: [0, 0] }, { kind: "heart", xz: [4, 0] }] });
+    game.map.page("Field", { icons: [{ kind: "skull", xz: [0, 0], done: true },
+      { kind: "heart", xz: [4, 0], done: true }] });
     game.map.open("Field");
     game.map.close();
     game.map.minimap("Field");
@@ -3921,12 +4376,28 @@ export default {
     assert.deepEqual(shown(), [true, true], "the pause map open: its own");
   },
   "a placement's rule over its kind's": async (game, assert) => {
-    game.map.page("Lake", { icons: [{ kind: "skull", xz: [0, 0], placement: "00000000000000a1" },
-      { kind: "skull", xz: [4, 0] }] });
+    game.map.page("Lake", { icons: [{ kind: "skull", xz: [0, 0], placement: "00000000000000a1", done: true },
+      { kind: "skull", xz: [4, 0], done: true }] });
     game.map.minimap("Lake");
     await game.frames(1);
     assert.deepEqual(gameIcons("Lake").map((i) => i.shown), [false, true],
       "its placement's rule (the game's on the minimap: no tick) over its kind's always; the other the kind's");
+  },
+  "where it is drawn": async (game, assert) => {
+    game.map.page("Field", { icons: [{ kind: "chest", xz: [0, 0], drawn: [10, 0] },
+      { kind: "chest", xz: [40, 0], shown: false }] });
+    game.map.open("Field");
+    await game.frames(1);
+    assert.deepEqual(gameIcons("Field").map((i) => i.drawnAt?.xz ?? null), [[10, 0], null], "the one not shown: none");
+    assert.equal(markerAt({ x: 650, y: 360 })?.target, "game", "at its drawn point (640 + 10)");
+    assert.notEqual(markerAt({ x: 640, y: 360 }, { radius: 4 })?.target, "game", "not at its spot");
+    assert.notEqual(markerAt({ x: 680, y: 360 }, { radius: 4 })?.target, "game", "nor the one not drawn");
+    game.map.moveCursor({ x: 650, y: 360 });
+    await game.frames(1);
+    game.map.page("Field", { icons: [{ kind: "chest", xz: [0, 0], drawn: [11, 0] }] });
+    game.map.moveCursor({ x: 651, y: 360 });
+    await game.frames(1);
+    assert.deepEqual(game.logs.map((l) => l.text), ["focused game"], "the same icon, moved: focused once");
   },
 };"#,
     );
@@ -3936,6 +4407,59 @@ export default {
     let r = run_dir(&s, None);
     assert_eq!(status_of(&r, "as the open screen").status, Status::Passed, "{r:#?}");
     assert_eq!(status_of(&r, "a placement's rule over its kind's").status, Status::Passed, "{r:#?}");
+    assert_eq!(status_of(&r, "where it is drawn").status, Status::Passed, "{r:#?}");
+}
+
+/// The game draws a Skulltula's or a heart's tick only once it is taken (`done`): the fake's `gameIcons` gives one not
+/// taken not shown, on the pause map and shown always too, nor done by a placement's `done`.
+#[test]
+fn game_icons_show_a_tick_only_once_taken() {
+    let s = a_mod(
+        "game-icons-taken",
+        r#"import { override } from "longshot/map";
+override("heart", { show: "always" });
+override({ placement: "00000000000000b4" }, { show: "always", done: true });"#,
+        r#"import { gameIcons } from "longshot/map";
+export default {
+  "only once taken": async (game, assert) => {
+    game.map.page("Field", { icons: [{ kind: "skull", xz: [0, 0], done: true }, { kind: "skull", xz: [4, 0] },
+      { kind: "heart", xz: [8, 0], done: true }, { kind: "heart", xz: [12, 0], placement: "00000000000000b4" }] });
+    game.map.open("Field");
+    await game.frames(1);
+    assert.deepEqual(gameIcons("Field").map((i) => [i.shown, i.done]), [[true, true], [false, false], [true, true],
+      [false, false]], "the taken ones; a heart not taken neither shown always nor done by its placement's override");
+  },
+};"#,
+    );
+    let manifest = MANIFEST.replace("ui.hud\"]", r#"map.draw"], "claims": ["map.game-icons"]"#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "only once taken").status, Status::Passed, "{r:#?}");
+}
+
+/// The game draws a place only once it is found, and one an override shows always found or not: the fake's
+/// `gameIcons` gives a place not found (`shown: false`) shown once a mod shows the places always.
+#[test]
+fn game_icons_show_a_place_not_found_once_shown_always() {
+    let s = a_mod(
+        "game-icons-places",
+        r#"import { override } from "longshot/map";
+override("facility", { show: "always" });"#,
+        r#"import { gameIcons } from "longshot/map";
+export default {
+  "shown always": async (game, assert) => {
+    game.map.page("Field", { icons: [{ kind: "facility", xz: [0, 0] },
+      { kind: "facility", xz: [4, 0], shown: false }] });
+    game.map.open("Field");
+    await game.frames(1);
+    assert.deepEqual(gameIcons("Field").map((i) => i.shown), [true, true], "the place not found too");
+  },
+};"#,
+    );
+    let manifest = MANIFEST.replace("ui.hud\"]", r#"map.draw"], "claims": ["map.game-icons"]"#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "shown always").status, Status::Passed, "{r:#?}");
 }
 
 /// A map root (`surface: "map"`) mounts with `ui.hud`, its MapAnchors' props checked as they render, and shows on the
@@ -4013,6 +4537,179 @@ layer("notes").set([{ id: "off", at, icon, shadow: false }, { id: "on", at, icon
     s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace("ui.hud", "map.draw")));
     let r = run_dir(&s, None);
     assert_eq!(status_of(&r, "its shadow").status, Status::Passed, "{r:#?}");
+}
+
+/// The fake game closes a debug page as the game does: on Back (Esc) and on its close box, not only by
+/// `closeDebug()` and its key. Its mod hears onClose each time, once.
+#[test]
+fn back_and_the_close_box_close_the_debug_page() {
+    let s = a_mod(
+        "debug-close",
+        r#"import { Text, Window, mount } from "longshot/ui";
+import { jsx } from "longshot/ui/jsx-runtime";
+import log from "longshot/log";
+mount(jsx(Window, { title: "Dbg", onClose: () => { log.info("closed"); },
+  children: jsx(Text, { children: "inside" }) }), { surface: "debug" });"#,
+        r#"export default {
+  "Back and its close box close the page": async (game, assert) => {
+    await game.frames(1);
+    game.ui.openDebug();
+    await game.frames(2);
+    assert.equal(game.ui.debugPage().open, true);
+    game.ui.nav("back");
+    await game.frames(2);
+    assert.equal(game.ui.debugPage().open, false, "Back closes it");
+    assert.deepEqual(game.logs.map((l) => l.text), ["closed"], "onClose, once");
+    game.ui.openDebug();
+    await game.frames(2);
+    assert.equal(game.ui.debugPage().open, true);
+    game.ui.close(game.ui.debugPage());
+    await game.frames(2);
+    assert.equal(game.ui.debugPage().open, false, "its close box closes it");
+    assert.deepEqual(game.logs.map((l) => l.text), ["closed", "closed"], "onClose, once");
+    assert.throws(() => game.ui.close(game.ui.debugPage()), /no window/, "closed: no close box to press");
+  },
+};"#,
+    );
+    // (a Window needs ui.settings: the debug page's mod asks for it)
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace(r#""ui.hud"]"#, r#""ui.hud", "ui.settings"]"#)));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "Back and its close box close the page").status, Status::Passed, "{r:#?}");
+}
+
+/// The fake game presses a close box where the player can: the part of it on the game's picture. A debug page its
+/// style moves past the picture's right edge has no close box to press there: `close()` says so and the page stays
+/// open (BeanBot F6: the box's middle off the picture was pressed all the same).
+#[test]
+fn a_close_box_off_the_picture_is_not_pressed() {
+    let s = a_mod(
+        "debug-off",
+        r#"import { Text, Window, mount, styles } from "longshot/ui";
+import { jsx } from "longshot/ui/jsx-runtime";
+const st = styles({ far: { translate: { x: 4000 } } });
+mount(jsx(Window, { title: "Far", style: st.far, children: jsx(Text, { children: "inside" }) }), { surface: "debug" });"#,
+        r#"export default {
+  "off the picture": async (game, assert) => {
+    await game.frames(1);
+    game.ui.openDebug();
+    await game.frames(2);
+    assert.equal(game.ui.debugPage().open, true);
+    assert.throws(() => game.ui.close(game.ui.debugPage()), /off the game's picture/);
+    await game.frames(2);
+    assert.equal(game.ui.debugPage().open, true, "not closed");
+  },
+};"#,
+    );
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace(r#""ui.hud"]"#, r#""ui.hud", "ui.settings"]"#)));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "off the picture").status, Status::Passed, "{r:#?}");
+}
+
+/// Two mods with a debug page each: `debugPage()` is the one open, whichever mod's, so `close()` on it presses the
+/// close box the player sees (it was the first mounted, open or not); with none open it is the first mounted, as before.
+#[test]
+fn the_debug_page_a_test_reads_is_the_one_open_when_two_mods_mount_one() {
+    let s = a_mod(
+        "debug-two",
+        r#"import { Text, Window, mount } from "longshot/ui";
+import { jsx } from "longshot/ui/jsx-runtime";
+mount(jsx(Window, { title: "Mine", children: jsx(Text, { children: "inside" }) }), { surface: "debug" });"#,
+        r#"export default {
+  "the open page is the one read and closed": async (game, assert) => {
+    game.addMod("other");
+    await game.frames(2);
+    assert.equal(game.ui.debugPage().open, false, "none open: the first mounted");
+    for (const [mod, title] of [["local/other", "Theirs"], [undefined, "Mine"]]) {
+      game.ui.openDebug(mod);
+      await game.frames(2);
+      const page = game.ui.debugPage();
+      assert.deepEqual([page.title, page.open], [title, true], "the page open is the one read");
+      game.ui.close(page);
+      await game.frames(2);
+      assert.equal(game.ui.debugPage().open, false, title + ": closed by its close box");
+    }
+  },
+};"#,
+    );
+    // (a Window needs ui.settings: each debug page's mod asks for it)
+    s.write("mod.toml", crate::testing::toml_of(&MANIFEST.replace(r#""ui.hud"]"#, r#""ui.hud", "ui.settings"]"#)));
+    s.write(
+        "other/mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/other", "name": "O", "version": "0.1.0", "api": "0.1", "runtime": "js", "entry": "main.js",
+  "permissions": ["ui.settings"] }"#,
+        ),
+    );
+    s.write(
+        "other/main.js",
+        r#"import { Text, Window, mount } from "longshot/ui";
+import { jsx } from "longshot/ui/jsx-runtime";
+mount(jsx(Window, { title: "Theirs", children: jsx(Text, { children: "inside" }) }), { surface: "debug" });"#,
+    );
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "the open page is the one read and closed").status, Status::Passed, "{r:#?}");
+}
+
+/// Back reaches a debug page's host only when the page passes it on, as in the game: with a Choice's dropdown open it
+/// closes the dropdown, and an enabled `@back` control of the page is pressed in its place.
+#[test]
+fn back_closes_a_debug_page_only_when_the_page_passes_it_to_its_host() {
+    let manifest = crate::testing::toml_of(&MANIFEST.replace(r#""ui.hud"]"#, r#""ui.hud", "ui.settings"]"#));
+    let s = a_mod(
+        "debug-back-dropdown",
+        r#"import { ChoiceBase, Window, mount } from "longshot/ui";
+import { jsx } from "longshot/ui/jsx-runtime";
+const style = { size: { width: 300, height: 60 } };
+mount(jsx(Window, { title: "Dbg",
+  children: jsx(ChoiceBase, { style, options: ["A", "B", "C"], value: 0, onChange: () => {} }) }), { surface: "debug" });"#,
+        r#"export default {
+  "Back closes the dropdown, then the page": async (game, assert) => {
+    await game.frames(1);
+    game.ui.openDebug();
+    await game.frames(2);
+    game.ui.click(game.ui.find({ kind: "Choice" }));
+    await game.frames(2);
+    assert.notEqual(game.ui.dropdown(), null, "its dropdown is open");
+    game.ui.nav("back");
+    await game.frames(2);
+    assert.equal(game.ui.dropdown(), null, "Back closed the dropdown");
+    assert.equal(game.ui.debugPage().open, true, "not the page");
+    game.ui.nav("back");
+    await game.frames(2);
+    assert.equal(game.ui.debugPage().open, false, "Back again closes the page");
+  },
+};"#,
+    );
+    s.write("mod.toml", manifest.clone());
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "Back closes the dropdown, then the page").status, Status::Passed, "{r:#?}");
+
+    let s = a_mod(
+        "debug-back-control",
+        r#"import { Pressable, Text, Window, mount } from "longshot/ui";
+import { jsx } from "longshot/ui/jsx-runtime";
+import log from "longshot/log";
+mount(jsx(Window, { title: "Dbg", children: jsx(Pressable, { focusKey: "@back", onPress: () => { log.info("back"); },
+  children: jsx(Text, { children: "Back" }) }) }), { surface: "debug" });"#,
+        r#"export default {
+  "Back presses the page's own Back control": async (game, assert) => {
+    await game.frames(1);
+    game.ui.openDebug();
+    await game.frames(2);
+    game.ui.nav("back");
+    await game.frames(2);
+    assert.deepEqual(game.logs.map((l) => l.text), ["back"], "its @back control heard Back");
+    assert.equal(game.ui.debugPage().open, true, "the page stays open: its host was not asked");
+    const page = game.ui.debugPage();
+    if (page?.open) game.ui.close(page);
+    await game.frames(2);
+    assert.equal(game.ui.debugPage().open, false, "its close box still closes it");
+  },
+};"#,
+    );
+    s.write("mod.toml", manifest);
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "Back presses the page's own Back control").status, Status::Passed, "{r:#?}");
 }
 
 /// `game.ui.wheel` turns the mouse wheel as the renderer gives it to the UI: over a node it scrolls the Scroll under
@@ -4509,6 +5206,81 @@ fn the_fps_counter_passes_its_timed_tests() {
 #[test]
 fn the_progress_passes_its_timed_tests() {
     system_mod_timed_tests_pass("progress");
+}
+
+/// A game starts with the fake renderer's statistics as a new game's: nothing measured, no raw frames, nothing asked. A
+/// game before it (an earlier test of the same process, as the FPS counter's shards are) whose test set statistics and
+/// whose mod asked for a detail, never read by `game.frameStatsAsked`, leaves none of it to the next one, which would
+/// read the ask as its own mod's. Both games run under one hold of `ONE_GAME`, so no other test's game comes between
+/// them to read or clear what the first one left.
+#[test]
+fn a_game_starts_with_no_frame_statistics_asked() {
+    use host_sys::settings_link as link;
+    let s = Scratch::new("frame-stats-asked");
+    for (dir, id, main) in [
+        (
+            "asks",
+            "local/asks",
+            r#"import stats from "longshot/stats";
+import { update } from "longshot/game";
+update.on(() => stats.frame("fps", false));"#,
+        ),
+        ("quiet", "local/quiet", ""),
+    ] {
+        s.write(
+            &format!("{dir}/mod.toml"),
+            crate::testing::toml_of(&format!(
+                r#"{{ "id": "{id}", "name": "{dir}", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "permissions": ["stats.read", "state.read"] }}"#
+            )),
+        );
+        s.write(&format!("{dir}/src/main.js"), main);
+    }
+    s.write(
+        "asks/test/t.test.js",
+        r#"export default {
+  "a mod that asks, its test reading nothing": async (game, assert) => {
+    game.frameStats({ fps: 60, samples: [{ at: 1, ms: 16 }, { at: 2, ms: 17 }] });
+    await game.frames(5);
+    assert.ok(true);
+  },
+};"#,
+    );
+    s.write(
+        "quiet/test/t.test.js",
+        r#"export default {
+  "a mod that asks nothing: nothing asked": async (game, assert) => {
+    await game.frames(5);
+    assert.deepEqual(game.frameStatsAsked, { detail: null, render: false }, "the game before this one's ask is not this one's");
+  },
+};"#,
+    );
+    let game = |dir: &str| {
+        let path = s.path().join(dir);
+        let text =
+            api::manifest::file::read(&path, usize::MAX).expect("read").expect("a mod.toml").json().expect("json");
+        let manifest = Arc::new(api::manifest::parse(&text, api::manifest::Reader::Player).expect("a manifest"));
+        let root = std::fs::canonicalize(&path).expect("the folder");
+        let tests = find_tests(&root);
+        (session::Session::new(&root, manifest), tests)
+    };
+    let passed = |r: Result<serde_json::Value, String>, what: &str| {
+        let r = r.unwrap_or_else(|why| panic!("{what}: the runner ran: {why}"));
+        let t = &r["tests"][0];
+        assert_eq!(t["status"].as_str(), Some("passed"), "{what}: {t}");
+    };
+    let _one = ONE_GAME.lock().unwrap_or_else(PoisonError::into_inner);
+    let (mut first, tests) = game("asks");
+    passed(first.run(tests, None, 0, &mut |_| {}), "the first game");
+    drop(first);
+    assert_ne!(link::fake_stats_asked(), 0, "the first game leaves its mod's ask, unread");
+    assert!(link::frame_stats(0).is_some(), "and the statistics its test set");
+    assert_eq!(link::frame_samples(i64::MIN).len(), 2, "and their raw frames");
+    let (mut second, tests) = game("quiet");
+    assert_eq!(link::fake_stats_asked(), 0, "a new game: nothing asked");
+    assert!(link::frame_stats(0).is_none(), "none measured");
+    assert!(link::frame_samples(i64::MIN).is_empty(), "no raw frames");
+    passed(second.run(tests, None, 0, &mut |_| {}), "the second game");
 }
 
 /// COST_TIMED's shards, a test each: the menu's parity with the C++ menu's every row, the mod inspector's window over
@@ -5617,6 +6389,7 @@ throw new Error("at load");"#,
     assert_eq!(session.services().grants_of("local/t"), [], "the failed run's grant is gone");
     let perms = session.services().perms.borrow();
     assert!(!perms.delivers("tests:local/t", api::bindings::Permission::ItemsGrant), "no runner left");
+    assert!(!session.services().writes_from(&api::ModId::new("tests:local/t")), "nor any write of its made");
 }
 
 /// A Promise of `game.give`'s is the runner's: the mod turned off and on again before it is given, it is still
@@ -5851,6 +6624,90 @@ for (const k of ["seed", "warn_at", "pick", "mode"]) {
     let failed: Vec<String> =
         r.tests.iter().filter(|t| t.status != Status::Passed).map(|t| format!("{}: {}", t.name, t.message)).collect();
     assert_eq!(r.tests.len(), 10, "{r:#?}");
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}
+
+/// A content module runs again at a later game's start (`game.fresh()`) of another Longshot (`setVersion`) or one with
+/// other features (`removeFeature`), as the game uses no plan another Longshot made (issue 4444), and what it declared
+/// is kept otherwise.
+#[test]
+fn the_content_module_runs_again_on_another_longshot() {
+    let s = a_mod(
+        "content-longshot",
+        "",
+        r#"const ids = (game) => Object.keys(game.content.names).sort().join(",");
+// (`n` is not marked restart: it shows whether the module ran again, and does not make it)
+const again = async (game, n) => {
+  game.setSetting("n", n);
+  await game.frames(1);
+  game.fresh();
+};
+export default {
+  "a feature the Longshot before lacked": async (game, assert) => {
+    game.removeFeature("content.item.lateName");
+    game.setSetting("n", 1);
+    game.enterMap("test-field");
+    await game.frames(1);
+    assert.equal(game.content.error, null);
+    assert.equal(ids(game), "Early1");
+    await again(game, 2);
+    game.enterMap("test-field");
+    await game.frames(1);
+    assert.equal(game.content.error, null);
+    assert.equal(ids(game), "Late2", "the feature is there: the module ran again");
+    await again(game, 3);
+    game.enterMap("test-field");
+    await game.frames(1);
+    assert.equal(ids(game), "Late2", "the same Longshot: what it declared is kept");
+  },
+  "the same features, removed in another order": async (game, assert) => {
+    game.removeFeature("content.item.lateName");
+    game.removeFeature("content.item.independentSlot");
+    game.setSetting("n", 1);
+    game.enterMap("test-field");
+    await game.frames(1);
+    assert.equal(ids(game), "Early1");
+    await again(game, 2);
+    game.removeFeature("content.item.independentSlot");
+    game.removeFeature("content.item.lateName");
+    game.enterMap("test-field");
+    await game.frames(1);
+    assert.equal(ids(game), "Early1", "the same Longshot: what it declared is kept");
+  },
+  "another Longshot": async (game, assert) => {
+    game.setVersion({ longshot: "1.0.0" });
+    game.setSetting("n", 1);
+    game.enterMap("test-field");
+    await game.frames(1);
+    assert.equal(ids(game), "Late1");
+    await again(game, 2);
+    game.setVersion({ longshot: "1.0.0" });
+    game.enterMap("test-field");
+    await game.frames(1);
+    assert.equal(ids(game), "Late1", "the same version: what it declared is kept");
+    await again(game, 3);
+    game.setVersion({ longshot: "1.1.0" });
+    game.enterMap("test-field");
+    await game.frames(1);
+    assert.equal(ids(game), "Late3", "another version: the module ran again");
+  },
+};"#,
+    );
+    let manifest = r#"{ "id": "local/t", "name": "T", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "content": "src/content.js", "multiplayer": "all", "permissions": ["content.add"],
+  "settings": [{ "id": "n", "type": "slider", "label": "N", "min": 1, "max": 10, "step": 1, "default": 1 }] }"#;
+    s.write("mod.toml", crate::testing::toml_of(manifest));
+    s.write(
+        "src/content.js",
+        r#"import { has } from "longshot";
+import { item } from "longshot/content";
+import settings from "longshot/settings";
+item({ id: `${has("content.item.lateName") ? "Late" : "Early"}${settings.get("n")}`, from: "Item_Test" });"#,
+    );
+    let r = run_dir(&s, None);
+    let failed: Vec<String> =
+        r.tests.iter().filter(|t| t.status != Status::Passed).map(|t| format!("{}: {}", t.name, t.message)).collect();
+    assert_eq!(r.tests.len(), 3, "{r:#?}");
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
 
@@ -6784,6 +7641,271 @@ songPlayed.on((e) => log.info(`song ${e.frame}`));
     assert_eq!(t.status, Status::Passed, "{r:#?}");
 }
 
+/// `longshot/behaviour`'s callbacks each run whatever another threw, as the docs promise: a component attached to
+/// (or declared for) actors already there spawns on each of them though its `onSpawn` throws for the first; a component
+/// with no `onSpawn` hears `onRemoved`, and a spawn queued for a type a callback detached is dropped; a tree's call
+/// made as the game leaves play (its flag not set back then), or while the frame's writes are full, is set back once it
+/// can be, without stopping the mod or a second subscription, so the tree's next call is heard; a call ended (by its own
+/// fn too, or in the frame of its reset) leaves its flag.
+#[test]
+fn behaviour_callbacks_run_past_a_throw_and_a_call_survives_an_event() {
+    let s = Scratch::new("behaviour-faults");
+    s.write(
+        "mod.toml",
+        crate::testing::toml_of(
+            r#"{ "id": "local/b", "name": "B", "version": "0.1.0", "api": "0.1", "runtime": "js",
+  "entry": "src/main.js", "content": "src/content.js", "multiplayer": "all", "requires": ["content.actor"],
+  "permissions": ["actors.read", "state.read", "state.write", "content.add"],
+  "settings": [{ "id": "multi", "type": "slider", "label": "Multi", "min": 1, "max": 10, "step": 1, "default": 1 },
+    { "id": "go", "type": "slider", "label": "Go", "min": 1, "max": 10, "step": 1, "default": 1 },
+    { "id": "stop", "type": "slider", "label": "Stop", "min": 1, "max": 10, "step": 1, "default": 1 },
+    { "id": "fill", "type": "slider", "label": "Fill", "min": 1, "max": 10, "step": 1, "default": 1 },
+    { "id": "two", "type": "slider", "label": "Two", "min": 1, "max": 10, "step": 1, "default": 1 },
+    { "id": "rearm", "type": "slider", "label": "Rearm", "min": 1, "max": 10, "step": 1, "default": 1 },
+    { "id": "last", "type": "slider", "label": "Last", "min": 1, "max": 10, "step": 1, "default": 1 },
+    { "id": "kill", "type": "slider", "label": "Kill", "min": 1, "max": 10, "step": 1, "default": 1 }] }"#,
+        ),
+    );
+    s.write(
+        "src/content.js",
+        r#"import { actor } from "longshot/content";
+actor({ id: "Ma", from: "Enemy_Octorok", scripts: ["b.Multi"] });
+actor({ id: "Mb", from: "Enemy_Octorok", scripts: ["b.Multi"] });
+"#,
+    );
+    s.write(
+        "src/main.js",
+        r#"import { attach, call, component, query, stats } from "longshot/behaviour";
+import { flags, update, flagChanged, mapLoaded } from "longshot/game";
+import settings, { changed } from "longshot/settings";
+import log from "longshot/log";
+let h = 0x811c9dc5;
+for (const c of "local/b") h = Math.imul(h ^ c.charCodeAt(0), 0x01000193) >>> 0;
+const word = "M" + h.toString(16).padStart(8, "0");
+const PING = word + ".Ping", ONCE = word + ".Once", FILL = word + ".Fill", LAST = word + ".Last";
+// (while "fill" is up, the frame's writes are full before the calls' flags are set back, at game.update and after it)
+update.on(() => {
+  if (settings.get("fill") !== 2) return;
+  for (let i = 0; i < 1000; i++) {
+    try { flags.set(FILL, i & 1); } catch { break; }
+  }
+});
+const ping = call(PING, (v) => log.info(`called ${v}`));
+changed.on("stop", () => ping.off());
+// (a listener after the call's own, in the same frame: the call's reset is queued by then)
+flagChanged.on((e) => { if (e.value && settings.get("kill") === 2) ping.off(); }, { flag: PING });
+const one = call(ONCE, (v) => { log.info(`once ${v}`); one.off(); });
+changed.on("rearm", () => call(ONCE, (v) => log.info(`again ${v}`)));
+// (every subscription taken but one, which the call takes)
+changed.on("last", () => {
+  const subs = [];
+  try { for (;;) subs.push(mapLoaded.on(() => {})); } catch (e) { log.info(`full: ${e.name}`); }
+  subs[0].off();
+  call(LAST, (v) => log.info(`last ${v}`));
+});
+query(word + ".Ask", () => settings.get("fill") * 3);   // (its answer meets the full frame too)
+attach("Enemy_Wolfos", "b.Two");
+const hO = attach("Enemy_Octorok", "b.Two");
+changed.on("two", () => component("b.Two", {
+  onSpawn: (a) => { log.info(`two ${a.type}`); if (a.type === "Enemy_Wolfos") hO.off(); },
+}));
+const once = (what) => { let n = 0; return (a) => { if (n++ === 0) throw new Error(`${what}: the first`); log.info(`${what} ${a.key}`); }; };
+const Count = component("b.Count", { onSpawn: once("count") });
+attach("Enemy_Wolfos", component("b.Gone", { onRemoved: (a) => log.info(`removed ${a.key}`) }));
+attach("Enemy_Octorok", "b.Late");
+changed.on("multi", () => {
+  try { component("b.Multi", { onSpawn: once("multi") }); } catch (e) { log.info(`multi threw: ${e.message}`); }
+});
+changed.on("go", () => {
+  try { attach("Enemy_Octorok", Count); } catch (e) { log.info(`attach threw: ${e.message}`); }
+  try { component("b.Late", { onSpawn: once("late") }); } catch (e) { log.info(`component threw: ${e.message}`); }
+  log.info(`actors ${stats().actors}`);
+});
+"#,
+    );
+    s.write(
+        "test/t.test.js",
+        r#"let h = 0x811c9dc5;
+for (const c of "local/b") h = Math.imul(h ^ c.charCodeAt(0), 0x01000193) >>> 0;
+const word = "M" + h.toString(16).padStart(8, "0");
+const PING = word + ".Ping", ONCE = word + ".Once", FILL = word + ".Fill", ASK = word + ".Ask", LAST = word + ".Last";
+const MA = `Enemy_${word}_Ma`, MB = `Enemy_${word}_Mb`;
+const start = (game) => game.enterMap("test-field").setFlag(PING, 0, { kind: "int" }).setFlag(ONCE, 0, { kind: "int" })
+  .setFlag(FILL, 0, { kind: "int" }).setFlag(ASK, 0, { kind: "int" }).setFlag(LAST, 0, { kind: "int" });
+const said = (game, p) => game.logs.map((l) => l.text).filter((t) => t.startsWith(p));
+export default {
+  "spawned on each actor there": async (game, assert) => {
+    start(game);
+    for (const k of ["o1", "o2", "o3"])
+      game.setActor(k, { type: "Enemy_Octorok", life: 8, maxLife: 8 });
+    await game.frames(2);
+    game.setSetting("go", 2);
+    await game.frames(2);
+    assert.equal(said(game, "count ").length, 2, JSON.stringify(game.logs));
+    assert.equal(said(game, "late ").length, 2, JSON.stringify(game.logs));
+    assert.deepEqual(said(game, "actors "), ["actors 3"]);
+    assert.deepEqual(said(game, "attach threw"), ["attach threw: count: the first"], "the first throw, thrown after");
+    assert.deepEqual(said(game, "component threw"), ["component threw: late: the first"]);
+  },
+  "removed with no onSpawn": async (game, assert) => {
+    start(game);
+    game.setActor("w", { type: "Enemy_Wolfos", life: 20, maxLife: 20 });
+    await game.frames(2);
+    game.removeActor("w");
+    await game.frames(2);
+    assert.equal(said(game, "removed ").length, 1, JSON.stringify(game.logs));
+  },
+  "a call heard in an event, then again in play": async (game, assert) => {
+    start(game);
+    await game.frames(2);
+    game.setFlag(PING, 1);   // (a tree's set)
+    game.setState({ mode: "movie" });   // (the serial point that hears it: an event)
+    await game.frames(2);
+    assert.deepEqual(said(game, "called "), ["called 1"]);
+    game.setState({ mode: "play" });
+    await game.frames(2);
+    assert.equal(game.flag(PING), 0, "set back in play");
+    game.setFlag(PING, 1);
+    await game.frames(2);
+    assert.deepEqual(said(game, "called "), ["called 1", "called 1"], "the next call heard");
+  },
+  "a call ended while its flag waits leaves the flag alone": async (game, assert) => {
+    start(game);
+    await game.frames(2);
+    game.setFlag(PING, 1);
+    game.setState({ mode: "movie" });
+    await game.frames(2);
+    game.setSetting("stop", 2);
+    await game.frames(2);
+    game.setState({ mode: "play" });
+    await game.frames(3);
+    assert.deepEqual(said(game, "called "), ["called 1"]);
+    assert.equal(game.flag(PING), 1, "no write of 0 after off()");
+  },
+  "a call that ends itself in an event leaves its flag alone": async (game, assert) => {
+    start(game);
+    await game.frames(2);
+    game.setFlag(ONCE, 1);
+    game.setState({ mode: "movie" });
+    await game.frames(2);
+    game.setState({ mode: "play" });
+    await game.frames(3);
+    assert.deepEqual(said(game, "once "), ["once 1"]);
+    assert.equal(game.flag(ONCE), 1, "no write of 0 after its own off()");
+    game.setSetting("rearm", 2);
+    await game.frames(2);
+    assert.equal(game.flag(ONCE), 0, "a new call on the flag sets it back");
+    game.setFlag(ONCE, 1);
+    await game.frames(2);
+    assert.deepEqual(said(game, "again "), ["again 1"], "the new call heard");
+  },
+  "a call that ends itself in play sets its flag back, as before": async (game, assert) => {
+    start(game);
+    await game.frames(2);
+    game.setFlag(ONCE, 1);
+    await game.frames(2);
+    assert.deepEqual(said(game, "once "), ["once 1"]);
+    assert.equal(game.flag(ONCE), 0, "set back in its last step");
+  },
+  "a call heard while the frame's writes are full is set back in the next, and the mod runs on": async (game, assert) => {
+    start(game);
+    await game.frames(2);
+    game.setSetting("fill", 2);
+    await game.frames(1);
+    game.setFlag(PING, 1);
+    await game.frames(1);
+    assert.deepEqual(said(game, "called "), ["called 1"]);
+    assert.equal(game.flag(PING), 1, "no room in its frame");
+    await game.frames(2);
+    assert.equal(game.flag(PING), 0, "set back before the next frame's writes, full again");
+    await game.frames(3);
+    assert.equal(game.flag(ASK), 3, "the answer of before: no room for 6");
+    game.setSetting("fill", 3);
+    await game.frames(3);
+    assert.equal(game.flag(ASK), 9, "the query's answer, written once there is room");
+    game.setFlag(PING, 1);
+    await game.frames(2);
+    assert.deepEqual(said(game, "called "), ["called 1", "called 1"], "the next call heard: the mod was not stopped");
+  },
+  "a call takes one subscription, and is set back after an event with none left": async (game, assert) => {
+    start(game);
+    await game.frames(2);
+    game.setSetting("last", 2);
+    await game.frames(2);
+    assert.deepEqual(said(game, "full: "), ["full: LimitError"], JSON.stringify(game.logs));
+    game.setFlag(LAST, 1);
+    game.setState({ mode: "movie" });
+    await game.frames(2);
+    assert.equal(game.flag(LAST), 1, "not written in the event");
+    game.setState({ mode: "play" });
+    await game.frames(2);
+    assert.equal(game.flag(LAST), 0, "set back in play");
+    game.setFlag(LAST, 1);
+    await game.frames(2);
+    assert.deepEqual(said(game, "last "), ["last 1", "last 1"], "the next call heard");
+  },
+  "types the content declared each get their spawns past a throw": async (game, assert) => {
+    start(game);
+    game.setActor("a1", { type: MA, life: 8, maxLife: 8 });
+    game.setActor("b1", { type: MB, life: 8, maxLife: 8 });
+    game.setActor("b2", { type: MB, life: 8, maxLife: 8 });
+    await game.frames(2);
+    game.setSetting("multi", 2);
+    await game.frames(2);
+    assert.deepEqual(said(game, "multi threw"), ["multi threw: multi: the first"], JSON.stringify(game.logs));
+    assert.equal(said(game, "multi ").length - 1, 2, "the other two actors, of the second type too: " + JSON.stringify(game.logs));
+  },
+  "a call stopped in the frame the game returns to play leaves its flag": async (game, assert) => {
+    start(game);
+    await game.frames(2);
+    game.setFlag(PING, 1);
+    game.setState({ mode: "movie" });
+    await game.frames(2);
+    game.setState({ mode: "play" });
+    game.setSetting("stop", 2);   // (off() after the update that would set it back)
+    await game.frames(3);
+    assert.equal(game.flag(PING), 1, "no write of 0 after off()");
+  },
+  "a call ended in the frame its reset was queued leaves its flag": async (game, assert) => {
+    start(game);
+    await game.frames(2);
+    game.setSetting("kill", 2);
+    await game.frames(1);
+    game.setFlag(PING, 1);
+    await game.frames(3);
+    assert.deepEqual(said(game, "called "), ["called 1"]);
+    assert.equal(game.flag(PING), 1, "no write of 0 after off()");
+  },
+  "a spawn waiting its turn is dropped when its type was detached": async (game, assert) => {
+    start(game);
+    game.setActor("w", { type: "Enemy_Wolfos", life: 20, maxLife: 20 });
+    game.setActor("o", { type: "Enemy_Octorok", life: 8, maxLife: 8 });
+    await game.frames(2);
+    game.setSetting("two", 2);
+    await game.frames(2);
+    assert.deepEqual(said(game, "two "), ["two Enemy_Wolfos"], JSON.stringify(game.logs));
+  },
+};"#,
+    );
+    let r = run_dir(&s, None);
+    for name in [
+        "spawned on each actor there",
+        "removed with no onSpawn",
+        "a call heard in an event, then again in play",
+        "a call ended while its flag waits leaves the flag alone",
+        "a call that ends itself in an event leaves its flag alone",
+        "a call that ends itself in play sets its flag back, as before",
+        "a call heard while the frame's writes are full is set back in the next, and the mod runs on",
+        "a call takes one subscription, and is set back after an event with none left",
+        "types the content declared each get their spawns past a throw",
+        "a call stopped in the frame the game returns to play leaves its flag",
+        "a call ended in the frame its reset was queued leaves its flag",
+        "a spawn waiting its turn is dropped when its type was detached",
+    ] {
+        assert_eq!(status_of(&r, name).status, Status::Passed, "{name}: {r:#?}");
+    }
+}
+
 #[test]
 fn native_hud_actions_restore_unsaved_changes_and_preserve_later_game_state() {
     let s = a_mod(
@@ -7241,4 +8363,39 @@ try {
     );
     let r = run_dir(&s, None);
     assert_eq!(r.counts(), (2, 0, 0), "{r:#?}");
+}
+
+/// The shared claims in the fake game: `claimSharedBy` puts another mod beside the mod under test in `items.rewards`
+/// (its rewards let in), `claimHeldBy` one that holds it alone (a randomizer: the mod's first reward a ClaimError), and
+/// `claimHeldBy(claim, null)` sends every other holder away, a shared claim's too; `claims` lists `items.prices` (the
+/// fake game has no prices' site: its claim alone).
+#[test]
+fn the_fake_game_plays_a_shared_claim() {
+    let s = a_mod(
+        "shared-claim",
+        r#"import { rewards } from "longshot/rules";
+rewards.add({ where: { location: "KokiriForest/00a1b2c3d4e5f607" }, give: { item: "Item_Bomb" } });"#,
+        r#"export default {
+  "beside a mod that shares them": async (game, assert) => {
+    game.claimSharedBy("items.rewards", "other/campaign").claimSharedBy("items.prices", "other/campaign");
+    await game.frames(1);
+    assert.equal(game.dropFor("KokiriForest/00a1b2c3d4e5f607", "Item_Arrow"), "Item_Bomb", "its reward let in");
+    assert.equal(game.claims["items.rewards"], "other/campaign", "the first holder");
+    assert.equal(game.claims["items.prices"], "other/campaign");
+    game.claimHeldBy("items.rewards", null).claimHeldBy("items.prices", null);
+    assert.equal(game.claims["items.rewards"], "local/t", "the others gone: the mod alone");
+  },
+  "a mod that holds them alone": async (game, assert) => {
+    game.claimHeldBy("items.rewards", "other/randomizer");
+    await assert.rejects(game.frames(1), /ClaimError/);
+  },
+};"#,
+    );
+    let manifest = MANIFEST
+        .replace(r#""ui.hud"]"#, r#""ui.hud", "state.write"]"#)
+        .replace(r#""entry": "src/main.js","#, r#""entry": "src/main.js", "multiplayer": "all","#);
+    s.write("mod.toml", crate::testing::toml_of(&manifest));
+    let r = run_dir(&s, None);
+    assert_eq!(status_of(&r, "beside a mod that shares them").status, Status::Passed, "{r:#?}");
+    assert_eq!(status_of(&r, "a mod that holds them alone").status, Status::Passed, "{r:#?}");
 }

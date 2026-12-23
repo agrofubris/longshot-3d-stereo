@@ -13,7 +13,7 @@ namespace ur = mkwvk::upscaler_rows;
 TEST_CASE("Auto (this PC) chooses by the card") {
     using namespace auto_settings;
     // (the copies of the menu's indices agree with upscaler_rows.h)
-    expect((int)GAME == (int)ur::GAME && (int)DLSS == (int)ur::DLSS && (int)FSR4 == (int)ur::FSR4, "upscaler indices as upscaler_rows.h's");
+    expect((int)GAME == (int)ur::GAME && (int)DLSS == (int)ur::DLSS && (int)FSR4 == (int)ur::FSR4 && (int)OFF == (int)ur::OFF, "upscaler indices as upscaler_rows.h's");
     // (RES_FULL, the row a Deck is given, is the menu's 100%: pinned through the same table the Insert menu's row shows, so
     // the Deck arms' "1" cannot drift into meaning something else if the table is ever re-ordered)
     expect(ur::percent(RES_FULL) == 100 && ur::percent(RES_QUALITY) == 67 && ur::percent(RES_BALANCED) == 58 &&
@@ -58,8 +58,21 @@ TEST_CASE("Auto (this PC) chooses by the card") {
     expect(c.resolution == 0, "an integrated GPU beside 8 threads: Minimum's own Render resolution");
     igpu.threads = 4, igpu.ram_mb = 16122;
     c = choose(igpu);
-    expect(c.tier == 1 && c.upscaler == GAME && c.resolution == RES_ULTRA_PERFORMANCE && std::strstr(c.why, "33%"),
-           "an integrated GPU beside 4 threads (i3-1115G4's UHD Graphics): the game's own at 33%");
+    expect(c.tier == 1 && c.upscaler == OFF && c.resolution == RES_ULTRA_PERFORMANCE && std::strstr(c.why, "33%"),
+           "an integrated GPU beside 4 threads (i3-1115G4's UHD Graphics): Off at 33%");
+    expect(!std::strstr(c.why, "game's own upscaler"), "the 4-thread choice logs one upscaler, not the game's own as well");
+    // (#3714: the renderer snaps a share the upscaler has no step for, the game's own network's steps stop at 50%: the choice
+    // must be a pair the Render resolution row holds as it is, or the log says 33% and the game runs 50%)
+    expect(ur::snap_render(c.upscaler, c.resolution) == c.resolution,
+           "the 33% choice is a step of the upscaler it comes with (not snapped to 50%)");
+
+    // (a Steam Deck with SMT off reports 4 threads: its own rule, the game's own at 100%, not Off)
+    Hardware deck4;
+    deck4.vendor = AMD, deck4.integrated = true, deck4.handheld = true, deck4.deck = gpu_clock::kDeckLcd, deck4.threads = 4;
+    deck4.vram_mb = 6144, deck4.screen_w = 1280, deck4.screen_h = 800;
+    c = choose(deck4);
+    expect(c.upscaler == GAME && c.resolution == RES_FULL && !std::strstr(c.why, "33%"),
+           "a Steam Deck reporting 4 threads: the game's own at 100%, not Off at 33%");
 
     Hardware deck;
     deck.vendor = AMD, deck.handheld = true, deck.vram_mb = 1024, deck.screen_w = 1280, deck.screen_h = 800;
@@ -196,7 +209,7 @@ TEST_CASE("Auto (this PC) chooses by the card") {
            "the tiers' own Render resolution: 50%, 75%, then 100%");
     // Every tier resolution and every dedicated/Deck choose() pair is supported by its upscaler spec.
     for (int t = 1; t <= 5; t++) {
-        expect(mkwvk::upscaler_spec::has_twelfth(mkwvk::upscaler_spec::spec_of_legacy(GAME).supported_twelfths, kTierResolution[t]),
+        expect(mkwvk::upscaler_spec::has_twelfth(ur::spec_for(GAME).supported_twelfths, kTierResolution[t]),
                "kTierResolution is supported by Game's own");
     }
     for (uint32_t vram : {4096u, 6144u, 8192u, 12288u, 16384u}) {
@@ -204,13 +217,13 @@ TEST_CASE("Auto (this PC) chooses by the card") {
         rtx_hw.vendor = NVIDIA, rtx_hw.rtx = true, rtx_hw.dlss_built = true, rtx_hw.vram_mb = vram;
         const Choice rc = choose(rtx_hw);
         if (rc.resolution != 0)
-            expect(mkwvk::upscaler_spec::has_twelfth(mkwvk::upscaler_spec::spec_of_legacy(rc.upscaler).supported_twelfths, rc.resolution),
+            expect(mkwvk::upscaler_spec::has_twelfth(ur::spec_for(rc.upscaler).supported_twelfths, rc.resolution),
                    "RTX choose() resolution is supported by its upscaler spec");
         Hardware amd_hw;
         amd_hw.vendor = AMD, amd_hw.rdna4 = true, amd_hw.fsr4_built = true, amd_hw.vram_mb = vram;
         const Choice ac = choose(amd_hw);
         if (ac.resolution != 0)
-            expect(mkwvk::upscaler_spec::has_twelfth(mkwvk::upscaler_spec::spec_of_legacy(ac.upscaler).supported_twelfths, ac.resolution),
+            expect(mkwvk::upscaler_spec::has_twelfth(ur::spec_for(ac.upscaler).supported_twelfths, ac.resolution),
                    "RDNA 4 choose() resolution is supported by its upscaler spec");
     }
 

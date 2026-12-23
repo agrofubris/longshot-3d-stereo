@@ -85,6 +85,7 @@ unsigned full_size_logs = 0;
 struct {
     VkPhysicalDevice physical{};
     bool hdr = false;
+    bool vrs = false;
 } dev;
 struct {
     int hdr = 0;
@@ -117,9 +118,12 @@ bool scene_rgba16f() { return psycho; }
 namespace fsr3_inputs { bool wanted() { return false; } }   // (FSR 3.1, off here too)
 bool world_depth = false;
 unsigned world_depth_calls = 0;
+bool world_depth_known = false;   // (known as it was given: vk_temporal.cpp temporal_world_depth takes an output of the input's
+                                  // size only from a gameplay network, known)
 bool world_depth_wanted() { return world_depth; }
 void temporal_world_depth(VkCommandBuffer, bool known, const Texture *in, const Texture *out, uint32_t out_level) {
-    assert(!known && in == &src && out == &dst && out_level == 0);
+    assert(in == &src && out == &dst && out_level == 0);
+    world_depth_known = known;
     world_depth_calls++;
     seq += "depth;";
 }
@@ -181,7 +185,7 @@ uint64_t armed_key = 0;
 [[maybe_unused]] static VkImage stereo_eyes_image(const Texture *t) { return stereo_eye_right ? t->image + 1000 : t->image; }
 unsigned right_sharpen_calls = 0;
 bool right_sharpen_only = false;
-[[maybe_unused]] static void sharpen_right_eye(VkCommandBuffer, Texture *picture, uint32_t level, const Texture *in, bool only) {
+[[maybe_unused]] static void finish_right_eye_picture(VkCommandBuffer, Texture *picture, uint32_t level, const Texture *in, bool only) {
     assert(stereo_eye_right && picture == &dst && in == &src && level == 0);
     right_sharpen_calls++, right_sharpen_only = only;
 }
@@ -227,6 +231,13 @@ bool movie_upscale(VkCommandBuffer, uint64_t, uint64_t, Texture *) {
 }
 static bool framegen_on() { return false; }
 static bool temporal_note_scene_upscale(bool, const Texture *, const Texture *, uint32_t) { std::abort(); }
+unsigned vrs_notes = 0;
+bool vrs_noted_known = false;
+const Texture *vrs_noted_in = nullptr, *vrs_noted_out = nullptr;
+uint32_t vrs_noted_level = 99;
+static void vrs_note_upscale_pair(bool known, const Texture *in, const Texture *out, uint32_t level) {
+    vrs_notes++, vrs_noted_known = known, vrs_noted_in = in, vrs_noted_out = out, vrs_noted_level = level;
+}
 enum class ViewUse { Sample, Storage };
 // (stereo: the real texture_view gives the right eye its twin's view of an eye image (vk_texture.cpp; tests/test_stereo_eyes.py).
 // Here the left eye's views are 101 and 102, the twins' 201 and 202, so a pass that draws the right eye with the left eye's
@@ -314,7 +325,8 @@ static int run_case(const std::string &mode) {
     }
     if (mode == "view" || mode == "fd-view")
         override_view = true;
-    if (mode == "world-depth")
+    // (9dc-same-world-depth: the full-size pass at 100% Render resolution, not translated here, with the mods' World roots)
+    if (mode == "world-depth" || mode == "9dc-same-world-depth")
         world_depth = true;
     if (mode == "skip")
         src.skip = 1;
@@ -403,7 +415,7 @@ static int run_case(const std::string &mode) {
             const bool ok = right ? right_sharpen_calls == 1 && !right_sharpen_only && !world_layer_calls && !sharpen_calls && !fx_calls
                                   : right_sharpen_calls == 0 && world_layer_calls == 1 && sharpen_calls == 1;
             if (!ok) {
-                printf("RED: %s: after the pass: sharpen_right_eye %u, the left eye's takers wl=%u sh=%u fx=%u\n", mode.c_str(),
+                printf("RED: %s: after the pass: finish_right_eye_picture %u, the left eye's takers wl=%u sh=%u fx=%u\n", mode.c_str(),
                        right_sharpen_calls, world_layer_calls, sharpen_calls, fx_calls);
                 return 13;
             }
@@ -494,8 +506,17 @@ static int run_case(const std::string &mode) {
         } else {
             dispatch_key = 0x0775215f8da720e6ull;
         }
+        dev.vrs = true;
         dispatch_stub_branch((VkCommandBuffer)5, state, &prog, false);
         assert(st_dispatches == 1);
+        const bool want_vrs_known = mode != "finish-movie";
+        if (vrs_notes != 1 || vrs_noted_known != want_vrs_known || vrs_noted_in != &src || vrs_noted_out != &dst ||
+            vrs_noted_level != 0) {
+            printf("RED: %s: vrs_note_upscale_pair (calls=%u known=%d in=%p out=%p level=%u), want known=%d\n",
+                   mode.c_str(), vrs_notes, (int)vrs_noted_known, (const void *)vrs_noted_in, (const void *)vrs_noted_out,
+                   vrs_noted_level, (int)want_vrs_known);
+            return 13;
+        }
         const unsigned want_takes = mode == "finish-movie" ? 0u : 1u;
         const unsigned want_full = (mode == "finish-b10g11r11" || mode == "finish-rgba16f-engine") ? 1u : 0u;
         if (world_layer_calls != want_takes || sharpen_calls != want_takes ||
@@ -539,9 +560,17 @@ static int run_case(const std::string &mode) {
         printf("RED: %s: upscale_stub turned the pass away, its output never written\n", mode.c_str());
         return 8;
     }
-    const bool full_size = mode == "9dc" || mode == "9dc-same" || mode == "9dc-row-off" || mode == "9dc-no-prog";
+    const bool full_size = mode == "9dc" || mode == "9dc-same" || mode == "9dc-same-world-depth" ||
+                           mode == "9dc-row-off" || mode == "9dc-no-prog";
     assert(full_size_logs == (full_size ? 1u : 0u));
-    assert(world_depth_calls == (mode == "world-depth" ? 1u : 0u));
+    assert(world_depth_calls == (world_depth ? 1u : 0u));
+    // (the World roots' depth of a gameplay network's pass is known: at 100% Render resolution its output is the input's size,
+    // which temporal_world_depth turns away from any other network)
+    if (world_depth && world_depth_known != gameplay_network(key)) {
+        printf("RED: %s: the World roots' depth test was given known=%d for network %016llx\n", mode.c_str(),
+               (int)world_depth_known, (unsigned long long)key);
+        return 13;
+    }
     const bool fixed_share_path = mode == "captured" || mode == "world-depth" || mode == "k67" || mode == "k58" ||
                                   mode == "k50" || mode == "k42" || mode == "aa-failure" || mode == "pipeline-failure";
     if (aa_calls != (fixed_share_path ? 1u : 0u)) {
@@ -592,6 +621,7 @@ TEST_CASE("each upscale case") {
     for (const char *c : {"captured", "world-depth", "k67", "k58", "k50", "k42", "near50", "near42", "aa-failure", "other", "r11", "movie", "view",
                           "skip", "mip", "swizzle", "fd", "fd-r11", "fd-view", "fd-pipeline-failure", "fd-no-storage",
                           "fd-no-e5-sample", "fd-no-e5-linear", "fd-null-input-view", "fd-null-output-view", "9dc", "9dc-same",
+                          "9dc-same-world-depth",
                           "9dc-same-r11", "9dc-same-no-storage", "9dc-smaller", "9dc-row-off", "9dc-no-prog", "same-fd", "same", "pipeline-failure", "no-storage",
                           "no-e5-sample", "no-e5-linear", "null-input-view", "null-output-view", "psycho", "psycho-mixed",
                           "psycho-view", "psycho-mip", "psycho-swizzle", "psycho-no-storage", "psycho-pipeline-failure",

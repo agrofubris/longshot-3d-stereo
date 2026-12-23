@@ -3,6 +3,9 @@ ls_test(guest_profile_write SOURCES guest_profile_write.c NO_DOCTEST INCLUDES "$
 # (batch 33-34: the development build's trace and write-watch, their files in the build folder)
 ls_test(re_dev SOURCES re_dev.c NO_DOCTEST INCLUDES "${REPO}/host/posix" DEFINES _GNU_SOURCE ARGS "${CMAKE_BINARY_DIR}"
         FLAGS -std=gnu11 -O1 WARN NEEDS linux TIMEOUT 120)
+# (issue 4440: a slow stretch's log line, and the PC's readings in it)
+ls_test(slow_stretch SOURCES slow_stretch.c NO_DOCTEST INCLUDES "${REPO}/tests/support/a64_stub"
+        $<$<NOT:$<PLATFORM_ID:Windows>>:${REPO}/host/posix> FLAGS -std=gnu11 -O1 WARN)
 # (batch 35-36: the slow-frame recorder HOS_SLOW_FRAMES, and its samplers' wiring)
 ls_test(slow_frames SOURCES slow_frames.cpp slow_frames.c CUTS slow_frames prof_relist INCLUDES "${REPO}/tests/support"
         FLAGS $<$<COMPILE_LANGUAGE:C>:-std=c11>)
@@ -22,6 +25,8 @@ endif()
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
   ls_test(prof_walk_fault SOURCES walk_fault.c NO_DOCTEST CUTS prof_sampling FLAGS -std=gnu11 -O1 -Wall -Werror NEEDS linux TIMEOUT 60)
 endif()
-ls_test(prof_win_walk SOURCES win_walk.c NO_DOCTEST CUTS prof_win_walk FLAGS -std=gnu11 -Wall -Werror NEEDS windows)
+# (the Windows walks: their cases a process each, and where the walks run; ported from #1951's test)
+ls_test(prof_win_walk SOURCES win_walk.cpp win_walk.c NO_DOCTEST CUTS prof_win_walk INCLUDES "${REPO}/tests/support"
+        FLAGS $<$<COMPILE_LANGUAGE:C>:-std=gnu11> $<$<COMPILE_LANGUAGE:C>:-O2> -Wall -Werror -Wno-unused-function NEEDS windows TIMEOUT 600)
 # (left-3: HOS_HLE_STATS's counts and reports; their reader is tests/py/test_hle_stats.py)
 ls_test(hle_stats SOURCES hle_stats.cpp NO_DOCTEST CUTS hle_macro hle_hostcall hle_nvn_dispatch FLAGS -w TIMEOUT 120)

@@ -15,6 +15,8 @@ ls_test(jitter_tie_bias SOURCES jitter_tie_bias.cpp NO_DOCTEST CUTS tie_fns NEED
 ls_test(jitter_tie_bias_replay SOURCES jitter_tie_bias.cpp NO_DOCTEST CUTS tie_camera tie_camera_fsr3 tie_fns_replay tie_dyn_types
         tie_state_head tie_state_tail DEFINES TIE_REPLAY NEEDS vulkan_headers
         FLAGS -Wno-unused-variable -Wno-unused-parameter -Wno-unused-function WARN)
+ls_test(sun_jitter_bias SOURCES sun_jitter_bias.cpp NO_DOCTEST CUTS sun_fns tie_dyn_types sun_state_head sun_gen_hit sun_state_tail
+        NEEDS vulkan_headers FLAGS -Wno-unused-variable -Wno-unused-parameter -Wno-unused-function WARN)
 ls_test(mask_history_retire SOURCES mask_history_retire.cpp CUTS mask_retire)
 ls_test(mesh_args_cleanup SOURCES mesh_args_cleanup.cpp NO_DOCTEST CUTS mesh_args FLAGS -O0 WARN)
 ls_test(history_guard SOURCES history_guard.cpp CUTS history_guard FLAGS -Wall -Wextra)
@@ -38,6 +40,8 @@ ls_test(draw_overhead_lean SOURCES draw_overhead_lean.cpp CUTS dol_header dol_pu
         -Wno-unused-but-set-variable -Wno-unused-function WARN)
 ls_test(draw_pass_step SOURCES draw_pass_step.cpp CUTS draw_pass_keeps draw_pass_step NEEDS vulkan_headers
         INCLUDES "${REPO}/gpu/vk" WARN)
+ls_test(prog_memo_dyn_fast SOURCES prog_memo_dyn_fast.cpp CUTS pm_memo_body NEEDS vulkan_headers
+        INCLUDES "${REPO}/gpu/vk" FLAGS -Wno-missing-field-initializers -Wno-unused-function -Wno-unused-parameter WARN)
 # (batch 23-24: the table tracker's limit; the file's thread_locals light)
 ls_test(tls_objects OPTIMIZE SOURCES tls_objects.cpp)
 ls_test(uint8_quads SOURCES uint8_quads.cpp CUTS uint8_quads u8_restart FLAGS -Wno-unused-variable)
@@ -59,3 +63,5 @@ ls_test(u8_notes SOURCES u8_notes.cpp NO_DOCTEST CUTS u8_notes)
 ls_test(u8_gpu_write SOURCES u8_gpu_write.cpp NO_DOCTEST CUTS u8_gpu_write)
 ls_test(u8_live SOURCES u8_live.cpp NO_DOCTEST CUTS u8_live INCLUDES "${REPO}/gpu/vk"
         FLAGS -Wno-unused-function -Wno-unused-variable)
+ls_test(vrs_gameplay SOURCES vrs_gameplay.cpp CUTS vrs_state_struct vrs_gameplay_active vrs_note_upscale vrs_retired_and_memwrite NEEDS vulkan_headers
+        INCLUDES "${REPO}/gpu/vk" FLAGS -Wno-unused-parameter -Wno-unused-variable WARN)

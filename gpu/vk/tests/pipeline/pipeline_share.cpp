@@ -27,20 +27,15 @@ TEST_CASE("the game's share and the builder's agree, with the menu's names") {
     // the builder's PERCENT stays in the legacy disk order, which the codec's legacy-ID-to-twelfth table decodes)
     CHECK(src_has(mine, "upscaler_spec::"));
     CHECK(src_has(mine, "scale_twelfth::percent_of_twelfth"));
+    CHECK(src_has(theirs, "include_str!(\"../../../../game/upscalers.toml\")"));
     const std::string codec = read_repo_file("game/crates/host-sys/src/upscaler_legacy_codec.rs");
-    const auto percent = numbers(rust_const(theirs, "PERCENT"));
+    const auto builder_twelfths = numbers(rust_const(theirs, "LEGACY_RES_TO_TWELFTH"));
     std::smatch cm;
     REQUIRE_MESSAGE(std::regex_search(codec, cm, std::regex("LEGACY_RESOLUTION_TO_TWELFTH: \\[u8;[^\\]]*\\]\\s*=\\s*\\[([^\\]]*)\\]")),
                     "upscaler_legacy_codec.rs has no LEGACY_RESOLUTION_TO_TWELFTH");
-    std::vector<std::string> legacy_percent;   // (each legacy ID's twelfth as its share: percent_of_twelfth, 0 for Auto)
-    for (const auto& n : numbers(cm[1])) {
-        const int k = std::stoi(n);
-        legacy_percent.push_back(std::to_string(4 <= k && k <= 12 ? (k * 100 + 6) / 12 : 0));
-    }
-    CHECK_MESSAGE(legacy_percent == percent, "the Render resolution's legacy shares differ");
+    CHECK_MESSAGE(numbers(cm[1]) == builder_twelfths, "the Render resolution's legacy shares differ");
     CHECK(src_has(read_repo_file("gpu/vk/scale_twelfth.h"), "percent_of_twelfth"));
     const std::string graphics = read_repo_file("game/mods/graphics/mod.toml"), hdr = read_repo_file("game/mods/hdr/mod.toml");
-    CHECK(toml_options(mod_setting(graphics, "dlss")) == toml_strings(rust_const(theirs, "UPSCALERS")));
     std::vector<std::string> fg = toml_options(mod_setting(graphics, "frame_generation"));
     const std::string mult = mod_setting(graphics, "frame_generation_multiplier");
     REQUIRE(fg.size() == 3);
@@ -98,15 +93,16 @@ TEST_CASE("only pipelines draw() made reach the list") {
     const std::string note = src_block(draw, "bool pipeline_note(");
     CHECK(src_count(note, "if (color_types) state_record(") == 1);
     const std::string gp = src_block(draw, "PipeEntry* graphics_pipeline(");
-    CHECK(src_has(gp, "(p.rt_gi || p.rt_refl) ? false : pipeline_note("));   // (a lit variant's pipelines noted in no list)
+    CHECK(src_has(gp, "p.lit_made() ? false : pipeline_note("));   // (a lit variant's pipelines noted in no list)
     const std::string d = src_block(draw, "void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {");
-    CHECK((src_count(d, "graphics_pipeline(*variant, ") == 1 && src_count(d, "graphics_pipeline(") == 4));   // (longshot: the segmented variant's and the retry's too)
-    CHECK(calls_of(draw, "graphics_pipeline") - src_count(draw, "PipeEntry* graphics_pipeline(") == 4);
-    // (one definition and both calls: only play supplies colour types. Preparation asks for confirmation in slot seven)
-    CHECK(src_count(draw, "pipeline_note(") == 3);
+    CHECK((src_count(d, "graphics_pipeline(*variant, ") == 2 && src_count(d, "graphics_pipeline(") == 5));   // (longshot: the segmented variant's and the retry's too)
+    CHECK(calls_of(draw, "graphics_pipeline") - src_count(draw, "PipeEntry* graphics_pipeline(") == 5);
+    // (one definition, play and both preparation calls: only play supplies colour types)
+    CHECK(src_count(draw, "pipeline_note(") == 4);
     CHECK(src_count(gp, "pipeline_note(key, p, s, at, topo, color_types)") == 1);
     const std::string prep = src_block(draw, "void state_list_prepare(");
-    CHECK(src_count(prep, "pipeline_note(pipeline_key(*p, *s, at, topo), *p, *s, at, topo, nullptr, psycho ? &recorded : nullptr)") == 1);
+    CHECK(src_count(prep, "pipeline_note(pipeline_key(*p, *s, at, topo), *p, *s, at, topo, nullptr, rgba16f ? &recorded : nullptr)") == 1);
+    CHECK(src_count(prep, "pipeline_note(pipeline_key(*alt, *s, at, alt_topo), *alt, *s, at, alt_topo, nullptr, &kept)") == 1);
     for (const char* fn : {"void precompile_run(", "void state_list_prepare("})
         if (src_has(draw, fn)) CHECK((!src_has(src_block(draw, fn), "state_record(") && !src_has(src_block(draw, fn), "graphics_pipeline(")));
     const std::string writers = src_block(draw, "\nvoid state_record(const Program& p, const NvnState& s, const Targets& at, VkPrimitiveTopology topo, const uint8_t color_types[8]) {") + src_block(draw, "\nvoid state_open_locked() {") +

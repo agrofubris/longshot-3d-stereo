@@ -449,6 +449,11 @@ pub struct NodeProps {
     /// A pad Keybind of one input (`pad: "one"`): its first input pressed is its value, named by its place on the
     /// controller (`south`, `l`, never a face letter): a game control's input.
     pub pad_one: bool,
+    /// A Keybind that takes the wheel's notches too (`WheelUp`, `WheelDown`): a mod's action's, which reads presses.
+    pub wheel: bool,
+    /// A one-input pad Keybind that takes the right stick's ways too (`ways`: `rsUp`, `rsDown`, `rsLeft`, `rsRight`): an
+    /// ocarina note's, the only control that takes them.
+    pub ways: bool,
     pub placeholder: Option<Arc<str>>,
     pub max_length: Option<u32>,
     pub multiline: bool,
@@ -465,6 +470,8 @@ pub struct NodeProps {
     pub fullscreen: bool,
     pub action: Action,
     pub key_name: Option<Arc<str>>,
+    /// A ButtonPrompt's (`gameIcon`): the game's own icon of the button or key, no cap, where the game has one.
+    pub game_icon: bool,
     pub title: Option<Arc<str>>,
     pub x: Option<f32>,
     pub y: Option<f32>,
@@ -879,8 +886,8 @@ impl NodeProps {
             match k {
                 "style" => self.style = given(!off, || style_list(v))?,
                 "disabled" => self.disabled = flag(INPUTS)?,
-                "help" => self.help = text_of(INPUTS, 1024)?,
-                "label" => self.label = text_of(INPUTS, 256)?,
+                "help" => self.help = text_of(INPUTS, caps::HELP_BYTES)?,
+                "label" => self.label = text_of(INPUTS, caps::LABEL_BYTES)?,
                 "focusKey" => self.focus_key = text_of(INPUTS, 128)?,
                 "autoFocus" => self.auto_focus = flag(INPUTS)?,
                 "hints" => self.hints = given(!off, || hints(v, k))?,
@@ -1030,6 +1037,8 @@ impl NodeProps {
                     self.pad =
                         self.pad_one || (on && boolean(v, k).map_err(|_| format!("{k} is true, false or \"one\""))?);
                 }
+                "wheel" => self.wheel = flag(&[K::Keybind])?,
+                "ways" => self.ways = flag(&[K::Keybind])?,
                 "placeholder" => self.placeholder = text_of(&[K::TextInput], 1024)?,
                 "maxLength" => self.max_length = int_of(&[K::TextInput], 1, caps::TEXT_BYTES as u32)?,
                 "multiline" => self.multiline = flag(&[K::TextInput])?,
@@ -1049,6 +1058,7 @@ impl NodeProps {
                     self.action = given(on(&[K::ButtonPrompt])?, || pick(v, k, &ACTIONS[..7]))?.unwrap_or_default()
                 }
                 "keyName" => self.key_name = text_of(&[K::ButtonPrompt], 32)?,
+                "gameIcon" => self.game_icon = flag(&[K::ButtonPrompt])?,
                 "title" => self.title = text_of(&[K::Window], 256)?,
                 "x" => self.x = f32_of(&[K::Window], 0.0, 8192.0)?,
                 "y" => self.y = f32_of(&[K::Window], 0.0, 8192.0)?,

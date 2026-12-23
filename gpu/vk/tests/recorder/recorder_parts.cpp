@@ -152,6 +152,9 @@ static struct {
 } dev;
 static const VkSemaphore batch_tl = kBatchTimeline;
 static uint64_t batch_flushed;
+static std::atomic<uint64_t> batch_flushed_seen{0}, batch_done_seen{0};
+static inline void batch_done_note(uint64_t) {}
+static inline bool batch_done_poll(uint64_t*) { return false; }
 static constexpr int FR_SLOT = 1;
 static int flush_reason;
 static void queue_flush_locked() {
@@ -164,6 +167,13 @@ namespace fps_stats { constexpr int kRtGpu = 0; }
 struct FpsRtWait { explicit FpsRtWait(int) {} };
 [[maybe_unused]] static int64_t st_wait_ns;
 static uint64_t rec_part_next;
+// (RX_VK_ASYNC_DLSS off: no job due, no frame's tail held)
+static constexpr bool frame_tail_open = false;
+static bool dlss_async_on() { return false; }
+static uint64_t dlss_async_rec_sent() { return 0; }
+static void dlss_async_due(uint64_t) {}
+static bool memory_tail_open() { return false; }
+static void memory_tail_begin() { fail("a frame's tail begun with async DLSS off"); }
 static struct { int (*ab_value)(const char*, int); } *host = nullptr;
 static void occ_collect() {}
 static void gpu_time_collect(Recording&) {}

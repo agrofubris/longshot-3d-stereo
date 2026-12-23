@@ -648,6 +648,21 @@ export default {
     assert.equal(shown()[0], "@setting:s48");
   },
 
+  "a mod's settings in sections by their group, the first open, a label without its group's name": async (game: Game,
+    assert: Assert) => {
+    const row = (key: string, label: string, group?: string) => ({ kind: "toggle", key, label, ...(group ? { group } : {}) });
+    await start(game, { mods: [{ id: "local/groups", name: "Groups", page: { settings: [
+      row("a", "Lights: more sag", "Lights"), row("snow", "Snow"), row("b", "Lights: less sag", "Lights"),
+      row("c", "Lightsaber", "Lights")] } }] });
+    await press(game, "local/groups");
+    const shown = () => keys(game).filter((k) => k.startsWith("@setting:"));
+    assert.deepEqual(shown(), ["@setting:snow"], "Settings first and open, the group shut");
+    await press(game, "@section:local/groups:Lights");
+    assert.deepEqual(shown(), ["@setting:snow", "@setting:a", "@setting:b", "@setting:c"], "opened, as declared");
+    assert.deepEqual(["a", "b", "c"].map((k) => key(game, `@setting:${k}`).props.label),
+      ["More sag", "Less sag", "Lightsaber"]);
+  },
+
   "a setting's help says its option's line and why it is locked, and a locked row is greyed out": async (game: Game,
     assert: Assert) => {
     // (`hint`: the line of help of the option chosen now; `locked`: why its row is locked now, as the Insert menu says)
@@ -694,6 +709,24 @@ export default {
       "read with options(): the tab holds none");
     await press(game, "@part-next");
     assert.deepEqual(shown(), ["@setting:c"]);
+  },
+
+  "a setting's label and options as its mod's strings translate them, past the UI's bytes, are drawn cut: none refused":
+    async (game: Game, assert: Assert) => {
+    // (a translation is not held to a manifest's 128 bytes: a label past 256 bytes or an option past 128 made the UI
+    //  refuse the page)
+    const label = "Ж".repeat(200), option = "Д".repeat(100);
+    await start(game, { mods: [{ id: "local/words", name: "Words", page: { settings: [
+      { kind: "choice", key: "style", label: "Style", choices: ["Dot", "Ring"],
+        translated: { label, options: [option, "Кольцо"] } },
+      { kind: "toggle", key: "show", label: "Show", translated: { label } }] } }] });
+    await press(game, "local/words");
+    assert.deepEqual(game.faults, [], "the page drawn, no fault");
+    const style = key(game, "@setting:style");
+    assert.match(style.props.label, /^Ж+…$/, "its label cut");
+    assert.match(style.props.options[0], /^Д+…$/, "its option cut");
+    assert.equal(style.props.options[1], "Кольцо", "an option that fits, whole");
+    assert.match(key(game, "@setting:show").props.label, /^Ж+…$/);
   },
 
   "mods that did not load are told once, in one notice of ten seconds, as play begins": async (game: Game, assert: Assert) => {

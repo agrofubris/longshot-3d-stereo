@@ -43,6 +43,7 @@ impl Services {
         game_sites::cost_step!("services.frame_begin", scripts.frame_begin(main, frame));
         // (before any script runs or reads: Link's life and heart containers held to a write)
         game_sites::cost_step!("services.writes_frame", self.writes_frame_step(main));
+        game_sites::cost_step!("services.resets", self.resets_step());
         // (the save's moments: the stores and the journal follow them)
         let on_title = game_core::state::read().map(|s| s.mode == game_core::state::Mode::Title);
         game_sites::cost_step!("services.save_frame", self.save_frame(main, host_sys::time::now_ns(), on_title));
@@ -90,6 +91,8 @@ impl Services {
         game_sites::cost_step!("services.pause_pages", self.pause_pages_step(main, scripts));
         // (items.equipmentChanged at 43)
         game_sites::cost_step!("services.equipment", self.equipment_step(main, scripts));
+        // (the Progress pages' values, while the menu is open with the Debug tools on; order 44)
+        game_sites::cost_step!("services.progress_host", self.progress_host_step(main, scripts));
         // (the calls between mods, their answers, events and registries, the network's and the workers' deliveries)
         game_sites::cost_step!("services.together", self.together_step(main, scripts));
         // (each mod's requestFlush once, in load order, after the together step)
@@ -123,12 +126,17 @@ impl Services {
         // (whether a block of Link's lock-on stands, after the update listeners and the undos: a stopped mod's blocks
         // gone with it; and the mods' preferred lock-on targets)
         game_sites::cost_step!("services.lock_on", self.lock_on_step(main));
+        // (the mods' particle rules, a stopped mod's gone with it)
+        game_sites::cost_step!("services.particles", self.particles_step(main));
         // (the hidden materials: what the mods' code and the undos asked this frame)
         game_sites::cost_step!("services.materials", self.materials_frame_step(main));
         // (the frame's end)
         game_sites::cost_step!("services.rules", self.rules_step(main));
         game_sites::cost_step!("services.title_skip", crate::title_skip::step(&mut game_core::call::OwnThread));
-        game_sites::cost_step!("services.save_now", game_core::save_now::step(&mut game_core::call::OwnThread));
+        game_sites::cost_step!(
+            "services.save_now",
+            game_core::save_now::step(&mut game_core::call::OwnThread, || self.storage.get_mut().save_receipt())
+        );
         game_sites::cost_step!("services.world", self.world_step(main));
         // (the map layers that changed this frame handed to the game side)
         game_sites::cost_step!("services.map_layers", self.map_frame_end(main));
@@ -136,6 +144,7 @@ impl Services {
         game_sites::cost_step!("services.audio_place", self.audio_place(main));
         game_sites::cost_step!("services.gfx", self.gfx_step(main));
         game_sites::cost_step!("services.programs", self.programs_step());
+        game_sites::cost_step!("services.coat", self.coat_step(main, dt));
         game_sites::cost_step!("services.notices", self.notices_frame());
         game_sites::cost_step!("services.ui_frame_end", self.ui_frame_end(main));
         game_sites::cost_step!("services.frame_end", scripts.frame_end(main));

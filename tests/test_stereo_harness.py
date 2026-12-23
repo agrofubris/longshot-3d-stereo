@@ -1015,11 +1015,13 @@ int main() {
         """With the harness on, the Upscaler is held at Off and every frame maker is off: the gates read stereo_harness_on"""
         vk = ROOT / "gpu" / "vk"
         temporal = (vk / "vk_temporal.cpp").read_text(encoding="utf-8")
-        self.assertIn("if (stereo_harness_on()) return ur::GAME;", temporal)
+        # (4.3: the engine is chosen in temporal_active, asked first of all; temporal_mode is its answer)
+        self.assertIn("ActiveUpscaler temporal_active() {\n    if (stereo_harness_on()) return {upscaler_spec::Upscaler::Game, false};", temporal)
+        self.assertIn("int temporal_mode() { return static_cast<int>(temporal_active().engine); }", temporal)
         self.assertIn("(temporal_row() == ur::OFF || temporal_row() == ur::MAKO || (stereo_harness_on() && !stereo_own_network())) && temporal_mode() == ur::GAME",
                       temporal)
         # (the harness itself, one eye a frame, stays at Off: only simultaneous stereo takes the game's own network)
-        own = temporal[temporal.index("bool stereo_own_network() {"):temporal.index("int temporal_mode() {")]
+        own = temporal[temporal.index("bool stereo_own_network() {"):temporal.index("ActiveUpscaler temporal_active() {")]
         self.assertIn("stereo_eye_mode(getenv(\"HOS_STEREO_EYE\")) == 0", own)
         self.assertIn("stereo_eye_mode(getenv(\"HOS_STEREO_EYE\"))", temporal)
         for name, gate in (("vk_framegen.cpp", "bool framegen_on()"), ("vk_fsr3.cpp", "bool fsr3_wanted()"),

@@ -3292,6 +3292,13 @@ void stereo_eyes_mist_note(uint64_t prog, uint32_t w, uint32_t h) {
              (unsigned long long)cur_frame);
 }
 
+bool stereo_eyes_view_projection(float vp[16], const float p[16]) {
+    if (!stereo_eye_right) return false;
+    const float k = eye_k();
+    if (!stereo_eyes_shifting() || !(k > 0.0f)) return true;   // (one camera for both eyes)
+    return stereo_view_projection_patch(vp, p, k, effective_conv(k, pic_p00), camera_in_projection()) != 0;
+}
+
 bool stereo_eyes_camera(uint8_t* block, uint64_t n, uint64_t size, uint64_t prog, int slot) {
     if (!stereo_eye_right || !stereo_eyes_shifting()) return false;
     const float k = eye_k();

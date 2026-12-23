@@ -40,7 +40,7 @@ use super::options::OptionsFile;
 use crate::bindings::Permission;
 use crate::error::{ApiError, ApiResult, ErrorClass};
 use crate::json;
-use crate::manifest::setting::{self, LockedBy, SettingScope, SettingSpec, SettingType};
+use crate::manifest::setting::{self, LockedBy, SettingLayout, SettingScope, SettingSpec, SettingType};
 use crate::manifest::{ModManifest, Version};
 use crate::storage::{Refused, Storage};
 use crate::value::{Json, Value};
@@ -190,12 +190,14 @@ fn host_row() -> SettingSpec {
         preset_exempt: false,
         shown_if: None,
         locked_by: None,
+        preset_values: None,
         hints: Vec::new(),
         default_text: None,
         display_scale: None,
         legacy_id: None,
         renamed_from: Vec::new(),
         native: crate::settings::NativeUse::default(),
+        layout: SettingLayout::default(),
     }
 }
 
@@ -257,12 +259,14 @@ pub fn spec_of(d: &SettingDecl) -> SettingSpec {
         preset_exempt: d.preset_exempt,
         shown_if: d.shown_if.as_ref().map(ToString::to_string),
         locked_by: d.locked_by.clone(),
+        preset_values: d.preset_values.clone(),
         hints,
         default_text: d.format.default_text.as_ref().map(ToString::to_string),
         display_scale: d.format.scale,
         legacy_id: d.legacy_id,
         renamed_from: d.renamed_from.clone(),
         native: d.native.clone(),
+        layout: SettingLayout::default(),
     }
 }
 
@@ -442,7 +446,7 @@ fn options_value(options: &dyn OptionsFile, s: &SettingSpec) -> Option<J> {
             }
             J::from(twelfth.checked_sub(n.first)?)
         }
-        Codec::Int | Codec::Mic | Codec::Gpu if choice => {
+        Codec::Int | Codec::Mic | Codec::Gpu | Codec::Upscaler if choice => {
             J::from(leading_int(&options.line(&s.id)?)?.checked_sub(n.first)?)
         }
         // (the game's language by its code, its place in the row's list: 0, Auto, none chosen or one no mod on adds)
@@ -511,7 +515,12 @@ fn options_lines(
 ) -> Result<Vec<(String, String)>, String> {
     let n = &s.native;
     let choice = matches!(s.kind, SettingType::Choice { .. });
-    let index = || v.as_i64().unwrap_or(0);
+    // (a whole float too: a manifest's default is read as one)
+    let index = || {
+        v.as_i64()
+            .or_else(|| v.as_f64().filter(|n| n.fract() == 0.0 && n.abs() <= 2_147_483_647.0).map(|n| n as i64))
+            .unwrap_or(0)
+    };
     Ok(match n.codec {
         Codec::Size => {
             let i = index();
@@ -575,7 +584,7 @@ fn options_lines(
         Codec::Resolution if choice => {
             vec![(s.id.clone(), index().saturating_add(n.first).to_string())]
         }
-        Codec::Int | Codec::Mic | Codec::Gpu if choice => {
+        Codec::Int | Codec::Mic | Codec::Gpu | Codec::Upscaler if choice => {
             let mut out = vec![(s.id.clone(), index().saturating_add(n.first).to_string())];
             // (a card or a microphone kept by its id too, so it is found again wherever this PC lists it: gpu_choice.h)
             let caps = || sampled.cloned().or_else(host_sys::settings_link::capabilities);
@@ -714,6 +723,8 @@ pub struct SettingRow {
     pub hint: String,
     /// Why the row is locked now, empty when it is not ([`RowState::locked`]).
     pub locked: String,
+    /// A preset's row, its option's values changed since ([`RowState::preset_changed`]).
+    pub preset_changed: bool,
 }
 
 /// What a mod's row says beside its help now, as the Insert menu's rows say it: the Mods tab's rows and the kit's
@@ -727,6 +738,9 @@ pub struct RowState {
     pub locked: String,
     /// The value it shows while a `lockedBy` with a `value` locks it (its own is kept as it is).
     pub shown: Option<J>,
+    /// A preset setting's row whose option chosen fills in rows of which one is not at its value now: the row says
+    /// "<option> (changed)" ([`Settings::preset_changed`]).
+    pub preset_changed: bool,
 }
 
 /// One row of the game's own settings, as the menu draws it (`game.h`'s menu rows).
@@ -760,6 +774,8 @@ pub struct MenuRow {
     pub shown: bool,
     /// Why its mod locked it now (shown, the player's changes refused), empty when it is not.
     pub locked: String,
+    /// A preset's row, its option's values changed since ([`RowState::preset_changed`]).
+    pub preset_changed: bool,
     /// What Longshot's own area mods say of it (empty for another mod's): its prompt's verb and question, a choice's
     /// first value and list, how its arrows move.
     pub native: super::NativeUse,
@@ -787,9 +803,12 @@ pub fn hide_rows_behind_hidden(rows: &mut [MenuRow], shown_if: &[Option<String>]
     }
 }
 
-/// A menu edit queued for the game's thread: the mod, the setting's key, its value, and the capabilities that supplied its
-/// displayed device choices.
-type MenuEdit = (String, String, Option<SettingValue>, Option<Arc<host_sys::settings_link::LsCapabilities>>);
+/// A menu edit queued for the game's thread: either a single setting edit or a coupled legacy upscaler ID (`0..=10`)
+/// whose accompanying `resolution` change resolves against the effective state at application time.
+enum MenuEdit {
+    Set(String, String, Option<SettingValue>, Option<Arc<host_sys::settings_link::LsCapabilities>>),
+    LegacyUpscaler { mod_id: String, key: String, legacy_id: i64 },
+}
 
 #[derive(Default)]
 struct MenuShared {
@@ -814,12 +833,34 @@ impl MenuHandle {
     #[must_use]
     pub fn pending(&self, mod_id: &str, key: &str) -> Option<Option<SettingValue>> {
         let edits = self.shared.edits.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        edits.iter().rev().find(|(m, k, ..)| m == mod_id && k == key).map(|e| e.2.clone())
+        edits.iter().rev().find_map(|e| match e {
+            MenuEdit::Set(m, k, v, _) if m == mod_id && k == key => Some(v.clone()),
+            MenuEdit::LegacyUpscaler { mod_id: m, key: k, legacy_id } if m == mod_id && k == key => {
+                let (engine, _) = host_sys::upscaler_legacy_codec::decode_legacy_upscaler(*legacy_id);
+                Some(Some(SettingValue::Int(i64::from(engine as u8))))
+            }
+            MenuEdit::LegacyUpscaler { mod_id: m, legacy_id, .. } if m == mod_id && key == "resolution" => {
+                let (_, is_aa) = host_sys::upscaler_legacy_codec::decode_legacy_upscaler(*legacy_id);
+                let max_idx = i64::from(host_sys::scale_twelfth::MAX_TWELFTH - host_sys::scale_twelfth::MIN_TWELFTH);
+                is_aa.then_some(Some(SettingValue::Int(max_idx)))
+            }
+            _ => None,
+        })
     }
 
     /// A row's value set by the player; made at the next acquire phase (and told to its mod then). Any thread.
     pub fn set(&self, mod_id: &str, key: &str, value: SettingValue) {
         self.set_sampled(mod_id, key, Some(value), None);
+    }
+
+    /// Queue a legacy upscaler ID (`0..=10`) as one coupled edit so its accompanying `resolution` change resolves
+    /// against the effective resolution at application time. Any thread.
+    pub fn set_legacy_upscaler(&self, mod_id: &str, key: &str, legacy_id: i64) {
+        self.shared.edits.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(MenuEdit::LegacyUpscaler {
+            mod_id: mod_id.to_owned(),
+            key: key.to_owned(),
+            legacy_id,
+        });
     }
 
     /// Remove a player mod override (or reset a `Codec::Resolution` setting to Dynamic `0`).
@@ -836,7 +877,7 @@ impl MenuHandle {
         value: Option<SettingValue>,
         caps: Option<Arc<host_sys::settings_link::LsCapabilities>>,
     ) {
-        self.shared.edits.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push((
+        self.shared.edits.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(MenuEdit::Set(
             mod_id.to_owned(),
             key.to_owned(),
             value,
@@ -886,6 +927,24 @@ pub type Keybind = (Option<String>, Option<String>);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NotKeybind;
 
+/// A preset's option about to be chosen ([`Settings::leave_preset`]).
+struct Chosen {
+    /// The option's index.
+    to: usize,
+    /// Whether some row names it: it fills rows in. Else it is the player's own (Custom).
+    fills_in: bool,
+    /// Whether the option kept until now was one that fills rows in, so Custom's values are the remembered ones.
+    away: bool,
+}
+
+/// A row Custom's own value was put back in ([`Settings::restore_custom`]).
+struct PutBack {
+    row: SettingSpec,
+    /// What was kept there before (`None`: nothing, its default).
+    was: Option<J>,
+    changed: bool,
+}
+
 /// The settings service.
 pub struct Settings {
     options: Arc<dyn OptionsFile>,
@@ -907,6 +966,9 @@ pub struct Settings {
     /// The native mods switched off: their settings stay declared (their values kept, other mods' `shownIf` read
     /// them) but are no rows of the menu.
     hidden: BTreeSet<String>,
+    /// Last observed encoded legacy upscaler ID (`0..=10`) for each `Codec::Upscaler` options setting, so changes from
+    /// coupled resolution updates (including the host's Dynamic resolution toggle) emit `settings.readChanged`.
+    legacy_upscaler: Vec<(String, String, i64)>,
 }
 
 fn row_spec(m: &ModManifest, key: &str) -> Option<SettingSpec> {
@@ -960,6 +1022,7 @@ impl Settings {
             hints_now: BTreeMap::new(),
             locked_now: BTreeMap::new(),
             hidden: BTreeSet::new(),
+            legacy_upscaler: Vec::new(),
         }
     }
 
@@ -974,11 +1037,16 @@ impl Settings {
         let specs = decls.iter().map(spec_of).collect();
         self.native.insert(id.to_owned(), Native { decls: decls.to_vec(), specs, ver, script: false });
         self.menu_dirty = true;
+        self.legacy_upscaler.retain(|(m, _, _)| m != id);
         // (a setting the run sets over the file: shown locked, the player's value kept for the next start)
         for d in decls {
             let line = d.native.codec.binding_line(&d.key).unwrap_or_else(|| d.key.to_string());
             if d.store == Store::Options && self.options.set_by_run(&line) {
                 let _ = self.set_locked(id, &d.key, Some(super::options::SET_BY_RUN));
+            }
+            if d.store == Store::Options && d.native.codec == Codec::Upscaler {
+                let encoded = self.encoded_legacy_upscaler(id, &d.key);
+                self.legacy_upscaler.push((id.to_owned(), d.key.to_string(), encoded));
             }
         }
     }
@@ -1079,12 +1147,28 @@ impl Settings {
         {
             return v;
         }
+        if kept == Kept::Options
+            && s.native.codec == Codec::Upscaler
+            && let Some(raw) = self.options.line(&s.id).and_then(|t| leading_int(&t))
+        {
+            let v = J::from(host_sys::upscaler_legacy_codec::upscaler_from_runtime(raw) as u8);
+            if setting::value_ok(s, &v).is_ok() {
+                return v;
+            }
+        }
         if let Some(sw) = (self.setting_switch)(id, &s.id) {
             if s.native.codec == Codec::Resolution {
                 if let Ok(twelfth) = host_sys::upscaler_legacy_codec::parse_resolution_override(&sw)
                     && let Some(v) = Self::resolution_choice_of(s, i64::from(twelfth))
                 {
                     return v;
+                }
+            } else if s.native.codec == Codec::Upscaler {
+                if let Ok((u, _)) = host_sys::upscaler_legacy_codec::parse_upscaler_override(&sw) {
+                    let v = J::from(u as u8);
+                    if setting::value_ok(s, &v).is_ok() {
+                        return v;
+                    }
                 }
             } else if let Some(v) = line_value(s, &sw) {
                 return v;
@@ -1255,13 +1339,43 @@ impl Settings {
         Ok(setting::json_of(s, &self.run_value(storage, id, m.version, s, Kept::of(s.store))))
     }
 
+    /// Effective canonical dense upscaler engine (`0..=7`) and Native AA flag for a `Codec::Upscaler` setting,
+    /// preferring the canonical options line (`--settings` / player edit / saved) over a raw `setting_switch` override.
+    fn upscaler_engine(&self, id: &str, key: &str) -> (host_sys::upscaler_spec::Upscaler, bool) {
+        if let Some(raw) = self.options.line(key).and_then(|t| leading_int(&t)) {
+            return (host_sys::upscaler_legacy_codec::upscaler_from_runtime(raw), false);
+        }
+        if let Some(sw) = (self.setting_switch)(id, key)
+            && let Ok(pair) = host_sys::upscaler_legacy_codec::parse_upscaler_override(&sw)
+        {
+            return pair;
+        }
+        (host_sys::upscaler_legacy_codec::upscaler_from_runtime(0), false)
+    }
+
+    /// Encoded legacy upscaler ID (`0..=10`) for a `Codec::Upscaler` options setting paired with `resolution`.
+    fn encoded_legacy_upscaler(&self, id: &str, key: &str) -> i64 {
+        let (engine, forced_aa) = self.upscaler_engine(id, key);
+        let twelfth = if forced_aa {
+            host_sys::scale_twelfth::MAX_TWELFTH
+        } else {
+            u8::try_from(self.resolution_twelfth(id, "resolution").unwrap_or(0)).unwrap_or(0)
+        };
+        host_sys::upscaler_legacy_codec::encode_legacy_pair(engine, twelfth).0
+    }
+
     /// Value as external mods see it (`settings.get("<mod>:<id>")`, `settings.readChanged`):
     /// translates `Codec::Resolution` from canonical twelfths (`0` Dynamic, `4..=12`) to legacy resolution IDs
-    /// (`0` = Auto/Dynamic, `1..=9` = fixed scales) so mods keep full compatibility with `main`.
+    /// (`0` = Auto/Dynamic, `1..=9` = fixed scales) and `Codec::Upscaler` from dense engine IDs (`0..=7`) paired with
+    /// `resolution` back to legacy upscaler IDs (`0..=10`, including `2`/`5`/`8` Native AA at 100%) so mods keep full
+    /// compatibility with `main`.
     fn mod_api_value(&self, storage: &Storage, id: &str, ver: Version, s: &SettingSpec, kept: Kept) -> J {
         if kept == Kept::Options && s.native.codec == Codec::Resolution {
             let twelfth = self.resolution_twelfth(id, &s.id).unwrap_or(0);
             return J::from(host_sys::upscaler_legacy_codec::legacy_resolution_from_twelfth(twelfth));
+        }
+        if kept == Kept::Options && s.native.codec == Codec::Upscaler {
+            return J::from(self.encoded_legacy_upscaler(id, &s.id));
         }
         self.run_value(storage, id, ver, s, kept)
     }
@@ -1293,6 +1407,8 @@ impl Settings {
         let (_, s) = m.setting(key).ok_or_else(|| unknown(key))?;
         let s = s.clone();
         let kept = Kept::of(s.store);
+        // (its preset: nothing filled in, but Custom's values remembered for when the player next chooses another)
+        self.leave_preset(storage, id, m.version, &m.settings, &s, Some(value))?;
         if self.put(storage, id, m.version, &s, kept, Some(value), false)? {
             self.queue(id, key, Source::Mod);
             self.menu_dirty |= s.place.is_some();
@@ -1316,7 +1432,8 @@ impl Settings {
 
     /// The player's value for a row of a mod's page (the Mods tab's edit, made on the main thread): `false` when it
     /// is not one of its values, or not editable now (a locked row takes no change of the player's, as the Insert
-    /// menu's takes none).
+    /// menu's takes none; a `readOnly` row is the mod's to write), or is a preset whose Custom values could not be
+    /// remembered or put back.
     pub fn player_set(
         &mut self,
         storage: &mut Storage,
@@ -1326,8 +1443,32 @@ impl Settings {
         json: Option<&str>,
         editable: bool,
     ) -> bool {
-        let locked = row_spec(m, key).is_some() && !self.row_state(storage, id, key).locked.is_empty();
-        !locked && self.player_kept(storage, id, m, key, json, editable)
+        let Some(s) = row_spec(m, key) else { return false };
+        let locked = s.layout.read_only || !self.row_state(storage, id, key).locked.is_empty();
+        if locked {
+            return false;
+        }
+        if !editable {
+            return false;
+        }
+        // (a preset: Custom's values remembered or put back first, then its rows filled in; a mod with no script too,
+        // from its manifest)
+        let value = json.and_then(|t| serde_json::from_str::<J>(t).ok());
+        let (chosen, back) = match self.before_preset(storage, id, m.version, &m.settings, &s, value.as_ref()) {
+            Ok(before) => before,
+            Err(e) => {
+                host_sys::log::warn(&format!("mods: {id}: the setting {key} was not changed: {}", e.message));
+                return false;
+            }
+        };
+        if !self.player_kept(storage, id, m, key, json, editable) {
+            self.undo_custom(storage, id, m.version, back);
+            return false;
+        }
+        if let Some(chosen) = chosen {
+            self.fill_in_preset(storage, id, m.version, &m.settings, &s, &chosen, back);
+        }
+        true
     }
 
     /// As [`Self::player_set`], for a value the player stored before the game started (a test's start settings, as
@@ -1350,6 +1491,17 @@ impl Settings {
             Some(Ok(v)) => Some(v),
             Some(Err(_)) => return false,
         };
+        // (the debug page's key is read from the renderer's key queue, which the wheel never reaches: a notch of it
+        //  would be a key that opens nothing; a mod's own action reads the game's presses and may take one)
+        if key == DEBUG_KEY
+            && v.as_ref()
+                .and_then(|v| v.get("key"))
+                .and_then(J::as_str)
+                .and_then(key_names::vk)
+                .is_some_and(key_names::press_only)
+        {
+            return false;
+        }
         match self.put(storage, id, m.version, &s, Kept::of(s.store), v.as_ref(), true) {
             Err(e) => {
                 host_sys::log::warn(&format!("mods: {id}: the setting {key} was not changed: {}", e.message));
@@ -1383,7 +1535,8 @@ impl Settings {
         }
     }
 
-    /// A mod's page's rows: its declared settings, then the host's Sound volume (a mod that asks for `audio`).
+    /// A mod's page's rows: its declared settings (but those with no row, and the views of another, which has its row
+    /// there), then the host's Sound volume (a mod that asks for `audio`).
     #[must_use]
     pub fn rows(
         &self,
@@ -1393,37 +1546,56 @@ impl Settings {
         save_open: bool,
         storage: &Storage,
     ) -> Vec<SettingRow> {
-        let mut specs: Vec<SettingSpec> = m.settings.iter().filter(|s| !s.native.hidden).cloned().collect();
+        let shown = |s: &&SettingSpec| !s.native.hidden && s.native.codec != super::Codec::View;
+        let mut specs: Vec<SettingSpec> = m.settings.iter().filter(shown).cloned().collect();
         if m.asks(Permission::Audio) {
             specs.push(sound_volume());
         }
-        specs.into_iter().map(|s| self.row(storage, id, m.version, s, running, save_open)).collect()
+        // (the presets among them, found once: only a preset's own row reads whether it is changed)
+        let presets: BTreeSet<&str> =
+            m.settings.iter().filter_map(|s| s.preset_values.as_ref().map(|p| p.setting.as_str())).collect();
+        specs
+            .into_iter()
+            .map(|s| {
+                let preset = presets.contains(s.id.as_str());
+                self.row(storage, id, m, s, running, save_open, preset)
+            })
+            .collect()
     }
 
     /// A mod's "Open debug page" row (a mod that asks for `ui.settings`).
     #[must_use]
     pub fn debug_key_row(&self, id: &str, m: &ModManifest, storage: &Storage) -> Option<SettingRow> {
-        m.asks(Permission::UiSettings).then(|| self.row(storage, id, m.version, debug_key(), true, true))
+        m.asks(Permission::UiSettings).then(|| self.row(storage, id, m, debug_key(), true, true, false))
     }
 
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the page's place (storage, mod, manifest), the row, and its state now"
+    )]
     fn row(
         &self,
         storage: &Storage,
         id: &str,
-        ver: Version,
+        m: &ModManifest,
         s: SettingSpec,
         running: bool,
         save_open: bool,
+        preset: bool,
     ) -> SettingRow {
-        let (v, stored) = self.value_of(storage, id, ver, &s, Kept::of(s.store));
+        let (v, stored) = self.value_of(storage, id, m.version, &s, Kept::of(s.store));
         // (the hint of the value the row shows: its kept one, as the tab shows it)
-        let RowState { hint, locked, shown } = self.row_state_of(storage, id, &s.id, Some(&v));
+        let RowState { hint, locked, shown, .. } = self.row_state_of(storage, id, &s.id, Some(&v));
+        let preset_changed = preset && self.preset_changed(storage, id, m.version, &m.settings, &s);
         SettingRow {
             value: setting::json_of(&s, shown.as_ref().unwrap_or(&v)),
             is_default: !stored,
-            editable: (s.scope != SettingScope::Save || (running && save_open)) && locked.is_empty(),
+            editable: (s.scope != SettingScope::Save || (running && save_open))
+                && locked.is_empty()
+                && !s.layout.read_only,
             hint,
             locked,
+            preset_changed,
             spec: s,
         }
     }
@@ -1432,7 +1604,11 @@ impl Settings {
     /// that does not run, a host's row).
     #[must_use]
     pub fn row_state(&self, storage: &Storage, id: &str, key: &str) -> RowState {
-        self.row_state_of(storage, id, key, None)
+        let mut state = self.row_state_of(storage, id, key, None);
+        if let Some((i, n)) = self.native_spec(id, key) {
+            state.preset_changed = self.preset_changed(storage, id, n.ver, &n.specs, &n.specs[i]);
+        }
+        state
     }
 
     /// [`Self::row_state`], its hint of `value` (the run's when `None`: a system mod's setting switch's, else the kept
@@ -1457,7 +1633,370 @@ impl Settings {
             }
             _ => String::new(),
         };
-        RowState { hint, locked, shown }
+        RowState { hint, locked, shown, preset_changed: false }
+    }
+
+    // ---- presets: a suggestion, filled in ----
+
+    /// Whether `preset` (one of `specs`, mod `id`'s settings) is a preset: a setting some row's `presetValues` names.
+    fn is_preset(specs: &[SettingSpec], preset: &str) -> bool {
+        specs.iter().any(|s| s.preset_values.as_ref().is_some_and(|p| p.setting == preset))
+    }
+
+    /// The option of `preset` that its value `v` is: its index and label (`None`: no choice, or none of its options).
+    fn preset_option<'s>(preset: &'s SettingSpec, v: &J) -> Option<(usize, &'s str)> {
+        let SettingType::Choice { options } = &preset.kind else { return None };
+        let at = usize::try_from(i64::of_value(&from_json(preset, v))).ok()?;
+        options.get(at).map(|o| (at, o.as_str()))
+    }
+
+    /// The rows of `specs` preset `preset` fills in under option `label`, each with its value there.
+    fn preset_values<'s>(specs: &'s [SettingSpec], preset: &str, label: &str) -> Vec<(&'s SettingSpec, &'s J)> {
+        specs
+            .iter()
+            .filter_map(|s| {
+                let p = s.preset_values.as_ref().filter(|p| p.setting == preset)?;
+                p.values.iter().find(|(o, _)| o == label).map(|(_, v)| (s, v))
+            })
+            .collect()
+    }
+
+    /// Whether `preset` (one of `specs`, mod `id`'s) is a preset whose option chosen fills in rows, one of which is not
+    /// at that option's value now: the player changed it since, and its row says "<option> (changed)". `false` for
+    /// any other setting, and under an option no row names (Custom).
+    #[must_use]
+    pub fn preset_changed(
+        &self,
+        storage: &Storage,
+        id: &str,
+        ver: Version,
+        specs: &[SettingSpec],
+        preset: &SettingSpec,
+    ) -> bool {
+        if !Self::is_preset(specs, &preset.id) {
+            return false;
+        }
+        let chosen = self.run_value(storage, id, ver, preset, Kept::of(preset.store));
+        let Some((_, label)) = Self::preset_option(preset, &chosen) else { return false };
+        Self::preset_values(specs, &preset.id, label).into_iter().any(|(s, want)| {
+            let now = self.run_value(storage, id, ver, s, Kept::of(s.store));
+            from_json(s, &now) != from_json(s, want)
+        })
+    }
+
+    /// Where Custom's own value of the row of id `row` is remembered while a preset's fills it in: beside the row, in
+    /// the same file (the options file, the store's scope) or the run, under its id and a `+` (a character no setting's
+    /// id has). One write then holds a preset, its rows and Custom's values, whichever file they are in, so none of them
+    /// reaches the disk without the others. A key a row, not one for them all: together they may pass what one stored
+    /// value may be ([`crate::storage::VALUE_BYTES`]).
+    fn custom_key(row: &str) -> String {
+        format!("{row}+custom")
+    }
+
+    /// A row of the options file's Custom value as a setting of its own: [`Self::custom_key`], a plain line of text
+    /// holding the value's JSON (`null` for none kept: the row's default as it is when Custom comes back). Never the
+    /// row's codec, which may write and read other lines than its own (a device's, `output_res`).
+    fn custom_spec(s: &SettingSpec) -> SettingSpec {
+        let mut c = s.clone();
+        c.id = Self::custom_key(&s.id);
+        c.renamed_from = s.renamed_from.iter().map(|r| Self::custom_key(r)).collect();
+        c.place = None;
+        c.preset_values = None;
+        c.locked_by = None;
+        c.kind = SettingType::Text { max_length: usize::MAX, secret: s.secret() };
+        c.default = J::String(String::new());
+        c.native = super::NativeUse::default();
+        c
+    }
+
+    /// What row `s` of mod `id` holds with nothing kept for it: the pack's preset, else its default.
+    fn unset_value(&self, id: &str, s: &SettingSpec) -> J {
+        let pack = self.options.pack().filter(|_| !super::pack::shared(id));
+        pack.and_then(|p| p.preset(id, s)).unwrap_or_else(|| s.default.clone())
+    }
+
+    /// Custom's own value of row `s`, when one is remembered (under its id, else one it had before): `null` for its
+    /// default, and for one the row does not take any more.
+    fn custom_value(&self, storage: &Storage, id: &str, ver: Version, s: &SettingSpec) -> Result<Option<J>, Refused> {
+        if s.store == Store::Options {
+            // (an empty line: none, as a file that keeps every line keeps a forgotten one)
+            let (v, stored) = self.value_of(storage, id, ver, &Self::custom_spec(s), Kept::Options);
+            let text = v.as_str().filter(|t| stored && !t.is_empty()).map(str::to_owned);
+            return Ok(text.map(|t| {
+                serde_json::from_str::<J>(&t).ok().filter(|v| setting::value_ok(s, v).is_ok()).unwrap_or(J::Null)
+            }));
+        }
+        for row in std::iter::once(&s.id).chain(&s.renamed_from) {
+            let key = Self::custom_key(row);
+            let v = if s.store == Store::Run {
+                self.run.get(&(id.to_owned(), key)).cloned()
+            } else {
+                let text = storage.setting_get(id, ver, s.scope, &key)?;
+                text.and_then(|t| serde_json::from_str::<J>(&t).ok())
+            };
+            if let Some(v) = v {
+                return Ok(Some(if setting::value_ok(s, &v).is_ok() { v } else { J::Null }));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether something is kept for `s` that is none of its values, so that it reads as its default (an option a mod
+    /// update took away).
+    fn keeps_no_value_of_its_own(&self, storage: &Storage, id: &str, ver: Version, s: &SettingSpec) -> bool {
+        let kept = Kept::of(s.store);
+        let any = match kept {
+            Kept::Options => match self.options.pack().filter(|_| !super::pack::shared(id)) {
+                Some(pack) => pack.keeps(id, s),
+                None => std::iter::once(&s.id).chain(&s.renamed_from).any(|k| self.options.line(k).is_some()),
+            },
+            Kept::Run => false,
+            Kept::Mod => matches!(storage.setting_get(id, ver, s.scope, &s.id), Ok(Some(_))),
+        };
+        any && !self.value_of(storage, id, ver, s, kept).1
+    }
+
+    /// The rows of `specs` that preset `preset` sets under any of its options.
+    fn preset_rows<'s>(specs: &'s [SettingSpec], preset: &str) -> impl Iterator<Item = &'s SettingSpec> {
+        specs.iter().filter(move |s| s.preset_values.as_ref().is_some_and(|p| p.setting == preset))
+    }
+
+    /// Before setting `preset` (one of `specs`, mod `id`'s) is given `value` (`None` or `null`: its default): when that
+    /// is an option rows name, the values of the rows the preset sets are remembered as Custom's, a row at its default
+    /// as `null`: every row's when an option no row names (Custom) is left, else those of the rows none is remembered
+    /// for (a mod update may have the preset set more rows than when Custom was left). `None` when `preset` is no
+    /// preset or `value` none of its options. An error, and the preset is not to change: a value could not be
+    /// remembered, or those remembered cannot be read.
+    ///
+    /// The options are those kept, not a run's switch's: the rows written are the kept ones too.
+    fn leave_preset(
+        &mut self,
+        storage: &mut Storage,
+        id: &str,
+        ver: Version,
+        specs: &[SettingSpec],
+        preset: &SettingSpec,
+        value: Option<&J>,
+    ) -> ApiResult<Option<Chosen>> {
+        if !Self::is_preset(specs, &preset.id) {
+            return Ok(None);
+        }
+        let now = self.value_of(storage, id, ver, preset, Kept::of(preset.store)).0;
+        let pack = self.options.pack().filter(|_| !super::pack::shared(id));
+        let next = match value.filter(|v| !v.is_null()) {
+            Some(v) if setting::value_ok(preset, v).is_err() => return Ok(None),
+            Some(v) => v.clone(),
+            None => pack.and_then(|p| p.preset(id, preset)).unwrap_or_else(|| preset.default.clone()),
+        };
+        // (a pack's settings file that could not be read is not written: its rows read as defaults, not Custom's)
+        if preset.store == Store::Options && pack.is_some_and(|p| !p.writable()) {
+            return Err(ApiError::argument("could not change the pack's settings file"));
+        }
+        let (Some((_, now_label)), Some((to, to_label))) =
+            (Self::preset_option(preset, &now), Self::preset_option(preset, &next))
+        else {
+            return Ok(None);
+        };
+        let names = |label: &str| !Self::preset_values(specs, &preset.id, label).is_empty();
+        let chosen = Chosen {
+            to,
+            fills_in: names(to_label),
+            away: names(now_label) || self.keeps_no_value_of_its_own(storage, id, ver, preset),
+        };
+        let refused = |s: &SettingSpec, why: &str| {
+            ApiError::new(
+                ErrorClass::Quota,
+                format!("setting \"{}\": not changed, as its Custom value of \"{}\" {why}", preset.id, s.id),
+            )
+            .with_field(0, s.scope.name())
+        };
+        let mut forgotten = Vec::new();
+        for s in Self::preset_rows(specs, &preset.id) {
+            let remembered = match self.custom_value(storage, id, ver, s) {
+                Ok(v) => v.is_some(),
+                Err(Refused) if chosen.away => {
+                    return Err(refused(s, "cannot be read (the settings there are a newer version's)"));
+                }
+                Err(Refused) => false,
+            };
+            if !(chosen.away && remembered) {
+                forgotten.push(s);
+            }
+        }
+        if !chosen.fills_in {
+            return Ok(Some(chosen));
+        }
+        for (i, s) in forgotten.iter().enumerate() {
+            let (v, stored) = self.value_of(storage, id, ver, s, Kept::of(s.store));
+            // (one file for them all, the manifest's check: the store's scope written once, with the last)
+            let last = i + 1 == forgotten.len();
+            // (a row with nothing kept as null: it comes back as its default then, a mod update's or a pack release's)
+            let v = if stored { v } else { J::Null };
+            if s.store == Store::Options {
+                // (in the options file, with the preset and its rows)
+                let text = J::String(if v.is_null() { "null".to_owned() } else { setting::json_of(s, &v) });
+                self.put(storage, id, ver, &Self::custom_spec(s), Kept::Options, Some(&text), last)
+                    .map_err(|e| refused(s, &format!("could not be kept ({})", e.message)))?;
+                continue;
+            }
+            let key = Self::custom_key(&s.id);
+            if s.store == Store::Run {
+                self.run.insert((id.to_owned(), key), v);
+                continue;
+            }
+            match storage.setting_put(id, ver, s.scope, &key, Some(&v.to_string()), last) {
+                Ok(true) => {}
+                Ok(false) => return Err(refused(s, "could not be kept (the scope holds too many keys)")),
+                Err(Refused) => {
+                    return Err(refused(s, "could not be kept (the settings there are a newer version's)"));
+                }
+            }
+        }
+        Ok(Some(chosen))
+    }
+
+    /// The player's choice of `value` for `preset`, before it is kept: [`Self::leave_preset`], then
+    /// [`Self::restore_custom`]. An error, and nothing changed: the preset is not to change either.
+    fn before_preset(
+        &mut self,
+        storage: &mut Storage,
+        id: &str,
+        ver: Version,
+        specs: &[SettingSpec],
+        preset: &SettingSpec,
+        value: Option<&J>,
+    ) -> ApiResult<(Option<Chosen>, Vec<PutBack>)> {
+        let Some(chosen) = self.leave_preset(storage, id, ver, specs, preset, value)? else {
+            return Ok((None, Vec::new()));
+        };
+        let back = self.restore_custom(storage, id, ver, specs, preset, &chosen)?;
+        Ok((Some(chosen), back))
+    }
+
+    /// The player comes back to an option no row names (Custom): the rows' own values, where they were remembered, put
+    /// back, all of them or, with an error, none; the preset is not to change then. Before the preset's own change, and
+    /// handed to the writer with it, so the file never holds Custom over another option's rows. Returns the rows put
+    /// back, for [`Self::undo_custom`] and [`Self::fill_in_preset`]; none for any other choice.
+    fn restore_custom(
+        &mut self,
+        storage: &mut Storage,
+        id: &str,
+        ver: Version,
+        specs: &[SettingSpec],
+        preset: &SettingSpec,
+        chosen: &Chosen,
+    ) -> ApiResult<Vec<PutBack>> {
+        if chosen.fills_in || !chosen.away {
+            return Ok(Vec::new());
+        }
+        let mut own: Vec<(&SettingSpec, Option<J>)> = Self::preset_rows(specs, &preset.id)
+            .filter_map(|s| {
+                let v = self.custom_value(storage, id, ver, s).ok().flatten()?;
+                // (one as nothing kept gives it: nothing kept, as it was)
+                let unset = setting::json_of(s, &self.unset_value(id, s));
+                Some((s, Some(v).filter(|v| !v.is_null() && setting::json_of(s, v) != unset)))
+            })
+            .collect();
+        // (the defaults first: each gives up its key, which a full store may need for the others)
+        own.sort_by_key(|(_, v)| v.is_some());
+        let mut done = Vec::with_capacity(own.len());
+        for (s, v) in own {
+            let (was, stored) = self.value_of(storage, id, ver, s, Kept::of(s.store));
+            match self.put(storage, id, ver, s, Kept::of(s.store), v.as_ref(), false) {
+                Ok(changed) => done.push(PutBack { row: s.clone(), was: stored.then_some(was), changed }),
+                Err(e) => {
+                    self.undo_custom(storage, id, ver, done);
+                    return Err(e);
+                }
+            }
+        }
+        Ok(done)
+    }
+
+    /// [`Self::restore_custom`] undone, newest first (each step leaves the store as it was, so it has room for it).
+    fn undo_custom(&mut self, storage: &mut Storage, id: &str, ver: Version, done: Vec<PutBack>) {
+        for p in done.into_iter().rev() {
+            if let Err(e) = self.put(storage, id, ver, &p.row, Kept::of(p.row.store), p.was.as_ref(), false) {
+                host_sys::log::warn(&format!("mods: {id}: {} was not put back: {}", p.row.id, e.message));
+            }
+        }
+    }
+
+    /// The player chose an option of preset `preset` (one of `specs`, mod `id`'s settings), and it is kept: a preset is
+    /// a suggestion. Choosing an option rows name fills each of those rows in with its value there (again, when it was
+    /// already chosen), and every row stays the player's to change; [`Self::leave_preset`] remembered Custom's values.
+    /// Coming back to an option no row names (Custom), the rows' own values are `back` already
+    /// ([`Self::restore_custom`]). A row locked now is filled in under its lock, which leaves the row's own value. Each
+    /// row changed is told as the player's change.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the preset's place (storage, mod, version, its settings), the preset, its option and the rows put back"
+    )]
+    fn fill_in_preset(
+        &mut self,
+        storage: &mut Storage,
+        id: &str,
+        ver: Version,
+        specs: &[SettingSpec],
+        preset: &SettingSpec,
+        chosen: &Chosen,
+        back: Vec<PutBack>,
+    ) {
+        let SettingType::Choice { options } = &preset.kind else { return };
+        let option = &options[chosen.to];
+        let mut changed: Vec<String> = back.into_iter().filter(|p| p.changed).map(|p| p.row.id).collect();
+        if chosen.fills_in {
+            // (a value at the row's default kept as its default: the row is not marked changed for it; those first, as
+            // each gives up its key)
+            let mut rows: Vec<(&SettingSpec, Option<&J>)> = Self::preset_values(specs, &preset.id, option)
+                .into_iter()
+                .map(|(s, v)| (s, Some(v).filter(|v| from_json(s, v) != from_json(s, &s.default))))
+                .collect();
+            rows.sort_by_key(|(_, v)| v.is_some());
+            for (s, v) in rows {
+                match self.put(storage, id, ver, s, Kept::of(s.store), v, true) {
+                    Ok(true) => changed.push(s.id.clone()),
+                    Ok(false) => {}
+                    Err(e) => host_sys::log::warn(&format!(
+                        "mods: {id}: the preset's value of {} was not kept: {}",
+                        s.id, e.message
+                    )),
+                }
+            }
+        }
+        if changed.is_empty() {
+            return;
+        }
+        for key in &changed {
+            self.queue(id, key, Source::Player);
+        }
+        self.menu_dirty = true;
+        host_sys::log::info(&format!("mods: {id}: {} {option} filled in {}", preset.id, changed.join(", ")));
+    }
+
+    /// Mod `id`'s presets forget Custom's remembered values (a reset of every setting: nothing to come back to).
+    pub fn forget_custom_values(&mut self, storage: &mut Storage, id: &str, m: &ModManifest) {
+        for s in m.settings.iter().filter(|s| s.preset_values.is_some()) {
+            if s.store == Store::Options {
+                // (in the options file, written with the rows' own resets or not at all; a file that keeps every line
+                // keeps the row's default, which brings back what the reset left)
+                if let Err(e) = self.put(storage, id, m.version, &Self::custom_spec(s), Kept::Options, None, true) {
+                    host_sys::log::warn(&format!(
+                        "mods: {id}: Custom's value of {} was not forgotten: {}",
+                        s.id, e.message
+                    ));
+                }
+                continue;
+            }
+            for row in std::iter::once(&s.id).chain(&s.renamed_from) {
+                let key = Self::custom_key(row);
+                if s.store == Store::Run {
+                    self.run.remove(&(id.to_owned(), key));
+                } else {
+                    let _ = storage.setting_put(id, m.version, s.scope, &key, None, true);
+                }
+            }
+        }
     }
 
     /// A mod's HUD layout as its store keeps it (JSON text: `services::shared::hud_layout_of` reads it).
@@ -1818,6 +2357,108 @@ impl Settings {
         }
     }
 
+    fn apply_set_edit(
+        &mut self,
+        storage: &mut Storage,
+        id: &str,
+        key: &str,
+        v: Option<&SettingValue>,
+        sampled: Option<&host_sys::settings_link::LsCapabilities>,
+    ) {
+        let Some((i, n)) = self.native_spec(id, key) else { return };
+        // (a locked row shows but takes no change: an edit made before it locked comes to nothing; its mod's lock
+        // or its "lockedBy")
+        if self.locked_now.contains_key(&(id.to_owned(), key.to_owned()))
+            || self.declared_lock(storage, id, &n.decls[i]).is_some()
+        {
+            return;
+        }
+        // (the Handheld profile (saved) draws the game's 16:9 or the monitor's shape: a shape past the monitor's
+        // (from the docked list while a change to Handheld waits for the restart, or the control bridge's) is the
+        // monitor's shape before it is compared or written, the one already shown too; a value past the list is
+        // left for the codec to refuse)
+        let clamped = SettingValue::Int(1);
+        let v = match v {
+            Some(&SettingValue::Int(shape))
+                if id == "system/graphics"
+                    && key == "ultrawide"
+                    && self.handheld_saved()
+                    && (2..=aspect_last(sampled)).contains(&shape) =>
+            {
+                Some(&clamped)
+            }
+            v => v,
+        };
+        let (s, ver, kept) = (n.specs[i].clone(), n.ver, Kept::of(n.decls[i].store));
+        // (a preset: its mod's settings, Custom's values remembered or put back first and its rows filled in after)
+        let preset = Self::is_preset(&n.specs, key).then(|| n.specs.clone());
+        let edit = v.map(to_json);
+        let (chosen, back) = match &preset {
+            Some(specs) => match self.before_preset(storage, id, ver, specs, &s, edit.as_ref()) {
+                Ok(before) => before,
+                Err(e) => {
+                    host_sys::log::warn(&format!("mods: {id}: the menu's value of {key} was not kept: {}", e.message));
+                    // (the row shows the option still chosen again)
+                    self.menu_dirty = true;
+                    return;
+                }
+            },
+            None => (None, Vec::new()),
+        };
+        let put = self.put_sampled(storage, id, ver, &s, kept, edit.as_ref(), true, sampled);
+        match (&put, &preset, chosen) {
+            (Ok(_), Some(specs), Some(chosen)) => {
+                self.fill_in_preset(storage, id, ver, specs, &s, &chosen, back);
+            }
+            (Err(_), ..) => self.undo_custom(storage, id, ver, back),
+            _ => {}
+        }
+        match put {
+            // (a button has no value to change: each press is told to its mod)
+            Ok(changed) if changed || matches!(s.kind, SettingType::Button) => {
+                self.queue(id, key, Source::Player);
+                self.menu_dirty = true;
+                if changed && matches!(key, "ultrawide" | "output_res" | "custom_output_size") {
+                    self.pair_follows(storage, id, key);
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                host_sys::log::warn(&format!("mods: {id}: the menu's value of {key} was not kept: {}", e.message))
+            }
+        }
+    }
+
+    fn apply_legacy_upscaler_edit(&mut self, storage: &mut Storage, id: &str, key: &str, legacy_id: i64) {
+        let Some((i, n)) = self.native_spec(id, key) else { return };
+        if self.locked_now.contains_key(&(id.to_owned(), key.to_owned()))
+            || self.declared_lock(storage, id, &n.decls[i]).is_some()
+        {
+            return;
+        }
+        let (engine, is_aa) = host_sys::upscaler_legacy_codec::decode_legacy_upscaler(legacy_id);
+        let val = SettingValue::Int(i64::from(engine as u8));
+        self.apply_set_edit(storage, id, key, Some(&val), None);
+        let max_t = i64::from(host_sys::scale_twelfth::MAX_TWELFTH);
+        let default_t = i64::from(host_sys::scale_twelfth::DEFAULT_FIXED_TWELFTH);
+        let target_t = if is_aa {
+            Some(max_t)
+        } else if host_sys::upscaler_spec::spec_of(engine).native_aa_label.is_some()
+            && self.resolution_twelfth(id, "resolution") == Some(max_t)
+        {
+            Some(default_t)
+        } else {
+            None
+        };
+        if let Some(twelfth) = target_t
+            && let Some((ri, rn)) = self.native_spec(id, "resolution")
+            && let Some(idx) = twelfth.checked_sub(rn.decls[ri].native.first)
+        {
+            let res_val = SettingValue::Int(idx);
+            self.apply_set_edit(storage, id, "resolution", Some(&res_val), None);
+        }
+    }
+
     /// [`Settings::fire`], `running` asked for only when there is something to tell (a save's change, a change
     /// queued): a frame with nothing to tell makes no list.
     pub fn fire_with(
@@ -1828,45 +2469,28 @@ impl Settings {
     ) -> Vec<(String, &'static str, Value)> {
         let edits =
             std::mem::take(&mut *self.menu.shared.edits.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
-        for (id, key, v, sampled) in edits {
-            let Some((i, n)) = self.native_spec(&id, &key) else { continue };
-            // (a locked row shows but takes no change: an edit made before it locked comes to nothing; its mod's lock
-            // or its "lockedBy")
-            if self.locked_now.contains_key(&(id.clone(), key.clone()))
-                || self.declared_lock(storage, &id, &n.decls[i]).is_some()
-            {
-                continue;
+        for edit in edits {
+            match edit {
+                MenuEdit::Set(id, key, v, sampled) => {
+                    self.apply_set_edit(storage, &id, &key, v.as_ref(), sampled.as_deref());
+                }
+                MenuEdit::LegacyUpscaler { mod_id, key, legacy_id } => {
+                    self.apply_legacy_upscaler_edit(storage, &mod_id, &key, legacy_id);
+                }
             }
-            // (the Handheld profile (saved) draws the game's 16:9 or the monitor's shape: a shape past the monitor's
-            // (from the docked list while a change to Handheld waits for the restart, or the control bridge's) is the
-            // monitor's shape before it is compared or written, the one already shown too; a value past the list is
-            // left for the codec to refuse)
-            let v = match v {
-                Some(SettingValue::Int(shape))
-                    if id == "system/graphics"
-                        && key == "ultrawide"
-                        && self.handheld_saved()
-                        && (2..=aspect_last(sampled.as_deref())).contains(&shape) =>
-                {
-                    Some(SettingValue::Int(1))
-                }
-                v => v,
-            };
-            let (s, ver, kept) = (n.specs[i].clone(), n.ver, Kept::of(n.decls[i].store));
-            let edit = v.as_ref().map(to_json);
-            match self.put_sampled(storage, &id, ver, &s, kept, edit.as_ref(), true, sampled.as_deref()) {
-                // (a button has no value to change: each press is told to its mod)
-                Ok(changed) if changed || matches!(s.kind, SettingType::Button) => {
-                    self.queue(&id, &key, Source::Player);
-                    self.menu_dirty = true;
-                    if changed && matches!(key.as_str(), "ultrawide" | "output_res" | "custom_output_size") {
-                        self.pair_follows(storage, &id, &key);
-                    }
-                }
-                Ok(_) => {}
-                Err(e) => {
-                    host_sys::log::warn(&format!("mods: {id}: the menu's value of {key} was not kept: {}", e.message))
-                }
+        }
+        let mut upscaler_changed = Vec::new();
+        for idx in 0..self.legacy_upscaler.len() {
+            let (id, key, was) = &self.legacy_upscaler[idx];
+            let now = self.encoded_legacy_upscaler(id, key);
+            if now != *was {
+                upscaler_changed.push((id.clone(), key.clone()));
+                self.legacy_upscaler[idx].2 = now;
+            }
+        }
+        for (id, key) in upscaler_changed {
+            if !self.changes.iter().any(|(ci, ck, _)| ci == &id && ck == &key) {
+                self.queue(&id, &key, Source::Player);
             }
         }
         let serial = storage.save_serial();
@@ -2020,6 +2644,7 @@ impl Settings {
                         .cloned()
                         .or_else(|| declared.map(|l| l.why.clone()))
                         .unwrap_or_default(),
+                    preset_changed: self.preset_changed(storage, id, n.ver, &n.specs, s),
                     native: d.native.clone(),
                 });
             }
@@ -2232,6 +2857,49 @@ mod tests {
         assert!(s.player_set(&mut st, "system/x", &m, SOUND_VOLUME, Some("50"), true));
         assert!((s.sound_volume(&st, "system/x", m.version) - 0.25).abs() < 1e-9);
         assert!(s.fire(&main, &mut st, &[("system/x".into(), m)]).is_empty(), "the host's rows tell nothing");
+    }
+
+    /// A view of a setting is a second row of it elsewhere in the menu: the mod's own page has the setting alone.
+    #[test]
+    fn a_mods_page_lists_neither_a_hidden_setting_nor_a_view_of_another() {
+        host_sys::fake::reset();
+        let st = storage();
+        let s = Settings::new(Arc::new(MemOptions::with(&[])), Box::new(|_, _| None));
+        let toggle = |id: &str, more: &str| {
+            format!(r#"{{"id":"{id}","type":"toggle","label":"{id}","default":true,"store":"run"{more}}}"#)
+        };
+        let settings =
+            [toggle("on", ""), toggle("on_now", r#","codec":"view""#), toggle("flag", r#","hidden":true"#)].join(",");
+        let m = parse(
+            format!(r#"{{"id":"system/x","name":"X","version":"1.0.0","settings":[{settings}]}}"#).as_bytes(),
+            Reader::System,
+        )
+        .unwrap();
+        let ids: Vec<String> = s.rows("system/x", &m, true, false, &st).into_iter().map(|r| r.spec.id).collect();
+        assert_eq!(ids, ["on"]);
+    }
+
+    /// The "Open debug page" key is read from the renderer's key queue, which the wheel never reaches: a wheel's notch
+    /// is refused there, as a key a mod's own keybind may take.
+    #[test]
+    fn the_debug_pages_key_is_never_the_wheel() {
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let mut s = Settings::new(Arc::new(MemOptions::with(&[])), Box::new(|_, _| None));
+        let m = Arc::new(
+            parse(
+                br#"{"id":"some/x","name":"X","version":"1.0.0","permissions":["ui.settings"],"settings":[
+                    {"id":"step","type":"keybind","label":"Step"}]}"#,
+                Reader::Player,
+            )
+            .unwrap(),
+        );
+        s.attach(&main, &mut st, "some/x", &m);
+        let wheel = Some(r#"{"key":"WheelUp","pad":null}"#);
+        assert!(!s.player_set(&mut st, "some/x", &m, DEBUG_KEY, wheel, true), "the debug page's: no wheel");
+        assert!(s.player_set(&mut st, "some/x", &m, DEBUG_KEY, Some(r#"{"key":"F9","pad":null}"#), true));
+        assert!(s.player_set(&mut st, "some/x", &m, "step", wheel, true), "a mod's own keybind: the wheel too");
     }
 
     #[test]
@@ -2661,6 +3329,812 @@ mod tests {
         }
     }
 
+    /// A preset is a suggestion (`presetValues`): choosing Beginner in the Mods tab or the Insert menu fills its rows in
+    /// with Beginner's values, as the player's changes; every row stays editable, and one the player changes after
+    /// makes the preset's row "changed" until Beginner is chosen again. Custom's own values come back when Custom is
+    /// chosen again. The mod's own `settings.set` of the preset fills nothing in.
+    #[test]
+    fn choosing_a_preset_fills_in_its_rows_which_stay_the_players_and_custom_comes_back() {
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let opts = Arc::new(MemOptions::with(&[]));
+        let mut s = Settings::new(Arc::clone(&opts) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+        let m = Arc::new(
+            parse(
+                br#"{"id":"mooki/rando","name":"R","version":"1.0.0","settings":[
+                  {"id":"preset","type":"choice","label":"Preset","options":["Custom","Beginner","Standard"],
+                   "store":"options","place":{"tab":"gameplay","order":0}},
+                  {"id":"doors","type":"toggle","label":"Doors","store":"options",
+                   "presetValues":{"setting":"preset","values":{"Beginner":true,"Standard":false}}},
+                  {"id":"hearts","type":"slider","label":"Hearts","min":1,"max":20,"default":3,
+                   "store":"options","place":{"tab":"gameplay","order":1},
+                   "presetValues":{"setting":"preset","values":{"Beginner":10}}}]}"#,
+                Reader::Player,
+            )
+            .unwrap(),
+        );
+        s.attach(&main, &mut st, "mooki/rando", &m);
+        let running = [("mooki/rando".to_owned(), Arc::clone(&m))];
+        let id = "mooki/rando";
+        let row = |s: &Settings, st: &Storage, key: &str| {
+            s.rows(id, &m, true, true, st).into_iter().find(|r| r.spec.id == key).unwrap()
+        };
+        let values = |s: &Settings, st: &Storage| (row(s, st, "doors").value, row(s, st, "hearts").value);
+        // (Custom: the player's own)
+        assert!(s.player_set(&mut st, id, &m, "doors", Some("false"), true));
+        assert!(s.player_set(&mut st, id, &m, "hearts", Some("5"), true));
+        // (Beginner: filled in, every row still editable, the preset not changed)
+        assert!(s.player_set(&mut st, id, &m, "preset", Some("1"), true));
+        assert_eq!(values(&s, &st), ("true".into(), "10".into()), "Beginner's values filled in");
+        assert!(
+            row(&s, &st, "doors").editable
+                && row(&s, &st, "hearts").editable
+                && row(&s, &st, "doors").locked.is_empty()
+        );
+        assert!(!row(&s, &st, "preset").preset_changed);
+        // (a row changed after: kept, and the preset's row says it is changed)
+        assert!(s.player_set(&mut st, id, &m, "hearts", Some("7"), true), "a filled-in row is the player's to change");
+        assert_eq!(row(&s, &st, "hearts").value, "7");
+        assert!(row(&s, &st, "preset").preset_changed, "Beginner (changed)");
+        assert!(!row(&s, &st, "hearts").preset_changed, "only the preset's row says it");
+        s.fire(&main, &mut st, &running);
+        let menu = |s: &Settings, key: &str| s.menu().rows().iter().find(|r| r.key == key).cloned().unwrap();
+        assert!(menu(&s, "preset").preset_changed, "the Insert menu's row too");
+        assert!(menu(&s, "hearts").locked.is_empty());
+        // (Beginner chosen again: its values again)
+        assert!(s.player_set(&mut st, id, &m, "preset", Some("1"), true));
+        assert_eq!(values(&s, &st), ("true".into(), "10".into()), "Beginner again puts its values back");
+        assert!(!row(&s, &st, "preset").preset_changed);
+        // (Standard, from the Insert menu: only the rows it names; hearts keeps Beginner's)
+        s.menu().set(id, "preset", SettingValue::Int(2));
+        s.fire(&main, &mut st, &running);
+        assert_eq!(values(&s, &st), ("false".into(), "10".into()), "Standard names doors alone");
+        // (Custom: its own values back, from before Beginner)
+        s.menu().set(id, "preset", SettingValue::Int(0));
+        s.fire(&main, &mut st, &running);
+        assert_eq!(values(&s, &st), ("false".into(), "5".into()), "Custom's own values come back");
+        assert!(!row(&s, &st, "preset").preset_changed, "Custom is never changed");
+        // (the mod's own set of the preset fills nothing in)
+        s.set(&main, &mut st, id, &m, "preset", &J::from(1)).unwrap();
+        assert_eq!(values(&s, &st), ("false".into(), "5".into()), "the mod's own set: nothing filled in");
+        assert!(row(&s, &st, "preset").preset_changed, "and its rows differ from Beginner's");
+    }
+
+    /// A store on `disk`, of the launcher profile whose list is `list`.
+    fn storage_of(disk: &Arc<MemDisk>, list: &str) -> Storage {
+        Storage::new(StorageConfig {
+            disk: Arc::clone(disk) as Arc<dyn Disk>,
+            root: "/u/modstore".into(),
+            save_root: None,
+            save_profile: None,
+            mods_list: Some(list.to_owned()),
+            save_user: Box::new(|| None),
+        })
+    }
+
+    /// A mod whose preset (Custom, Beginner, Standard) and one row it sets, `hearts`, are kept in the options file.
+    fn preset_man() -> Arc<ModManifest> {
+        Arc::new(
+            parse(
+                br#"{"id":"mooki/rando","name":"R","version":"1.0.0","settings":[
+                  {"id":"preset","type":"choice","label":"Preset","options":["Custom","Beginner","Standard"],
+                   "store":"options","place":{"tab":"gameplay","order":0}},
+                  {"id":"hearts","type":"slider","label":"Hearts","min":1,"max":20,"default":3,
+                   "store":"options","place":{"tab":"gameplay","order":1},
+                   "presetValues":{"setting":"preset","values":{"Beginner":10,"Standard":12}}}]}"#,
+                Reader::Player,
+            )
+            .unwrap(),
+        )
+    }
+
+    /// [`preset_man`], kept in the mod's settings store (`scope = "profile"`) instead of the options file.
+    fn store_preset_man() -> Arc<ModManifest> {
+        Arc::new(
+            parse(
+                br#"{"id":"mooki/rando","name":"R","version":"1.0.0","settings":[
+                  {"id":"preset","type":"choice","label":"Preset","options":["Custom","Beginner","Standard"],
+                   "scope":"profile"},
+                  {"id":"hearts","type":"slider","label":"Hearts","min":1,"max":20,"default":3,"scope":"profile",
+                   "presetValues":{"setting":"preset","values":{"Beginner":10,"Standard":12}}}]}"#,
+                Reader::Player,
+            )
+            .unwrap(),
+        )
+    }
+
+    /// Custom's values of rows kept in the options file are kept in that file too, beside them: one write holds the
+    /// preset, its rows and Custom's values, so the mod's settings store (another file, its own writer) failing to be
+    /// written, or being full, loses none of them. Whichever the manifest declares first.
+    #[test]
+    fn customs_values_of_the_options_files_rows_are_kept_in_that_file() {
+        for (preset_first, full) in [(true, false), (false, false), (true, true), (false, true)] {
+            host_sys::fake::reset();
+            let main = MainThread::for_tests();
+            let disk = Arc::new(WrittenDisk::default());
+            disk.refuse_writes.store(!full, std::sync::atomic::Ordering::Relaxed);
+            let options = Arc::new(MemOptions::with(&[]));
+            let preset =
+                r#"{"id":"preset","type":"choice","label":"P","options":["Custom","Beginner"],"store":"options"}"#;
+            let row = |id: &str| {
+                format!(
+                    r#"{{"id":"{id}","type":"slider","label":"L","min":1,"max":20,"store":"options",
+                        "presetValues":{{"setting":"preset","values":{{"Beginner":10}}}}}}"#
+                )
+            };
+            let rows = format!("{},{}", row("a"), row("b"));
+            let list = if preset_first { format!("{preset},{rows}") } else { format!("{rows},{preset}") };
+            let (m, id) = (man_of(0, &list), "mooki/rando");
+            let start = || {
+                let mut st = Storage::new(StorageConfig {
+                    disk: Arc::clone(&disk) as Arc<dyn Disk>,
+                    root: "/u/modstore".into(),
+                    save_root: None,
+                    save_profile: None,
+                    mods_list: Some("/p/profile.json".into()),
+                    save_user: Box::new(|| None),
+                });
+                let mut s = Settings::new(Arc::clone(&options) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+                s.attach(&main, &mut st, id, &m);
+                (s, st)
+            };
+            let (mut s, mut st) = start();
+            if full {
+                fill_store(&mut st, &m, crate::storage::KEYS);
+            }
+            let says = format!("preset first: {preset_first}, full: {full}");
+            for (key, json) in [("a", "5"), ("b", "6"), ("preset", "1")] {
+                assert!(s.player_set(&mut st, id, &m, key, Some(json), true), "{key}={json} ({says})");
+            }
+            let _ = st.wait_written(5_000_000_000);
+            // (the next start: what the store's disk has, and the options file)
+            let (mut s, mut st) = start();
+            assert_eq!(s.value(&st, id, &m, "a").unwrap(), "10", "{says}");
+            assert!(s.player_set(&mut st, id, &m, "preset", Some("0"), true), "{says}");
+            let values = ["a", "b"].map(|k| s.value(&st, id, &m, k).unwrap());
+            assert_eq!(values, ["5", "6"], "Custom's own ({says})");
+        }
+    }
+
+    /// Custom's values are remembered however long they are: all of them together may pass what one stored value may
+    /// be, and a file holding such a value is put aside whole at the next start, with every setting in it.
+    #[test]
+    fn customs_long_values_come_back_after_a_restart() {
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let rows: Vec<String> = (0..80)
+            .map(|i| {
+                format!(
+                    r#"{{"id":"t{i}","type":"text","label":"T","maxLength":4096,
+                        "presetValues":{{"setting":"preset","values":{{"Beginner":"b"}}}}}}"#
+                )
+            })
+            .collect();
+        let m = Arc::new(
+            parse(
+                format!(
+                    r#"{{"id":"mooki/long","name":"L","version":"1.0.0","settings":[
+                      {{"id":"preset","type":"choice","label":"Preset","options":["Custom","Beginner"]}},
+                      {{"id":"other","type":"toggle","label":"Other"}},{}]}}"#,
+                    rows.join(",")
+                )
+                .as_bytes(),
+                Reader::Player,
+            )
+            .unwrap(),
+        );
+        let id = "mooki/long";
+        let start = || {
+            let mut st = storage_of(&disk, "/p/profile.json");
+            let mut s = Settings::new(Arc::new(MemOptions::with(&[])), Box::new(|_, _| None));
+            s.attach(&main, &mut st, id, &m);
+            (s, st)
+        };
+        let long = serde_json::to_string(&"x".repeat(4096)).unwrap();
+        let (mut s, mut st) = start();
+        assert!(s.player_set(&mut st, id, &m, "other", Some("true"), true));
+        for i in 0..80 {
+            assert!(s.player_set(&mut st, id, &m, &format!("t{i}"), Some(&long), true));
+        }
+        assert!(s.player_set(&mut st, id, &m, "preset", Some("1"), true));
+        assert_eq!(s.value(&st, id, &m, "t0").unwrap(), "\"b\"");
+        assert!(st.wait_written(5_000_000_000));
+        let (mut s, mut st) = start();
+        assert_eq!(s.value(&st, id, &m, "other").unwrap(), "true", "the store is read again, not put aside");
+        assert_eq!(s.value(&st, id, &m, "preset").unwrap(), "1");
+        assert!(s.player_set(&mut st, id, &m, "preset", Some("0"), true));
+        for i in 0..80 {
+            assert_eq!(s.value(&st, id, &m, &format!("t{i}")).unwrap(), long, "Custom's own t{i}");
+        }
+    }
+
+    /// Custom's values that cannot be remembered (a full store, or one a newer version wrote) are not written over:
+    /// the preset is not chosen, in the Mods tab nor in the Insert menu. (Rows kept in the store: those of the options
+    /// file are remembered in it.)
+    #[test]
+    fn a_preset_is_not_chosen_when_customs_values_cannot_be_remembered() {
+        for full in [true, false] {
+            host_sys::fake::reset();
+            let main = MainThread::for_tests();
+            let disk = Arc::new(MemDisk::new());
+            let m = store_preset_man();
+            let id = "mooki/rando";
+            if !full {
+                let mut newer = storage_of(&disk, "/p/profile.json");
+                for sc in [SettingScope::Global, SettingScope::Profile] {
+                    newer.setting_put(id, Version { major: 9, ..m.version }, sc, "x", Some("1"), true).unwrap();
+                }
+                assert!(newer.wait_written(5_000_000_000));
+            }
+            let mut st = storage_of(&disk, "/p/profile.json");
+            let mut s = Settings::new(Arc::new(MemOptions::with(&[])), Box::new(|_, _| None));
+            s.attach(&main, &mut st, id, &m);
+            if full {
+                // (the player's value, then the store at its limit)
+                assert!(s.player_set(&mut st, id, &m, "hearts", Some("5"), true));
+                fill_store(&mut st, &m, crate::storage::KEYS - 1);
+            }
+            let values = |s: &Settings, st: &Storage| {
+                (s.value(st, id, &m, "preset").unwrap(), s.value(st, id, &m, "hearts").unwrap())
+            };
+            let own = values(&s, &st);
+            assert_eq!(own.0, "0");
+            assert!(!s.player_set(&mut st, id, &m, "preset", Some("1"), true), "said to the caller (full: {full})");
+            assert_eq!(values(&s, &st), own, "the Mods tab: Custom still, its value kept (full: {full})");
+            s.menu().set(id, "preset", SettingValue::Int(1));
+            s.fire(&main, &mut st, &[(id.to_owned(), Arc::clone(&m))]);
+            assert_eq!(values(&s, &st), own, "the Insert menu: the same (full: {full})");
+        }
+    }
+
+    /// Rows kept in the options file are each launcher profile's own, and so are Custom's values remembered for them:
+    /// two profiles that share the game's user folder never get each other's.
+    #[test]
+    fn customs_values_are_each_launcher_profiles_own() {
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(MemDisk::new());
+        let m = preset_man();
+        let id = "mooki/rando";
+        let files = [Arc::new(MemOptions::with(&[])), Arc::new(MemOptions::with(&[]))];
+        let run = |n: usize, edits: &[(&str, &str)]| {
+            let mut st = storage_of(&disk, ["/a/profile.json", "/b/profile.json"][n]);
+            let mut s = Settings::new(Arc::clone(&files[n]) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+            s.attach(&main, &mut st, id, &m);
+            for (key, json) in edits {
+                assert!(s.player_set(&mut st, id, &m, key, Some(json), true));
+            }
+            assert!(st.wait_written(5_000_000_000));
+            s.value(&st, id, &m, "hearts").unwrap()
+        };
+        assert_eq!(run(0, &[("hearts", "5"), ("preset", "1")]), "10");
+        assert_eq!(run(1, &[("hearts", "7"), ("preset", "1")]), "10");
+        assert_eq!(run(0, &[("preset", "0")]), "5", "the first profile's own");
+        assert_eq!(run(1, &[("preset", "0")]), "7", "the second's");
+    }
+
+    /// The mod's own `settings.set` of its preset fills nothing in, so the rows still hold Custom's values: they are
+    /// remembered then too, for the player who chooses another preset after it.
+    #[test]
+    fn customs_values_come_back_after_the_mod_chose_a_preset_itself() {
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let mut s = Settings::new(Arc::new(MemOptions::with(&[])), Box::new(|_, _| None));
+        let (m, id) = (preset_man(), "mooki/rando");
+        s.attach(&main, &mut st, id, &m);
+        assert!(s.player_set(&mut st, id, &m, "hearts", Some("5"), true));
+        s.set(&main, &mut st, id, &m, "preset", &J::from(1)).unwrap();
+        assert_eq!(s.value(&st, id, &m, "hearts").unwrap(), "5", "nothing filled in");
+        assert!(s.player_set(&mut st, id, &m, "preset", Some("2"), true));
+        assert_eq!(s.value(&st, id, &m, "hearts").unwrap(), "12", "Standard's");
+        assert!(s.player_set(&mut st, id, &m, "preset", Some("0"), true));
+        assert_eq!(s.value(&st, id, &m, "hearts").unwrap(), "5", "Custom's own");
+    }
+
+    /// A preset set for the run alone (`LONGSHOT_SET`) hides the option kept: what is remembered goes by the kept one,
+    /// so Custom's values are not written over unremembered.
+    #[test]
+    fn a_preset_set_for_the_run_does_not_lose_customs_values() {
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let opts = Arc::new(MemOptions::with(&[]));
+        let (m, id) = (preset_man(), "mooki/rando");
+        let of_run = |_: &str, key: &str| (key == "preset").then(|| "1".to_owned());
+        let mut s = Settings::new(Arc::clone(&opts) as Arc<dyn OptionsFile>, Box::new(of_run));
+        s.attach(&main, &mut st, id, &m);
+        assert!(s.player_set(&mut st, id, &m, "hearts", Some("5"), true));
+        assert!(s.player_set(&mut st, id, &m, "preset", Some("2"), true));
+        assert!(s.player_set(&mut st, id, &m, "preset", Some("0"), true));
+        assert_eq!(s.value(&st, id, &m, "hearts").unwrap(), "5", "Custom's own");
+    }
+
+    /// A mod at version 1.`minor`.0 whose settings are `settings` (JSON).
+    fn man_of(minor: u32, settings: &str) -> Arc<ModManifest> {
+        let text = format!(r#"{{"id":"mooki/rando","name":"R","version":"1.{minor}.0","settings":[{settings}]}}"#);
+        Arc::new(parse(text.as_bytes(), Reader::Player).unwrap())
+    }
+
+    /// `n` more keys kept in the mod's settings store, at no setting's name.
+    fn fill_store(st: &mut Storage, m: &ModManifest, n: usize) {
+        for i in 0..n {
+            assert_eq!(
+                st.setting_put("mooki/rando", m.version, SettingScope::Profile, &format!("k{i}"), Some("1"), false),
+                Ok(true)
+            );
+        }
+    }
+
+    /// Coming back to Custom in a store at its key limit: a row Beginner put at its default needs its key again, which
+    /// the row Beginner gave a value of its own holds until it is put back. Both come back, whichever the manifest
+    /// declares first, and are there the next time too.
+    #[test]
+    fn customs_values_come_back_through_a_full_store() {
+        for own_first in [true, false] {
+            host_sys::fake::reset();
+            let main = MainThread::for_tests();
+            let mut st = storage();
+            let mut s = Settings::new(Arc::new(MemOptions::with(&[])), Box::new(|_, _| None));
+            let own = r#"{"id":"own","type":"toggle","label":"O",
+                "presetValues":{"setting":"preset","values":{"Beginner":false}}}"#;
+            let filled = r#"{"id":"filled","type":"toggle","label":"F",
+                "presetValues":{"setting":"preset","values":{"Beginner":true}}}"#;
+            let rows = if own_first { [own, filled] } else { [filled, own] }.join(",");
+            let preset = r#"{"id":"preset","type":"choice","label":"P","options":["Custom","Beginner"]}"#;
+            let (m, id) = (man_of(0, &format!("{preset},{rows}")), "mooki/rando");
+            s.attach(&main, &mut st, id, &m);
+            let values = |s: &Settings, st: &Storage| {
+                ["preset", "own", "filled"].map(|k| s.value(st, id, &m, k).unwrap()).join(" ")
+            };
+            assert!(s.player_set(&mut st, id, &m, "own", Some("true"), true));
+            // (with the preset's key and the two remembered values, the store is at its limit)
+            fill_store(&mut st, &m, crate::storage::KEYS - 4);
+            for round in 0..2 {
+                assert!(s.player_set(&mut st, id, &m, "preset", Some("1"), true));
+                assert_eq!(values(&s, &st), "1 false true", "Beginner's (own first: {own_first}, round {round})");
+                assert!(s.player_set(&mut st, id, &m, "preset", Some("0"), true));
+                assert_eq!(values(&s, &st), "0 true false", "Custom's (own first: {own_first}, round {round})");
+            }
+        }
+    }
+
+    /// One of Custom's values that cannot be put back (its key was taken since, and the store is full): Custom is not
+    /// chosen, nothing changes, and the values stay remembered, for when there is room.
+    #[test]
+    fn custom_is_not_chosen_while_its_values_cannot_be_put_back() {
+        for insert_menu in [false, true] {
+            host_sys::fake::reset();
+            let main = MainThread::for_tests();
+            let mut st = storage();
+            let mut s = Settings::new(Arc::new(MemOptions::with(&[])), Box::new(|_, _| None));
+            let row = |id: &str| {
+                format!(
+                    r#"{{"id":"{id}","type":"toggle","label":"L",
+                        "presetValues":{{"setting":"preset","values":{{"Beginner":false}}}}}}"#
+                )
+            };
+            let preset = r#"{"id":"preset","type":"choice","label":"P","options":["Custom","Beginner"]}"#;
+            let (m, id) = (man_of(0, &format!("{preset},{},{}", row("a"), row("b"))), "mooki/rando");
+            s.attach(&main, &mut st, id, &m);
+            let running = [(id.to_owned(), Arc::clone(&m))];
+            let choose = |s: &mut Settings, st: &mut Storage, n: i64| {
+                if insert_menu {
+                    s.menu().set(id, "preset", SettingValue::Int(n));
+                    s.fire(&main, st, &running);
+                } else {
+                    s.player_set(st, id, &m, "preset", Some(&n.to_string()), true);
+                }
+            };
+            let values =
+                |s: &Settings, st: &Storage| ["preset", "a", "b"].map(|k| s.value(st, id, &m, k).unwrap()).join(" ");
+            for k in ["a", "b"] {
+                assert!(s.player_set(&mut st, id, &m, k, Some("true"), true));
+            }
+            choose(&mut s, &mut st, 1);
+            assert_eq!(values(&s, &st), "1 false false");
+            // (room for one of the two)
+            fill_store(&mut st, &m, crate::storage::KEYS - 4);
+            for _ in 0..2 {
+                choose(&mut s, &mut st, 0);
+                assert_eq!(values(&s, &st), "1 false false", "Beginner still, its rows with it ({insert_menu})");
+                choose(&mut s, &mut st, 1);
+            }
+            assert_eq!(st.setting_put(id, m.version, SettingScope::Profile, "k0", None, false), Ok(true));
+            choose(&mut s, &mut st, 0);
+            assert_eq!(values(&s, &st), "0 true true", "with room, Custom's own ({insert_menu})");
+        }
+    }
+
+    /// The disk never holds Custom chosen over the preset's rows: a game that ends between two writes would start so,
+    /// and the next preset would remember the wrong values as Custom's.
+    #[test]
+    fn custom_and_its_values_are_written_at_once() {
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let disk = Arc::new(WrittenDisk::default());
+        let mut st = Storage::new(StorageConfig {
+            disk: Arc::clone(&disk) as Arc<dyn Disk>,
+            root: "/u/modstore".into(),
+            save_root: None,
+            save_profile: None,
+            mods_list: None,
+            save_user: Box::new(|| None),
+        });
+        st.write_at_once_for_tests();
+        let mut s = Settings::new(Arc::new(MemOptions::with(&[])), Box::new(|_, _| None));
+        let row = |id: &str| {
+            format!(
+                r#"{{"id":"{id}","type":"slider","label":"L","min":1,"max":20,
+                    "presetValues":{{"setting":"preset","values":{{"Beginner":10}}}}}}"#
+            )
+        };
+        let preset = r#"{"id":"preset","type":"choice","label":"P","options":["Custom","Beginner"]}"#;
+        let (m, id) = (man_of(0, &format!("{preset},{},{}", row("a"), row("b"))), "mooki/rando");
+        s.attach(&main, &mut st, id, &m);
+        for (key, json) in [("a", "5"), ("b", "6"), ("preset", "1"), ("preset", "0")] {
+            assert!(s.player_set(&mut st, id, &m, key, Some(json), true));
+        }
+        let files = disk.files.lock().unwrap().clone();
+        let of = |text: &str, key: &str| {
+            let v: J = serde_json::from_str(text).unwrap();
+            fn find(v: &J, key: &str) -> Option<i64> {
+                match v {
+                    J::Object(o) => o.get(key).and_then(J::as_i64).or_else(|| o.values().find_map(|v| find(v, key))),
+                    _ => None,
+                }
+            }
+            find(&v, key)
+        };
+        assert!(files.iter().any(|f| of(f, "preset") == Some(1)), "Beginner was written: {files:?}");
+        for f in files.iter().skip_while(|f| of(f, "preset") != Some(1)) {
+            let (a, b) = (of(f, "a"), of(f, "b"));
+            assert_eq!((of(f, "a+custom"), of(f, "b+custom")), (Some(5), Some(6)), "remembered first: {f}");
+            assert!(of(f, "preset") != Some(0) || (a, b) == (Some(5), Some(6)), "Custom over Beginner's rows: {f}");
+        }
+        let last = files.last().unwrap();
+        assert_eq!((of(last, "preset"), of(last, "a"), of(last, "b")), (Some(0), Some(5), Some(6)));
+    }
+
+    /// A disk in memory that keeps the text of each file written to it, in order.
+    #[derive(Default)]
+    struct WrittenDisk {
+        mem: MemDisk,
+        files: std::sync::Mutex<Vec<String>>,
+        /// Every write fails (a full or failing disk).
+        refuse_writes: std::sync::atomic::AtomicBool,
+    }
+
+    impl Disk for WrittenDisk {
+        fn read(&self, path: &std::path::Path, limit: usize) -> Result<Vec<u8>, crate::disk::DiskError> {
+            self.mem.read(path, limit)
+        }
+        fn read_inside(
+            &self,
+            root: &std::path::Path,
+            rel: &str,
+            limit: usize,
+        ) -> Result<Vec<u8>, crate::disk::DiskError> {
+            self.mem.read_inside(root, rel, limit)
+        }
+        fn list(&self, dir: &std::path::Path) -> Option<Vec<crate::disk::Entry>> {
+            self.mem.list(dir)
+        }
+        fn kind(&self, path: &std::path::Path) -> Option<crate::disk::EntryKind> {
+            self.mem.kind(path)
+        }
+        fn write_atomic(&self, path: &std::path::Path, data: &[u8]) -> bool {
+            if self.refuse_writes.load(std::sync::atomic::Ordering::Relaxed) {
+                return false;
+            }
+            self.files.lock().unwrap().push(String::from_utf8_lossy(data).into_owned());
+            self.mem.write_atomic(path, data)
+        }
+        fn write_in_place(&self, path: &std::path::Path, data: &[u8]) -> bool {
+            self.mem.write_in_place(path, data)
+        }
+        fn rename(&self, from: &std::path::Path, to: &std::path::Path) -> bool {
+            self.mem.rename(from, to)
+        }
+        fn remove_file(&self, path: &std::path::Path) -> bool {
+            self.mem.remove_file(path)
+        }
+        fn remove_dir(&self, path: &std::path::Path) -> bool {
+            self.mem.remove_dir(path)
+        }
+        fn make_dirs(&self, path: &std::path::Path) -> bool {
+            self.mem.make_dirs(path)
+        }
+        fn edit_lock(&self, profile: &std::path::Path) -> Option<crate::disk::EditLock> {
+            self.mem.edit_lock(profile)
+        }
+    }
+
+    /// A mod update that changes what its preset sets: the player's own values are kept through each, rows kept in the
+    /// options file and in the mod's settings store alike.
+    #[test]
+    fn customs_values_come_back_after_a_mod_update() {
+        for (store, place) in [("options", r#""store":"options""#), ("profile", r#""scope":"profile""#)] {
+            let preset = |options: &str| {
+                format!(r#"{{"id":"preset","type":"choice","label":"P","options":[{options}],{place}}}"#)
+            };
+            let row = |id: &str, max: u32, more: &str, set: bool| {
+                let values = r#","presetValues":{"setting":"preset","values":{"Beginner":2,"Standard":3}}"#;
+                format!(
+                    r#"{{"id":"{id}","type":"slider","label":"L","min":1,"max":{max},{place}{more}{}}}"#,
+                    if set { values } else { "" }
+                )
+            };
+            let three = r#""Custom","Beginner","Standard""#;
+            // (the player's edits on version 1.0, the update, then edits on 1.1; hearts as it reads at the end)
+            let play = |was: String, edits: &[(&str, &str)], now: String, then: &[(&str, &str)], key: &str| {
+                host_sys::fake::reset();
+                let main = MainThread::for_tests();
+                let (disk, options) = (Arc::new(MemDisk::new()), Arc::new(MemOptions::with(&[])));
+                let mut value = String::new();
+                for (m, edits) in [(man_of(0, &was), edits), (man_of(1, &now), then)] {
+                    let mut st = storage_of(&disk, "/p/profile.json");
+                    let mut s = Settings::new(Arc::clone(&options) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+                    s.attach(&main, &mut st, "mooki/rando", &m);
+                    for (k, v) in edits {
+                        assert!(s.player_set(&mut st, "mooki/rando", &m, k, Some(v), true), "{store}: {k}={v}");
+                    }
+                    assert!(st.wait_written(5_000_000_000));
+                    value = s.value(&st, "mooki/rando", &m, key).unwrap_or_default();
+                }
+                value
+            };
+            let plain = |set: bool| format!("{},{}", preset(three), row("hearts", 9, "", set));
+            // (a version that applied its presets itself, then one that has presetValues)
+            let own = [("hearts", "5"), ("preset", "1")];
+            for then in [[("preset", "2"), ("preset", "0")], [("preset", "1"), ("preset", "0")]] {
+                assert_eq!(play(plain(false), &own, plain(true), &then, "hearts"), "5", "{store}: a row named now");
+            }
+            // (a row the update adds to a preset, beside one it had)
+            let two = format!("{},{}", plain(true), row("keys", 9, "", true));
+            let was = format!("{},{}", plain(true), row("keys", 9, "", false));
+            let own_keys = [("keys", "7"), ("hearts", "5"), ("preset", "1")];
+            let then = [("preset", "2"), ("preset", "0")];
+            assert_eq!(play(was.clone(), &own_keys, two.clone(), &then, "keys"), "7", "{store}: a row added");
+            assert_eq!(play(was, &own_keys, two, &then, "hearts"), "5", "{store}: the row beside it");
+            // (a row the update renames)
+            let renamed = format!("{},{}", preset(three), row("lives", 9, r#","renamedFrom":"hearts""#, true));
+            assert_eq!(play(plain(true), &own, renamed, &[("preset", "0")], "lives"), "5", "{store}: renamed");
+            // (the option chosen is gone: the preset reads as its default, Custom, over the rows that option set)
+            let fewer = format!(
+                "{},{}",
+                preset(r#""Custom","Beginner""#),
+                row("hearts", 9, "", true).replace(r#","Standard":3"#, "")
+            );
+            let gone = [("hearts", "5"), ("preset", "2")];
+            for then in [&[("preset", "1"), ("preset", "0")][..], &[("preset", "0")]] {
+                assert_eq!(play(plain(true), &gone, fewer.clone(), then, "hearts"), "5", "{store}: an option gone");
+            }
+            // (a value the row does not take any more reads as its default, as any setting's, and keeps no other away)
+            let narrow = format!("{},{},{}", preset(three), row("hearts", 4, "", true), row("keys", 9, "", true));
+            let was = format!("{},{}", plain(true), row("keys", 9, "", true));
+            let back = [("preset", "0")];
+            assert_eq!(play(was.clone(), &own_keys, narrow.clone(), &back, "hearts"), "1", "{store}: narrower");
+            assert_eq!(play(was, &own_keys, narrow, &back, "keys"), "7", "{store}: the row beside it");
+        }
+    }
+
+    /// A mod that sets its preset back to Custom itself brings nothing back, as its `set` fills nothing in: the rows as
+    /// they are then are Custom's, and come back after another preset.
+    #[test]
+    fn a_mod_that_chooses_custom_itself_keeps_the_rows_as_they_are_for_custom() {
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let mut s = Settings::new(Arc::new(MemOptions::with(&[])), Box::new(|_, _| None));
+        let (m, id) = (preset_man(), "mooki/rando");
+        s.attach(&main, &mut st, id, &m);
+        assert!(s.player_set(&mut st, id, &m, "preset", Some("1"), true));
+        assert!(s.player_set(&mut st, id, &m, "hearts", Some("7"), true));
+        s.set(&main, &mut st, id, &m, "preset", &J::from(0)).unwrap();
+        assert_eq!(s.value(&st, id, &m, "hearts").unwrap(), "7", "nothing brought back");
+        assert!(s.player_set(&mut st, id, &m, "preset", Some("2"), true));
+        assert!(s.player_set(&mut st, id, &m, "preset", Some("0"), true));
+        assert_eq!(s.value(&st, id, &m, "hearts").unwrap(), "7");
+    }
+
+    /// A mod pack whose settings file cannot be read is not written: its preset and rows read as defaults, and choosing
+    /// a preset is refused before those defaults are remembered over Custom's values.
+    #[test]
+    fn customs_values_outlast_a_packs_unreadable_settings_file() {
+        use crate::settings::pack::PackSettings;
+        struct Options(PackSettings);
+        impl OptionsFile for Options {
+            fn pack(&self) -> Option<&PackSettings> {
+                Some(&self.0)
+            }
+            fn line(&self, _: &str) -> Option<String> {
+                None
+            }
+            fn set_line(&self, _: &str, _: &str) {}
+        }
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let dir = std::env::temp_dir().join(format!("ls-pack-preset-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("settings")).unwrap();
+        let file = dir.join("settings/settings.toml");
+        let disk = Arc::new(MemDisk::new());
+        let (m, id) = (preset_man(), "mooki/rando");
+        let start = || {
+            let opts = Arc::new(Options(PackSettings::open(&dir)));
+            let mut st = storage_of(&disk, "/p/profile.json");
+            let mut s = Settings::new(Arc::clone(&opts) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+            s.attach(&main, &mut st, id, &m);
+            (opts, s, st)
+        };
+        let (opts, mut s, mut st) = start();
+        assert!(s.player_set(&mut st, id, &m, "hearts", Some("5"), true));
+        assert!(s.player_set(&mut st, id, &m, "preset", Some("1"), true));
+        assert!(opts.0.flush(|path, text| std::fs::write(path, text)).unwrap());
+        assert!(st.wait_written(5_000_000_000));
+        let good = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(&file, "not = = toml").unwrap();
+        let (_, mut s, mut st) = start();
+        assert!(!s.player_set(&mut st, id, &m, "preset", Some("1"), true), "the pack's file is not written");
+        assert!(st.wait_written(5_000_000_000));
+        std::fs::write(&file, good).unwrap();
+        let (_, mut s, mut st) = start();
+        assert_eq!(s.value(&st, id, &m, "hearts").unwrap(), "10");
+        assert!(s.player_set(&mut st, id, &m, "preset", Some("0"), true));
+        assert_eq!(s.value(&st, id, &m, "hearts").unwrap(), "5", "Custom's own");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A row Custom left at its default is remembered as that, not as the value it read: a mod update that changes
+    /// the default while another preset is chosen gives Custom the new default, kept in the options file or the store.
+    #[test]
+    fn customs_default_comes_back_as_the_default_of_the_update() {
+        for place in [r#""store":"options""#, r#""scope":"profile""#] {
+            let man = |minor: u32, default: u32| {
+                man_of(
+                    minor,
+                    &format!(
+                        r#"{{"id":"preset","type":"choice","label":"P","options":["Custom","Beginner"],{place}}},
+                           {{"id":"hearts","type":"slider","label":"L","min":1,"max":9,"default":{default},{place},
+                            "presetValues":{{"setting":"preset","values":{{"Beginner":2}}}}}}"#
+                    ),
+                )
+            };
+            host_sys::fake::reset();
+            let main = MainThread::for_tests();
+            let (disk, options) = (Arc::new(MemDisk::new()), Arc::new(MemOptions::with(&[])));
+            let mut hearts = String::new();
+            for (m, choice) in [(man(0, 3), "1"), (man(1, 5), "0")] {
+                let mut st = storage_of(&disk, "/p/profile.json");
+                let mut s = Settings::new(Arc::clone(&options) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+                s.attach(&main, &mut st, "mooki/rando", &m);
+                assert!(s.player_set(&mut st, "mooki/rando", &m, "preset", Some(choice), true), "{place}: {choice}");
+                assert!(st.wait_written(5_000_000_000));
+                hearts = s.value(&st, "mooki/rando", &m, "hearts").unwrap_or_default();
+            }
+            assert_eq!(hearts, "5", "{place}: the update's default");
+        }
+    }
+
+    /// The same for a mod pack's release: its preset for a row Custom left unset changes while another preset is
+    /// chosen, and Custom comes back with the release's new one.
+    #[test]
+    fn customs_unset_row_comes_back_as_the_packs_release_of_then() {
+        use crate::settings::pack::PackSettings;
+        struct Options(PackSettings);
+        impl OptionsFile for Options {
+            fn pack(&self) -> Option<&PackSettings> {
+                Some(&self.0)
+            }
+            fn line(&self, _: &str) -> Option<String> {
+                None
+            }
+            fn set_line(&self, _: &str, _: &str) {}
+        }
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let dir = std::env::temp_dir().join(format!("ls-pack-release-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("settings")).unwrap();
+        std::fs::create_dir_all(dir.join("release")).unwrap();
+        let disk = Arc::new(MemDisk::new());
+        let (m, id) = (preset_man(), "mooki/rando");
+        let start = |release: u32| {
+            std::fs::write(dir.join("release/settings.toml"), format!("[\"mooki/rando\"]\nhearts = {release}\n"))
+                .unwrap();
+            let opts = Arc::new(Options(PackSettings::open(&dir)));
+            let mut st = storage_of(&disk, "/p/profile.json");
+            let mut s = Settings::new(Arc::clone(&opts) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+            s.attach(&main, &mut st, id, &m);
+            (opts, s, st)
+        };
+        let (opts, mut s, mut st) = start(4);
+        assert_eq!(s.value(&st, id, &m, "hearts").unwrap(), "4", "the release's");
+        assert!(s.player_set(&mut st, id, &m, "preset", Some("1"), true));
+        assert!(opts.0.flush(|path, text| std::fs::write(path, text)).unwrap());
+        assert!(st.wait_written(5_000_000_000));
+        let (_, mut s, mut st) = start(6);
+        assert_eq!(s.value(&st, id, &m, "hearts").unwrap(), "10");
+        assert!(s.player_set(&mut st, id, &m, "preset", Some("0"), true));
+        assert_eq!(s.value(&st, id, &m, "hearts").unwrap(), "6", "the release's now");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Custom's value of a row the options file writes by its codec (a Custom output size's `output_res` line) is
+    /// remembered on a line of its own, never the row's: the live line changing meanwhile (another profile's file, the
+    /// renderer's) leaves Custom's value as it was.
+    #[test]
+    fn customs_value_of_a_coded_row_is_kept_on_a_line_of_its_own() {
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let opts = Arc::new(MemOptions::with(&[]));
+        let mut s = Settings::new(Arc::clone(&opts) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+        let m = Arc::new(
+            parse(
+                br#"{"id":"system/x","name":"X","version":"1.0.0","settings":[
+                  {"id":"preset","type":"choice","label":"P","options":["Custom","Beginner"],"store":"options"},
+                  {"id":"size","type":"text","label":"Size","maxLength":16,"store":"options","codec":"outputText",
+                   "presetValues":{"setting":"preset","values":{"Beginner":"1280x720"}}}]}"#,
+                Reader::System,
+            )
+            .unwrap(),
+        );
+        let id = "system/x";
+        s.attach(&main, &mut st, id, &m);
+        assert!(s.player_set(&mut st, id, &m, "size", Some("\"1920x1080\""), true));
+        assert!(s.player_set(&mut st, id, &m, "preset", Some("1"), true));
+        assert_eq!(opts.line("output_res").as_deref(), Some("1280x720"), "the preset's, live");
+        assert!(opts.line("size+custom").is_some(), "Custom's on a line of its own");
+        opts.set_line("output_res", "2560x1440");
+        assert!(s.player_set(&mut st, id, &m, "preset", Some("0"), true));
+        assert_eq!(opts.line("output_res").as_deref(), Some("1920x1080"), "Custom's own");
+    }
+
+    /// A row locked when a preset is chosen is filled in under its lock, as a lock leaves the row's own value: the
+    /// lock's value shows until it ends, and Custom's own comes back all the same.
+    #[test]
+    fn a_locked_row_is_filled_in_under_its_lock() {
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let mut s = Settings::new(Arc::new(MemOptions::with(&[])), Box::new(|_, _| None));
+        let (m, id) = (preset_man(), "mooki/rando");
+        s.attach(&main, &mut st, id, &m);
+        assert!(s.player_set(&mut st, id, &m, "hearts", Some("5"), true));
+        s.script_set_locked(id, &m, "hearts", Some("Not now.")).unwrap();
+        assert!(s.player_set(&mut st, id, &m, "preset", Some("1"), true));
+        assert_eq!(s.value(&st, id, &m, "hearts").unwrap(), "10");
+        assert!(!s.player_set(&mut st, id, &m, "hearts", Some("7"), true), "still locked to the player");
+        assert!(s.player_set(&mut st, id, &m, "preset", Some("0"), true));
+        assert_eq!(s.value(&st, id, &m, "hearts").unwrap(), "5");
+    }
+
+    /// A read-only row (`readOnly`) is the mod's to write: not editable on its page, the player's change refused, the
+    /// mod's own `settings.set` taken.
+    #[test]
+    fn a_read_only_row_takes_the_mods_value_and_not_the_players() {
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let opts = Arc::new(MemOptions::with(&[]));
+        let mut s = Settings::new(Arc::clone(&opts) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+        let m = Arc::new(
+            parse(
+                br#"{"id":"mooki/seed","name":"S","version":"1.0.0","settings":[
+                  {"id":"before","type":"text","label":"Before","readOnly":true}]}"#,
+                Reader::Player,
+            )
+            .unwrap(),
+        );
+        s.attach(&main, &mut st, "mooki/seed", &m);
+        assert!(!s.player_set(&mut st, "mooki/seed", &m, "before", Some("\"x\""), true), "the player's: refused");
+        s.set(&main, &mut st, "mooki/seed", &m, "before", &J::from("WW1")).unwrap();
+        let row = s.rows("mooki/seed", &m, true, true, &st).remove(0);
+        assert_eq!((row.value.as_str(), row.editable), ("\"WW1\"", false));
+    }
+
     #[test]
     fn a_mods_tab_row_says_its_hint_and_why_it_is_locked_and_takes_no_change_while_locked() {
         // (settings with no place: rows of the mod's page in the Mods tab alone, as the tab reads them)
@@ -2778,6 +4252,7 @@ mod tests {
                 renamed_from: Vec::new(),
                 shown_if: None,
                 locked_by: None,
+                preset_values: None,
                 format: Format::PLAIN,
                 native: crate::settings::NativeUse::default(),
             },
@@ -2795,10 +4270,27 @@ mod tests {
                 renamed_from: Vec::new(),
                 shown_if: Some("sprint".into()),
                 locked_by: None,
+                preset_values: None,
                 format: Format::PLAIN,
                 native: crate::settings::NativeUse::default(),
             },
         ]
+    }
+
+    /// A choice kept in the options file is written as its index whatever form of number it comes in: a manifest's
+    /// default (`default = 1`, read as `1.0`) is the second option, not the first. A reset, and a preset's value at
+    /// the row's default, write the default.
+    #[test]
+    fn a_choice_in_the_options_file_is_written_as_its_index_from_a_whole_float() {
+        let mut spec = spec_of(&decls()[1]);
+        spec.kind = SettingType::Choice { options: vec!["Original".into(), "Anywhere".into(), "Given".into()] };
+        for v in [J::from(1), J::from(1.0)] {
+            assert_eq!(
+                options_lines(&spec, &v, None).ok(),
+                Some(vec![("sprint_speed".to_owned(), "1".to_owned())]),
+                "{v}"
+            );
+        }
     }
 
     #[test]
@@ -2960,6 +4452,7 @@ mod tests {
             renamed_from: Vec::new(),
             shown_if: None,
             locked_by: None,
+            preset_values: None,
             format: Format::PLAIN,
             native: crate::settings::NativeUse::default(),
         };
@@ -3127,5 +4620,196 @@ mod tests {
         );
         s.declare_native("system/graphics", Version::new(1, 0, 0), &m.settings);
         assert_eq!(s.native_get(&main, &st, "system/graphics", "resolution").unwrap(), SettingValue::Int(2));
+    }
+
+    #[test]
+    fn run_value_decodes_upscaler_overrides_via_codec() {
+        let _guard = RESOLUTION_OPTIONS_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let st = storage();
+        let toml = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../mods/graphics/mod.toml"))
+            .expect("the graphics mod");
+        let m = crate::manifest::native::parse(&toml).expect("its manifest").manifest;
+
+        for (raw, want_idx) in [("off-no-upscaling", 7), ("nvidia-dlaa", 1), ("6", 7), ("4", 3), ("2", 1)] {
+            let opts = Arc::new(MemOptions::default());
+            let raw_owned = raw.to_owned();
+            let mut s = Settings::new(
+                Arc::clone(&opts) as Arc<dyn OptionsFile>,
+                Box::new(move |id, key| (id == "system/graphics" && key == "dlss").then(|| raw_owned.clone())),
+            );
+            s.declare_native("system/graphics", Version::new(1, 0, 0), &m.settings);
+            assert_eq!(
+                s.native_get(&main, &st, "system/graphics", "dlss").unwrap(),
+                SettingValue::Int(want_idx),
+                "upscaler override {raw:?} -> runtime index {want_idx}"
+            );
+        }
+
+        // Invalid override falls back to the stored file value (Sgsr2 -> 5).
+        let opts = Arc::new(MemOptions::with(&[("dlss", "5")]));
+        let mut s = Settings::new(
+            Arc::clone(&opts) as Arc<dyn OptionsFile>,
+            Box::new(|id, key| (id == "system/graphics" && key == "dlss").then(|| "not-an-upscaler".to_owned())),
+        );
+        s.declare_native("system/graphics", Version::new(1, 0, 0), &m.settings);
+        assert_eq!(s.native_get(&main, &st, "system/graphics", "dlss").unwrap(), SettingValue::Int(5));
+
+        // Shadowed Native AA override: effective canonical options line (--settings Off) wins over raw LONGSHOT_SET DLAA.
+        let graphics_mod =
+            parse(b"{\"id\":\"system/graphics\",\"name\":\"Graphics\",\"version\":\"1.0.0\"}", Reader::System)
+                .expect("graphics stub");
+        for raw_aa in ["2", "nvidia-dlaa"] {
+            let opts = Arc::new(MemOptions::with(&[("dlss", "7"), ("resolution", "8")]));
+            let raw_owned = raw_aa.to_owned();
+            let mut s = Settings::new(
+                Arc::clone(&opts) as Arc<dyn OptionsFile>,
+                Box::new(move |id, key| (id == "system/graphics" && key == "dlss").then(|| raw_owned.clone())),
+            );
+            s.declare_native("system/graphics", Version::new(1, 0, 0), &m.settings);
+            assert_eq!(s.native_get(&main, &st, "system/graphics", "dlss").unwrap(), SettingValue::Int(7));
+            assert_eq!(
+                s.other_value(&st, "system/graphics", Some(&graphics_mod), "dlss").as_deref(),
+                Some("6"),
+                "shadowed {raw_aa:?} must not mask effective Off (6)"
+            );
+        }
+
+        // Player edit replacing a run override updates both other_value and settings.readChanged.
+        let reader = Arc::new(
+            parse(
+                br#"{"id":"local/reader","name":"Reader","version":"1.0.0","api":"0.3","runtime":"js","entry":"main.js","permissions":["settings.read"],"reads":["system/graphics:dlss"]}"#,
+                Reader::Player,
+            )
+            .expect("reader manifest"),
+        );
+        let running = vec![("local/reader".to_owned(), reader)];
+        let opts = Arc::new(MemOptions::with(&[("dlss", "1"), ("resolution", "12")]));
+        let mut s = Settings::new(
+            Arc::clone(&opts) as Arc<dyn OptionsFile>,
+            Box::new(|id, key| (id == "system/graphics" && key == "dlss").then(|| "2".to_owned())),
+        );
+        s.declare_native("system/graphics", Version::new(1, 0, 0), &m.settings);
+        let mut st = st;
+        s.fire(&main, &mut st, &running);
+        s.menu().set("system/graphics", "dlss", SettingValue::Int(7));
+        let evs = s.fire(&main, &mut st, &running);
+        assert_eq!(s.other_value(&st, "system/graphics", Some(&graphics_mod), "dlss").as_deref(), Some("6"));
+        let want_off = Value::Json(Json::parse("6").unwrap());
+        assert!(
+            evs.iter().any(|(_, ev, payload)| {
+                *ev == "settings.readChanged"
+                    && matches!(
+                        payload,
+                        Value::Record(fields)
+                            if fields.iter().any(|(k, v)| k == "id" && *v == Value::String("dlss".into()))
+                                && fields.iter().any(|(k, v)| k == "value" && *v == want_off)
+                    )
+            }),
+            "player edit replacing run override must emit legacy 6 (Off): {evs:?}"
+        );
+    }
+
+    #[test]
+    fn upscaler_mod_api_translates_between_dense_engines_and_legacy_ids() {
+        let _guard = RESOLUTION_OPTIONS_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        host_sys::fake::reset();
+        let main = MainThread::for_tests();
+        let mut st = storage();
+        let toml = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../mods/graphics/mod.toml"))
+            .expect("the graphics mod");
+        let m = crate::manifest::native::parse(&toml).expect("its manifest").manifest;
+        let graphics_mod =
+            parse(b"{\"id\":\"system/graphics\",\"name\":\"Graphics\",\"version\":\"1.0.0\"}", Reader::System)
+                .expect("graphics stub");
+        let reader = Arc::new(
+            parse(
+                br#"{"id":"local/reader","name":"Reader","version":"1.0.0","api":"0.3","runtime":"js","entry":"main.js","permissions":["settings.read"],"reads":["system/graphics:dlss"]}"#,
+                Reader::Player,
+            )
+            .expect("reader manifest"),
+        );
+
+        let opts = Arc::new(MemOptions::default());
+        let mut s = Settings::new(Arc::clone(&opts) as Arc<dyn OptionsFile>, Box::new(|_, _| None));
+        s.declare_native("system/graphics", Version::new(1, 0, 0), &m.settings);
+        let running = vec![("local/reader".to_owned(), Arc::clone(&reader))];
+        s.fire(&main, &mut st, &running);
+
+        // Every dense engine + resolution pair maps back to main's legacy upscaler ID 0..=10.
+        for (dense, res, want_legacy) in [
+            ("0", "0", "0"),
+            ("1", "8", "1"),
+            ("1", "12", "2"),
+            ("2", "12", "3"),
+            ("3", "8", "4"),
+            ("3", "12", "5"),
+            ("7", "8", "6"),
+            ("4", "8", "7"),
+            ("4", "12", "8"),
+            ("5", "8", "9"),
+            ("6", "8", "10"),
+        ] {
+            opts.set_line("dlss", dense);
+            opts.set_line("resolution", res);
+            assert_eq!(
+                s.other_value(&st, "system/graphics", Some(&graphics_mod), "dlss").as_deref(),
+                Some(want_legacy),
+                "dense {dense} + res {res} -> legacy {want_legacy}"
+            );
+        }
+
+        let has_dlss_event = |evs: &[(String, &str, Value)], want: &str| {
+            let want_json = Value::Json(Json::parse(want).unwrap());
+            evs.iter().any(|(target, ev, payload)| {
+                if target != "local/reader" || *ev != "settings.readChanged" {
+                    return false;
+                }
+                let Value::Record(fields) = payload else { return false };
+                let is_dlss = fields.iter().any(|(k, v)| k == "id" && *v == Value::String("dlss".into()));
+                let is_val = fields.iter().any(|(k, v)| k == "value" && *v == want_json);
+                is_dlss && is_val
+            })
+        };
+
+        // Switching resolution 67% -> 100% under DLSS notifies dlss readers with legacy 2 (DLAA),
+        // and back to 67% notifies with legacy 1 (DLSS).
+        opts.set_line("dlss", "1");
+        opts.set_line("resolution", "8");
+        s.menu().set("system/graphics", "resolution", SettingValue::Int(8));
+        let evs = s.fire(&main, &mut st, &running);
+        assert!(has_dlss_event(&evs, "2"), "DLSS 67% -> 100% must fire dlss readChanged with legacy 2 (DLAA): {evs:?}");
+
+        s.menu().set("system/graphics", "resolution", SettingValue::Int(4));
+        let evs = s.fire(&main, &mut st, &running);
+        assert!(has_dlss_event(&evs, "1"), "DLSS 100% -> 67% must fire dlss readChanged with legacy 1 (DLSS): {evs:?}");
+
+        // Queuing DLAA (2) then scaled DLSS (1) in the same settings phase resolves against post-DLAA state,
+        // leaving scaled DLSS at 67% instead of sticking on DLAA (100%).
+        opts.set_line("dlss", "1");
+        opts.set_line("resolution", "8");
+        s.fire(&main, &mut st, &running);
+        s.menu().set_legacy_upscaler("system/graphics", "dlss", 2);
+        s.menu().set_legacy_upscaler("system/graphics", "dlss", 1);
+        s.fire(&main, &mut st, &running);
+        assert_eq!(opts.line("dlss").as_deref(), Some("1"));
+        assert_eq!(opts.line("resolution").as_deref(), Some("8"));
+        assert_eq!(s.other_value(&st, "system/graphics", Some(&graphics_mod), "dlss").as_deref(), Some("1"));
+
+        // Toggling Dynamic resolution directly through the host from fixed Native AA (100% -> 0 -> 100%)
+        // notifies dlss readers of the 2 -> 1 -> 2 legacy ID transition.
+        opts.set_line("dlss", "1");
+        opts.set_line("resolution", "12");
+        s.fire(&main, &mut st, &running);
+        opts.set_line("resolution", "0");
+        s.menu().set("system/graphics", "dynamic_resolution", SettingValue::Bool(true));
+        let evs = s.fire(&main, &mut st, &running);
+        assert!(has_dlss_event(&evs, "1"), "Dynamic res on from DLAA must fire legacy 1 (DLSS): {evs:?}");
+
+        opts.set_line("resolution", "12");
+        s.menu().set("system/graphics", "dynamic_resolution", SettingValue::Bool(false));
+        let evs = s.fire(&main, &mut st, &running);
+        assert!(has_dlss_event(&evs, "2"), "Dynamic res off back to DLAA must fire legacy 2 (DLAA): {evs:?}");
     }
 }

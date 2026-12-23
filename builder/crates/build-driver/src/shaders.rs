@@ -45,6 +45,174 @@ pub fn cache_dir(cache: &Path, translator: &str, driver: &str) -> Option<PathBuf
     ok.then(|| cache.join(SHADERS).join(translator).join(&build_base::key::sha1_hex(driver.as_bytes())[..16]))
 }
 
+/// The shared SPIR-V store's folder in the builder's cache ([`shader_store`]).
+pub const SHADER_STORE: &str = "shader-store";
+
+/// The folder in a shared shader cache folder that notes the game folders using it ([`note_user`]).
+const USERS: &str = ".users";
+/// The file in [`USERS`] that says every user is noted: the shader cache folder had nothing in it at its first note. One
+/// an earlier builder made has users of whom nothing is known.
+const ALL_NOTED: &str = ".all";
+/// How much later than its last note a shader cache folder's last use may be and still be the noted user's: the coarsest
+/// file time (FAT's).
+const NOTE_SLACK: Duration = Duration::from_secs(2);
+
+/// Shared shader cache folder `dir` ([`shared_dir`]) marked used now, by game folder `game`, noted in it as a user, so
+/// the cache's budget lets `dir` go once no game folder uses it ([`in_use_by_a_game_folder`]). Called before anything is
+/// made in `dir`, and at each use, in place of [`crate::storage::mark_used`]: a mark with no note after it is an earlier
+/// builder's, and `dir` then has a user that is not known from there on. A file for each game folder ([`note_text`]): its path, its path from `dir`, which still holds once a
+/// portable folder is moved, and its drive when it is not `dir`'s ([`drive_of`]). Best effort: an unnoted one is kept
+/// longer.
+pub fn note_user(dir: &Path, game: &Path) {
+    let (Ok(dir), Ok(game)) = (std::path::absolute(dir), std::path::absolute(game)) else { return };
+    let users = dir.join(USERS);
+    let new = !users.is_dir()
+        && std::fs::read_dir(&dir).map_or(true, |d| d.flatten().all(|e| e.file_name() == crate::sources::USED));
+    if !new && used_unnoted(&dir) {
+        let _ = std::fs::remove_file(users.join(ALL_NOTED));
+    }
+    if std::fs::create_dir_all(&users).is_err() {
+        return;
+    }
+    crate::storage::mark_used(&dir); // (before the note, which is then the later)
+    let drive = drive_of(&game).filter(|d| drive_of(&dir).as_ref() != Some(d)).unwrap_or_default();
+    let note = note_text(&[&game, &path_from(&dir, &game).unwrap_or_default(), &drive]);
+    let name = &build_base::key::sha1_hex(&note_text(&[&game]))[..16];
+    // (written each time: its time is this user's last use)
+    if build_base::fsx::write_atomic(&users.join(name), &note).is_ok() && new {
+        let _ = std::fs::write(users.join(ALL_NOTED), b"");
+    }
+}
+
+/// Whether shared shader cache folder `dir` was used after its last note: by an earlier builder, which marks a use and
+/// notes no one.
+fn used_unnoted(dir: &Path) -> bool {
+    let time = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let notes = std::fs::read_dir(dir.join(USERS)).into_iter().flatten().flatten().map(|e| e.path());
+    let last = notes.filter(|p| is_note(p)).filter_map(|p| time(&p)).max();
+    time(&dir.join(crate::sources::USED)).is_some_and(|used| last.is_none_or(|noted| used > noted + NOTE_SLACK))
+}
+
+/// Whether file `p` of [`USERS`] is a note by its name: not [`ALL_NOTED`], nor what a stopped write left.
+fn is_note(p: &Path) -> bool {
+    let name = p.file_name().and_then(|n| n.to_str());
+    name.is_some_and(|n| n.len() == 16 && n.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// `paths` as a note's bytes, each ended by a zero, which no path has: as the system spells them (Unix: their bytes;
+/// Windows: their UTF-16, little endian), so any path is read back as it was ([`note_paths`]).
+fn note_text(paths: &[&Path]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for p in paths {
+        #[cfg(not(windows))]
+        {
+            out.extend_from_slice(std::os::unix::ffi::OsStrExt::as_bytes(p.as_os_str()));
+            out.push(0);
+        }
+        #[cfg(windows)]
+        for unit in std::os::windows::ffi::OsStrExt::encode_wide(p.as_os_str()).chain([0]) {
+            out.extend(unit.to_le_bytes());
+        }
+    }
+    out
+}
+
+/// A [`note_user`] note's three paths, `None` for bytes that are not one.
+fn note_paths(note: &[u8]) -> Option<[PathBuf; 3]> {
+    #[cfg(not(windows))]
+    let (units, path) =
+        (note.to_vec(), |p: &[u8]| PathBuf::from(<std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(p)));
+    #[cfg(windows)]
+    let (units, path) = {
+        let (pairs, []) = note.as_chunks::<2>() else { return None };
+        (pairs.iter().map(|b| u16::from_le_bytes(*b)).collect::<Vec<u16>>(), |p: &[u16]| {
+            PathBuf::from(<std::ffi::OsString as std::os::windows::ffi::OsStringExt>::from_wide(p))
+        })
+    };
+    let paths: Vec<PathBuf> = units.strip_suffix(&[0])?.split(|u| *u == 0).map(path).collect();
+    paths.try_into().ok().filter(|p: &[PathBuf; 3]| p[0].is_absolute())
+}
+
+/// Path `to` as seen from folder `from` (`../..` and down again), when they are on one drive.
+fn path_from(from: &Path, to: &Path) -> Option<PathBuf> {
+    let (a, b): (Vec<_>, Vec<_>) = (from.components().collect(), to.components().collect());
+    let same = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    (same > 0).then(|| {
+        std::iter::repeat_n(std::path::Component::ParentDir, a.len() - same).chain(b[same..].iter().copied()).collect()
+    })
+}
+
+/// Whether folder `p` is where a drive is mounted: `/`, or a folder on another file system than the one it is in.
+#[cfg(unix)]
+fn is_mounted(p: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let dev = |p: &Path| std::fs::metadata(p).ok().map(|m| m.dev());
+    dev(p).is_some_and(|d| p.parent().is_none_or(|up| dev(up) != Some(d)))
+}
+
+/// Whether drive `p` (`X:\`, `\\server\share\`) is there.
+#[cfg(not(unix))]
+fn is_mounted(p: &Path) -> bool {
+    p.exists()
+}
+
+/// The drive absolute path `p` is on: on Unix the folder it is mounted at, elsewhere the path's root.
+fn drive_of(p: &Path) -> Option<PathBuf> {
+    let mut up = p.ancestors();
+    if cfg!(unix) { up.find(|a| is_mounted(a)) } else { up.last() }.map(Path::to_path_buf)
+}
+
+/// Whether game folder `game` uses the shader cache folders named `stamp`: those of its build's translator, or, a
+/// runtime's, of its translator and program cache format (crate::dev_runtime's `CacheStamp`). `None`: it can't be read.
+fn is_of_stamp(game: &Path, stamp: &str) -> Option<bool> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    match std::fs::metadata(game.join("longshot_version.txt")) {
+        Err(e) if matches!(e.kind(), NotFound | NotADirectory) => return Some(false),
+        Err(_) => return None,
+        Ok(_) => {}
+    }
+    let translator = translator_of(game)?;
+    let runtime = program_cache_format_of(game).is_some_and(|f| format!("{translator}f{f}") == stamp);
+    Some(translator == stamp || runtime)
+}
+
+/// Whether a game folder noted in shared shader cache folder `dir` ([`note_user`]) still uses it: it is there, and its
+/// build is of `dir`'s stamp. One on a drive that is not there now counts as using it. `None`: not known, as `dir` may
+/// have users that are not noted (an earlier builder made it, or used it since the last note), or a note or a game
+/// folder can't be read.
+pub fn in_use_by_a_game_folder(dir: &Path) -> Option<bool> {
+    let stamp = dir.parent()?.file_name()?.to_str()?;
+    let users = dir.join(USERS);
+    let mut known = users.join(ALL_NOTED).is_file() && !used_unnoted(dir);
+    let mut noted = false;
+    for e in std::fs::read_dir(&users).ok()? {
+        let Ok(e) = e else {
+            known = false;
+            continue;
+        };
+        if !is_note(&e.path()) {
+            continue;
+        }
+        noted = true;
+        let Some([game, from_dir, drive]) = std::fs::read(e.path()).ok().and_then(|n| note_paths(&n)) else {
+            known = false;
+            continue;
+        };
+        if !drive.as_os_str().is_empty() && !is_mounted(&drive) {
+            return Some(true);
+        }
+        let moved = (!from_dir.as_os_str().is_empty()).then(|| dir.join(from_dir));
+        for at in std::iter::once(game).chain(moved) {
+            match is_of_stamp(&at, stamp) {
+                Some(true) => return Some(true),
+                Some(false) => {}
+                None => known = false,
+            }
+        }
+    }
+    (known && noted).then_some(false)
+}
+
 /// The translator stamp a build wrote in game folder `folder`'s `longshot_version.txt` (`translator_stamp=`).
 pub fn translator_of(folder: &Path) -> Option<String> {
     let text = std::fs::read_to_string(folder.join("longshot_version.txt")).ok()?;
@@ -122,7 +290,7 @@ pub(crate) fn shader_store(windows: bool, get: impl Fn(&str) -> Option<std::ffi:
             return previous;
         }
     }
-    crate::layout::cache_root_for(windows, get).join("shader-store")
+    crate::layout::cache_root_for(windows, get).join(SHADER_STORE)
 }
 
 /// The environment the game runs in when the builder starts it: without what the launcher (an AppImage's own
@@ -218,6 +386,9 @@ fn prepare_in(
     r: &Reporter,
 ) -> bool {
     r.stage(Stage::Shaders, "Preparing the shaders");
+    if cache != folder.join("cache") {
+        note_user(cache, folder);
+    }
     match supervised(
         exe,
         folder,
@@ -296,6 +467,14 @@ fn new_faults(path: &Path, before: &str) -> usize {
     now.lines().filter(|l| !l.trim().is_empty() && !l.starts_with('#') && !had.contains(l)).count()
 }
 
+/// Whether a line is the renderer's word that the RGBA16F scene's pipelines are in its cache. Two wordings: a game folder
+/// built before the renderer stopped naming the tone mapper is prepared by this builder too (`dev prepare`)
+fn says_scene_ready(message: &str) -> bool {
+    ["RGBA16F scene cache", "PsychoV35 cache"]
+        .iter()
+        .any(|cache| message.trim_end().ends_with(&format!("vk: preparation: {cache} ready for the noted pipelines")))
+}
+
 /// [`prepare`]'s runs under the supervisor, each line of theirs (and the supervisor's) given to `line`, each run's
 /// game process given to `started` as it starts (the memory gate's ticket then counts what it holds, not its whole
 /// need on top), until `stop` says the build stopped: `Err` says why the shaders were not prepared. `cache`: the shader
@@ -317,15 +496,13 @@ fn supervised(
 ) -> std::result::Result<(), NotPrepared> {
     let _ = std::fs::create_dir_all(cache);
     let shared = (cache != folder.join("cache")).then_some(cache);
-    if let Some(dir) = shared {
-        crate::storage::mark_used(dir); // (its last use, for the cache's budget)
-    }
     let limit = crate::supervisor::entry_limit(crate::env);
     let cache_unavailable = std::cell::Cell::new(false);
-    let psycho_expected = scene_preparation_mode(folder, profile, &crate::env) == Some(true);
+    // The renderer reports coverage of RGBA16F pipelines only when scene expansion was requested.
+    let psycho_expected = scene_preparation_mode(folder, profile, &crate::env) == Some(PreparationMode::CurveRgba16f);
     let psycho_ready = std::cell::Cell::new(false);
     let report = |stream, message: &str| {
-        if message.trim_end().ends_with("vk: preparation: PsychoV35 cache ready for the noted pipelines") {
+        if says_scene_ready(message) {
             psycho_ready.set(true);
         }
         if message.contains("vk: program cache ")
@@ -746,7 +923,7 @@ pub struct Early {
     due: std::sync::atomic::AtomicBool,
     assets: (std::sync::Mutex<Option<bool>>, std::sync::Condvar),
     progress: std::sync::Mutex<Option<f64>>,
-    scene_mode: std::sync::Mutex<Option<bool>>,
+    scene_mode: std::sync::Mutex<Option<PreparationMode>>,
     started: std::sync::Mutex<Option<(std::thread::JoinHandle<Prepared>, mpsc::Receiver<ShaderLine>)>>,
 }
 
@@ -828,6 +1005,9 @@ impl Early {
             Some(cache) => Some(shader_receipt::lock(cache, false).ok()?),
             None => None,
         };
+        if let Some(cache) = shared {
+            note_user(cache, out); // (before anything is made in it)
+        }
         let early = std::sync::Arc::new(Early {
             windows,
             due: Default::default(),
@@ -1068,6 +1248,9 @@ impl Early {
     pub fn finish(&self, r: &Reporter) -> Option<bool> {
         self.due.store(true, std::sync::atomic::Ordering::SeqCst);
         let result = self.collect(r);
+        if let Some(shared) = &self.shared {
+            note_user(shared, &self.out);
+        }
         if result == Some(true) {
             let cache = self.shared.clone().unwrap_or_else(|| self.out.join("cache"));
             let scene = *self.scene_mode.lock().unwrap_or_else(|e| e.into_inner());
@@ -1143,9 +1326,6 @@ impl Early {
                  folder ({e}): they are prepared there now"
             ));
             return None;
-        }
-        if self.shared.is_some() {
-            crate::storage::mark_used(&caches); // (its last use, for the cache's budget)
         }
         r.progress(1.0);
         Some(true)
@@ -1288,12 +1468,23 @@ fn remove_any(p: &Path) -> std::io::Result<()> {
     }
 }
 
-/// The scene mode of the settings the preparation child actually reads.
+/// The HDR mod selects its curve independently of the scene-format override.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreparationMode {
+    /// No curve patch.
+    Standard,
+    /// PsychoV35 with the original scene format.
+    Curve,
+    /// PsychoV35 with additional RGBA16F scene pipelines.
+    CurveRgba16f,
+}
+
+/// The curve and scene format of the settings the preparation child actually reads.
 fn scene_preparation_mode(
     folder: &Path,
     profile: Option<&Path>,
     get: &impl Fn(&str) -> Option<String>,
-) -> Option<bool> {
+) -> Option<PreparationMode> {
     // play::game_profile gives an installed pack the parent profile's settings and switches.
     let profile = profile.map(|p| modtool::packs::parent(p).unwrap_or(p));
     let read = |path: &Path| match std::fs::read(path) {
@@ -1319,6 +1510,11 @@ fn scene_preparation_mode(
             "" | "0" | "false" | "off" | "no"
         )
     });
+    let mode = |hdr: i64, tone: i64| match (hdr, tone, enabled) {
+        (2, 1, true) => PreparationMode::CurveRgba16f,
+        (2, 1, false) => PreparationMode::Curve,
+        _ => PreparationMode::Standard,
+    };
     // (#2434: the settings folder's settings.toml, the game's, its hdr system mod's table; while it holds none, the older file
     // beside it the game reads into it once: a profile's settings/settings.ini, the game folder's settings/ or config/ one.
     // The preparation child opens the profile's path even when it is missing. Gameplay carries the old settings later)
@@ -1362,7 +1558,7 @@ fn scene_preparation_mode(
             };
             *setting = n;
         }
-        return Some(enabled && hdr == 2 && tone == 1);
+        return Some(mode(hdr, tone));
     }
     let old = ["settings.ini", "longshot_options.ini"].map(|n| dir.join(n));
     let bytes = match old.iter().find(|p| p.is_file()) {
@@ -1393,7 +1589,7 @@ fn scene_preparation_mode(
             *setting = number.clamp(0, max);
         }
     }
-    Some(enabled && hdr == 2 && tone == 1)
+    Some(mode(hdr, tone))
 }
 
 /// Whether [`prepare_unless_kept`] would run the preparation in game folder `folder` now (its last one's key is not
@@ -1474,13 +1670,16 @@ pub fn prepare_unless_kept(
         && let Some(reuse) = p.reuse
     {
         p.record.write(folder);
+        if cache != folder.join("cache") {
+            note_user(&cache, folder);
+        }
         if matches!(reuse, Reuse::Legacy) {
             // Its historical key describes this installation. Another instance needs a
             // confirmed run against the current cache before it can skip preparation.
             shader_cache::remember_legacy(&cache, &p.driver, &get);
         }
         r.stage(Stage::Shaders, "Preparing the shaders");
-        if p.scene {
+        if p.mode != PreparationMode::Standard {
             r.log("shaders: PsychoV35 preparation receipt matches this renderer, shader lists, driver and cache: kept");
         } else {
             r.log("shaders: prepared before from the same renderer, shader list, pipeline lists and drivers: kept");
@@ -1488,7 +1687,7 @@ pub fn prepare_unless_kept(
         r.progress(1.0);
         return true;
     }
-    if checked.as_ref().is_some_and(|p| p.scene) {
+    if checked.as_ref().is_some_and(|p| p.mode != PreparationMode::Standard) {
         r.log("shaders: PsychoV35 preparation needs refresh: no matching cache receipt");
     }
     Record::forget(folder);
@@ -1546,7 +1745,7 @@ enum Reuse {
 struct Preparation {
     record: Record,
     driver: String,
-    scene: bool,
+    mode: PreparationMode,
     reuse: Option<Reuse>,
 }
 
@@ -1560,9 +1759,9 @@ impl Preparation {
         get: &impl Fn(&str) -> Option<String>,
     ) -> Option<Self> {
         let driver = driver_id(get)?;
-        let scene = scene_preparation_mode(folder, profile, get)?;
+        let mode = scene_preparation_mode(folder, profile, get)?;
         let local = Record::read(folder, cache);
-        let record = Record::of(folder, windows, level, &driver, scene, &local)?;
+        let record = Record::of(folder, windows, level, &driver, mode, &local)?;
         let reuse = shader_cache::store_bounds(cache, get).and_then(|bounds| {
             if shader_receipt::matches(cache, &record.key, &bounds) {
                 return Some(Reuse::Shared);
@@ -1572,11 +1771,11 @@ impl Preparation {
             }
             let matches = local.key == record.key
                 || shader_cache::legacy_driver(cache, &driver, get)
-                    .and_then(|d| Record::of(folder, windows, level, &d, scene, &record))
+                    .and_then(|d| Record::of(folder, windows, level, &d, mode, &record))
                     .is_some_and(|old| old.key == local.key);
             matches.then_some(Reuse::Legacy)
         });
-        Some(Self { record, driver, scene, reuse })
+        Some(Self { record, driver, mode, reuse })
     }
 
     fn remember(&self, folder: &Path, cache: &Path, get: &impl Fn(&str) -> Option<String>) {
@@ -1592,9 +1791,7 @@ impl Preparation {
 /// describes): the key it was made for.
 pub const PREPARED_KEY: &str = "cache/longshot_prepared_key.txt";
 
-/// What the preparation's output is made from, in the game folder of a Windows game (`windows`) or a Linux one: the
-/// renderer (it does all the work: no game code runs), `longshot_vk.dll` or `longshot_vk.so`, the shader list and the
-/// shipped pipeline states.
+/// Inputs common to every preparation: the renderer, the shader list and the shipped pipeline states.
 pub fn key_files(windows: bool) -> [&'static str; 3] {
     let renderer = if windows { "longshot_vk.dll" } else { "longshot_vk.so" };
     [renderer, "longshot_shaders.bin", "longshot_pipeline_states_shipped.bin"]
@@ -1614,28 +1811,42 @@ pub fn has_prepared_outputs(cache: &Path) -> bool {
 pub struct Record {
     /// Each key file: its name in the game folder, size, write time (ns since 1970) and SHA-1.
     pub files: Vec<(String, u64, u128, String)>,
-    /// The key: every file's SHA-1, the level and the drivers.
+    /// The key: every file's SHA-1, the level, the drivers, the scene format and any active curve.
     pub key: String,
 }
 
 impl Record {
     /// The record of a preparation of the game folder `folder` (a Windows game's: `windows`) at `level` with this PC's
-    /// drivers (`driver`: [`driver_id`]), or `None` when one of its files is missing ([`key_files`]). A file's SHA-1 is
+    /// drivers (`driver`: [`driver_id`]), or `None` if a common input ([`key_files`]) or the active curve's
+    /// fingerprint is unavailable. A file's SHA-1 is
     /// taken again only when its size or write time is not the one the last record (`last`) holds.
     pub fn of(
         folder: &Path,
         windows: bool,
         level: CompileShaders,
         driver: &str,
-        scene: bool,
+        mode: PreparationMode,
         last: &Record,
     ) -> Option<Record> {
         let mut rec = Record::default();
         let mut k = build_base::key::Key::new();
         // Older Psycho receipts can describe a run that read current settings before loading the startup profile.
+        let scene = mode == PreparationMode::CurveRgba16f;
         k.text("level", level.name()).text("driver", driver).text("scene rgba16f", if scene { "on-v3" } else { "off" });
-        for name in key_files(windows) {
-            let path = if name.starts_with("longshot_vk.") {
+        let mut curve_binary = None;
+        if mode != PreparationMode::Standard {
+            k.text("hdr curve", "psychov35");
+            let version = std::fs::read_to_string(folder.join("longshot_version.txt")).unwrap_or_default();
+            let stamp = version.lines().find_map(|line| line.strip_prefix("hdr_curve_stamp="));
+            if let Some(hash) = stamp.filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())) {
+                k.text("hdr curve stamp", hash);
+            } else {
+                // Older builds have no stamp. The executable contains the system mod that supplies the patch.
+                curve_binary = Some(build_core::game_layout::program_name(windows));
+            }
+        }
+        for name in key_files(windows).into_iter().chain(curve_binary) {
+            let path = if name.starts_with("longshot_vk.") || Some(name) == curve_binary {
                 folder.join(name)
             } else {
                 build_core::game_layout::data(folder).join(name)
@@ -1965,34 +2176,37 @@ mod tests {
 
     #[test]
     fn scene_mode_follows_profile_and_switch_sources() {
+        use PreparationMode::{Curve, CurveRgba16f, Standard};
+
         let d = crate::scratch("shader-scene-mode");
         let profile = d.join("profile");
         std::fs::create_dir_all(profile.join("settings")).unwrap();
         std::fs::create_dir_all(d.join("settings")).unwrap();
         std::fs::write(d.join("settings/longshot_options.ini"), "hdr=2\nhdr_tone_mapper=1\n").unwrap();
         let mode = |get: &dyn Fn(&str) -> Option<String>| scene_preparation_mode(&d, Some(&profile), &get);
-        assert_eq!(mode(&|_| None), Some(false), "preparation uses defaults when the selected profile has no settings");
+        assert_eq!(mode(&|_| None), Some(Standard), "preparation uses defaults for a profile without settings");
         assert_eq!(
             scene_preparation_mode(&d, None, &|_| None),
-            Some(true),
+            Some(CurveRgba16f),
             "unprofiled preparation uses the game folder's"
         );
         std::fs::write(profile.join("settings/settings.ini"), "hdr=2\nhdr_tone_mapper=0\n").unwrap();
-        assert_eq!(mode(&|_| None), Some(false));
+        assert_eq!(mode(&|_| None), Some(Standard));
         // (#2434: settings.toml, the hdr mod's table, by the choices' names, over the older file)
         std::fs::write(
             profile.join("settings/settings.toml"),
             "[\"system/hdr\"]\nhdr = \"native-the-game-s\"\nhdr_tone_mapper = \"psychov35\"\n",
         )
         .unwrap();
-        assert_eq!(mode(&|_| None), Some(true));
+        assert_eq!(mode(&|_| None), Some(CurveRgba16f));
+        assert_eq!(mode(&|k| (k == "HOS_SCENE_RGBA16F").then(|| "0".into())), Some(Curve));
         std::fs::remove_file(profile.join("settings/settings.toml")).unwrap();
         std::fs::write(profile.join("settings/settings.ini"), "hdr=2\nhdr_tone_mapper=1\n").unwrap();
         std::fs::write(profile.join("longshot_env.txt"), "HOS_SCENE_RGBA16F=off # disabled\n").unwrap();
-        assert_eq!(mode(&|_| None), Some(false));
-        assert_eq!(mode(&|k| (k == "HOS_SCENE_RGBA16F").then(|| "on".into())), Some(true));
+        assert_eq!(mode(&|_| None), Some(Curve));
+        assert_eq!(mode(&|k| (k == "HOS_SCENE_RGBA16F").then(|| "on".into())), Some(CurveRgba16f));
         std::fs::write(profile.join("longshot_env.txt"), "HOS_SCENE_RGBA16F=on\n").unwrap();
-        assert_eq!(mode(&|_| None), Some(true));
+        assert_eq!(mode(&|_| None), Some(CurveRgba16f));
         std::fs::remove_dir_all(d).unwrap();
     }
 
@@ -2089,20 +2303,22 @@ mod tests {
 
     #[test]
     fn a_preparation_is_kept_only_while_its_inputs_and_drivers_and_caches_are_the_same() {
+        use PreparationMode::Standard;
+
         for (windows, renderer) in [(false, "longshot_vk.so"), (true, "longshot_vk.dll")] {
             let d = prepared_folder(&format!("shaders-key-{windows}"), windows);
             let none = Record::default();
-            let first = Record::of(&d, windows, CompileShaders::Most, "driver 1", false, &none).unwrap();
+            let first = Record::of(&d, windows, CompileShaders::Most, "driver 1", Standard, &none).unwrap();
             assert_eq!(first.files[0].0, renderer, "the game's own renderer");
             assert_eq!(
-                Record::of(&d, !windows, CompileShaders::Most, "driver 1", false, &none),
+                Record::of(&d, !windows, CompileShaders::Most, "driver 1", Standard, &none),
                 None,
                 "the other's missing"
             );
             first.write(&d);
             let read = Record::read(&d, &d.join("cache"));
             assert_eq!(read, first);
-            let of = |level, driver: &str| Record::of(&d, windows, level, driver, false, &read);
+            let of = |level, driver: &str| Record::of(&d, windows, level, driver, Standard, &read);
             // (the same: the same key, the hashes taken from the record)
             assert_eq!(of(CompileShaders::Most, "driver 1").unwrap().key, first.key);
             // (another level, another driver)
@@ -2115,12 +2331,12 @@ mod tests {
             assert_ne!(of(CompileShaders::Most, "driver 1").unwrap().key, first.key);
         }
         let d = prepared_folder("shaders-key", false);
-        let first = Record::of(&d, false, CompileShaders::Most, "driver 1", false, &Record::default()).unwrap();
+        let first = Record::of(&d, false, CompileShaders::Most, "driver 1", Standard, &Record::default()).unwrap();
         first.write(&d);
         let read = Record::read(&d, &d.join("cache"));
         // (a key file missing: no key)
         std::fs::remove_file(d.join("longshot_shaders.bin")).unwrap();
-        assert_eq!(Record::of(&d, false, CompileShaders::Most, "driver 1", false, &read), None);
+        assert_eq!(Record::of(&d, false, CompileShaders::Most, "driver 1", Standard, &read), None);
         // (a cache it made gone, or the record forgotten: nothing kept)
         std::fs::remove_file(d.join("cache/longshot_vk_pipelines.bin")).unwrap();
         assert_eq!(Record::read(&d, &d.join("cache")), Record::default());
@@ -2165,6 +2381,16 @@ mod tests {
         (out, finish, module, driver)
     }
 
+    #[test]
+    fn the_scene_is_ready_in_todays_words_and_an_older_renderers() {
+        for cache in ["RGBA16F scene cache", "PsychoV35 cache"] {
+            let line = |end: &str| format!("[hos host] vk: preparation: {cache} {end}\r\n");
+            assert!(says_scene_ready(&line("ready for the noted pipelines")), "{cache}");
+            assert!(!says_scene_ready(&line("needs refresh (scene pipelines were not recorded)")), "{cache}");
+        }
+        assert!(!says_scene_ready("vk: preparation: ready for the noted pipelines"));
+    }
+
     #[cfg(unix)]
     #[test]
     fn an_early_preparation_runs_in_its_staging_folder_and_its_caches_are_moved_into_the_game_folder() {
@@ -2179,7 +2405,7 @@ mod tests {
         );
         let fixture = fixture.replace(
             "echo '@@done shaders'",
-            "echo 'vk: preparation: PsychoV35 cache ready for the noted pipelines'\necho '@@done shaders'",
+            "echo 'vk: preparation: RGBA16F scene cache ready for the noted pipelines'\necho '@@done shaders'",
         );
         std::fs::write(&driver, fixture).unwrap();
         let staging = out.parent().unwrap().join("work/prepare");
@@ -3027,7 +3253,8 @@ mod tests {
         std::fs::write(profile.join("settings/settings.ini"), "hdr=2\nauto_for=9876543210abcdef\nhdr_tone_mapper=1\n")
             .unwrap();
         let none = |_: &str| None;
-        assert_eq!(scene_preparation_mode(&d, Some(&profile), &none), Some(true));
+        std::fs::write(d.join(build_core::game_layout::program_name(false)), b"game with curve").unwrap();
+        assert_eq!(scene_preparation_mode(&d, Some(&profile), &none), Some(PreparationMode::CurveRgba16f));
         assert!(would_prepare(&d, Some(&profile), false, CompileShaders::Most, none));
         remember(&d, Some(&profile), false, CompileShaders::Most, none);
         assert_eq!(would_prepare(&d, Some(&profile), false, CompileShaders::Most, none), driver_id(none).is_none());

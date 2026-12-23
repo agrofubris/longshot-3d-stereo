@@ -32,6 +32,7 @@ static inline int mkw_vk_key_press_counts(int taken, int focused) {
 #ifdef __cplusplus
 #endif
 
+/* LsSettings.gpu_clock defaults to Balanced (2), reserving Auto (0), Standard (3) and Adaptive (4). Maximum performance is 5. */
 /* The interface's version: the first 32 bits of the SHA-256 of this file and every header of the tree it includes
    (game/game.h and its settings_abi.h and settings_caps.h, gpu/render/rx_nvn.h, ...), line ends aside, which the
    builder gives to the two files that compare it, host/rx_backend.c and gpu/vk/vk_main.cpp
@@ -41,7 +42,10 @@ static inline int mkw_vk_key_press_counts(int taken, int focused) {
    says so in a comment here, which makes it a new version too. It is a hash: compare it with == and != only, never in
    order (tests/repo/tests/mkwvk_api_version.rs). Without the builder (the game-free checks) it is 0 on both sides. */
 /* Semantic contract: LsSettings.resolution and LsCapabilities.auto_resolution carry monotonic twelfths (0, 4..=12);
-   LsRendererStatus.render_size[0] is output picture dimensions in pixels, and running_upscaler is active upscaler ID + 1 (0 unknown). */
+   LsSettings.dlss, LsCapabilities.auto_upscaler, and LsRendererStatus.running_upscaler use dense Upscaler enum 0..=7
+   with 100% Native AA unified on resolution=12; LsRendererStatus.picture_size[2] replaces render_size[10][2], and
+   running_upscaler is active upscaler ID + 1 (0 unknown). */
+/* Semantic contract: GAME_HOOK_CONSTANT accepts power 0 to set a minimum on a positive uniform word. */
 #ifndef MKWVK_API_VERSION
 #define MKWVK_API_VERSION 0u
 #endif
@@ -97,9 +101,9 @@ enum { HOS_PAD_SOUTH, HOS_PAD_EAST, HOS_PAD_WEST, HOS_PAD_NORTH, HOS_PAD_BACK, H
           binds them and the game never sees them */
        HOS_PAD_LS_UP = 22, HOS_PAD_LS_DOWN, HOS_PAD_LS_LEFT, HOS_PAD_LS_RIGHT,
        HOS_PAD_LS_MASK = 1 << HOS_PAD_LS_UP | 1 << HOS_PAD_LS_DOWN | 1 << HOS_PAD_LS_LEFT | 1 << HOS_PAD_LS_RIGHT,
-       /* (longshot) the right stick pushed one way (host/nn_hid.c pads_read), for the Ocarina controls row's N64 /
-          GameCube, where it plays the notes as the C buttons did: bits of their own past HOS_PAD_N, as the touchpad's
-          below, so no control binds them */
+       /* (longshot) the right stick pushed one way (host/nn_hid.c pads_read): bits of their own past HOS_PAD_N, as the
+          touchpad's below, which only the ocarina's note rows bind (game/crates/binds pad_takes), so a note plays on the
+          stick as on the N64's C buttons */
        HOS_PAD_RS_UP = 26, HOS_PAD_RS_DOWN, HOS_PAD_RS_LEFT, HOS_PAD_RS_RIGHT,
        HOS_PAD_RS_MASK = 1 << HOS_PAD_RS_UP | 1 << HOS_PAD_RS_DOWN | 1 << HOS_PAD_RS_LEFT | 1 << HOS_PAD_RS_RIGHT };
 /* (longshot) the inputs that have prompt artwork (host/prompts.c, builder/crates/build-assets/src/prompts's PADS): the prompt font's code
@@ -397,6 +401,9 @@ typedef struct MkwVkHost {
        presents) */
     const GameProgramHookList *(*game_program_hooks)(void);
     void (*game_programs_seen)(const uint64_t *programs, const int64_t *ago, uint32_t n);
+    /* (longshot) a mod's coat over what faces the sky, snow (gfx.coat; gpu/vk/vk_coat.h): copied into the caller's
+       memory, its shelter map when that is not the one of `have`; 0, 1 or 2 as game/game.h's game_coat says. Any thread */
+    int (*game_coat)(GameCoat *coat, uint64_t have, uint16_t *shelter);
     /* (version 73, longshot) whether the scene buffer is RGBA16F now, not the game's R11G11B10F (host/nn_vi.c
        hos_scene_rgba16f, the hook site render.sceneFormat): a mod asks for it, and the host takes it with Native HDR
        alone (HDR on Native). The upscalers take that scene then. Any thread */
@@ -405,7 +412,8 @@ typedef struct MkwVkHost {
        report's "Changes from the defaults" (game/game.h game_settings_changed) */
     void (*game_settings_changed)(char *out, size_t cap);
     /* (version 81) Link's current world position, in game units (game/game.h game_turf_actor_position). Returns zero before
-       play and when the actor has not been updated recently. Independent of the active camera (#2772) */
+       play, and from the title or the file select until his first update after it; else his last place, also while he
+       is not updated (a paused game, a load in play). Independent of the active camera (#2772) */
     int (*turf_actor_position)(float position[3]);
     /* (version 83, #2434) the language the game plays in, as the host chose it at the start (host/nn_applet.c
        hos_game_language: HOS_LANGUAGE, the settings' Game language, a mod's game language's base, language.txt, else
@@ -642,6 +650,10 @@ typedef struct MkwVkRenderer {
        For a successful write, done returns 1 to take the files, or 0 to leave cleanup to the writer. */
     int (*shot_pair)(const char *path, int64_t after,
                      int (*done)(void *ctx, int64_t present, int status, const char *scene), void *ctx);
+    /* The shader work under way, 0 none: the workers' jobs queued or running (translations and pipeline builds, mostly) and the
+       driver's builds of the game's pipelines on any thread; in *built most pipelines made so far, compiled or from a cache.
+       Any thread */
+    int (*pipeline_builds)(int64_t *built);
 } MkwVkRenderer;
 
 /* the DLL's one export: null when Vulkan is not usable (the executable then draws nothing) */
@@ -660,10 +672,16 @@ typedef int (*mkwvk_texture_decode_fn)(uint32_t format, uint32_t width, uint32_t
 
 /* (longshot) The headset's controllers (gpu/vk/vk_headset_controls.cpp, docs/dev/reference/headset.md#the-controllers), looked up
    by name as mkwvk_texture_decode is: mkwvk_headset_pad and mkwvk_headset_rumble. A hand's buttons: MKWVK_HAND_* bits, each the
-   button a controller has in that place (headset_controls.h's profiles) */
-enum { MKWVK_HAND_LOWER = 1, MKWVK_HAND_UPPER = 2, MKWVK_HAND_STICK = 4, MKWVK_HAND_MENU = 8 };
+   button a controller has in that place (headset_controls.h's profiles). A gamepad-like controller's (the Steam Frame's): its
+   shoulder button, the right hand's left and top face buttons (X, Y), the D-pad and View, new bits in the same word */
+enum { MKWVK_HAND_LOWER = 1, MKWVK_HAND_UPPER = 2, MKWVK_HAND_STICK = 4, MKWVK_HAND_MENU = 8, MKWVK_HAND_SHOULDER = 16,
+       MKWVK_HAND_WEST = 32, MKWVK_HAND_NORTH = 64, MKWVK_HAND_UP = 128, MKWVK_HAND_RIGHT = 256, MKWVK_HAND_DOWN = 512,
+       MKWVK_HAND_LEFT = 1024, MKWVK_HAND_VIEW = 2048 };
+/* A hand's active word: a controller there, its buttons read; and with it, whether its profile lays it out as a gamepad
+   (the Steam Frame's), its face buttons named as an Xbox pad's. A host that only tests the word for zero reads both */
+enum { MKWVK_ACTIVE_CONTROLLER = 1, MKWVK_ACTIVE_GAMEPAD = 2 };
 typedef struct MkwVkHeadsetHand {
-    uint32_t active;     /* a controller in this hand, its buttons read */
+    uint32_t active;     /* 0 none, else MKWVK_ACTIVE_* */
     uint32_t aimed;      /* its aim pose located (aim valid) */
     uint32_t buttons;    /* MKWVK_HAND_* */
     float trigger, squeeze;   /* 0 to 1 */

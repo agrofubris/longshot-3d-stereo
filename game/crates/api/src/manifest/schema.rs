@@ -171,6 +171,9 @@ fn setting() -> J {
                "then": {"properties": {"id": {"pattern": format!("^[a-z][A-Za-z0-9_:-]{{0,{}}}$", ID_MAX - 1)}}},
                "else": {"properties": {"id": {"pattern": format!("^[a-z][A-Za-z0-9_]{{0,{}}}$", ID_MAX - 1)}}}}),
         json!({"if": {"required": ["store"]}, "then": {"not": {"required": ["scope"]}}}),
+        // (a read-only setting is no Insert-menu row and has no preset's value: the player cannot change it)
+        json!({"if": {"properties": {"readOnly": {"const": true}}, "required": ["readOnly"]},
+               "then": {"not": {"anyOf": [{"required": ["place"]}, {"required": ["presetValues"]}]}}}),
     ]);
     let number = |d: &str| json!({"type": "number", "description": d});
     let place = json!({
@@ -291,6 +294,20 @@ fn setting() -> J {
                }}),
         ),
         (
+            "presetValues",
+            json!({"type": "object", "additionalProperties": false, "required": ["setting", "values"], "description":
+            "Its value under each option of a preset setting, a suggestion: choosing one of those options fills the \
+             row in with its value, and the row stays the player's to change",
+               "properties": {
+                   "setting": {"type": "string", "minLength": 1, "maxLength": ID_MAX,
+                               "description": "The preset: a choice of the mod's own, by its id, kept where this one is, \
+                                               with no presetValues of its own"},
+                   "values": {"type": "object", "minProperties": 1, "maxProperties": OPTIONS_MAX,
+                              "propertyNames": {"minLength": 1, "maxLength": LABEL_MAX, "pattern": NO_CONTROL},
+                              "description": "Each option's label it names, and this setting's value under it"}
+               }}),
+        ),
+        (
             "hints",
             json!({"type": "array", "maxItems": OPTIONS_MAX,
                    "items": {"type": "string", "pattern": paras_pattern(0, HELP_MAX)},
@@ -303,6 +320,38 @@ fn setting() -> J {
                                                       defaultText) are the setting's own"}),
         ),
         ("defaultText", bounded(LABEL_MAX, "(slider, number) its row's text at its default (\"100% (original)\")")),
+        (
+            "group",
+            bounded(
+                crate::manifest::setting::GROUP_MAX,
+                "The tab a launcher shows its row in, on the mod's settings page (\"World\"); rows keep their order \
+                 within it. Not read by the game's own rows",
+            ),
+        ),
+        (
+            "developer",
+            json!({"type": "boolean", "description": "A developer's or a test's row: a launcher shows it only when the \
+                                                       player asks for those rows. Not read by the game's own rows"}),
+        ),
+        (
+            "experimental",
+            json!({"type": "boolean", "description": "Not yet well tested: a launcher's row carries a badge saying so. \
+                                                       Not read by the game's own rows"}),
+        ),
+        (
+            "heading",
+            bounded(
+                crate::manifest::setting::GROUP_MAX,
+                "A small heading inside its tab on a launcher's settings page (\"Doors\"), drawn before the first of \
+                 a run of rows with it. Not read by the game's own rows",
+            ),
+        ),
+        (
+            "readOnly",
+            json!({"type": "boolean", "description": "The mod writes it and the player only reads it: a launcher shows \
+                                                       its value to copy, the Mods tab's row is greyed out, and the \
+                                                       player's changes are refused. Not with a place"}),
+        ),
         (
             "displayScale",
             json!({"type": "number", "exclusiveMinimum": 0, "maximum": crate::manifest::setting::DISPLAY_SCALE_MAX,
@@ -344,7 +393,7 @@ fn setting() -> J {
         ),
         (
             "codec",
-            json!({"enum": ["int", "size", "device", "monitor", "mic", "gpu", "aspect", "view", "language", "outputText", "preset", "theme", "resolution"],
+            json!({"enum": ["int", "size", "device", "monitor", "mic", "gpu", "aspect", "view", "language", "outputText", "preset", "theme", "resolution", "upscaler"],
                    "description": "(Longshot's own area mods only) how its line in longshot_options.ini is written, \
                                    when not as its whole number"}),
         ),
@@ -737,6 +786,13 @@ fn properties() -> J {
                  (required), ? (optional), (?) (hidden optional), ! (incompatible, no version), ~ (required, without \
                  ordering); operators <, <=, =, >=, >; longshot names the Longshot release and takes no prefix",
             ),
+        ),
+        (
+            "minNightly",
+            json!({"type": "integer", "minimum": 1, "maximum": u32::MAX,
+                   "description": "The first nightly the mod loads on: 1748 for nightly-1748-0e5fdd4a. Only nightlies \
+                                   are judged by it; for releases, use longshot >= x.y.z in dependencies. Prefer \
+                                   requires when a feature names what the mod needs"}),
         ),
         (
             "requires",

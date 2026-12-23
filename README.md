@@ -3,7 +3,7 @@
 Play **The Legend of Zelda: Ocarina of Time for Nintendo Switch 2** natively on your PC, in **real stereoscopic 3D**:
 on a passive 3D monitor, a 3D TV or projector, XR glasses, or a glasses-free Leia SR display.
 
-This is the 3D edition of [Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot) 4.2.0, the native PC port by the
+This is the 3D edition of [Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot) 4.3.1, the native PC port by the
 Longshot team. **Every frame is drawn twice, once from each eye's own camera**, so the depth comes from the game's real
 geometry: no depth-buffer reconstruction, no 2D-plus-depth conversion, no flat picture on a virtual screen. Characters,
 environments, effects, HUD, texts: each sits at its own depth. Kokiri Forest's leaves hang between you and the
@@ -29,7 +29,7 @@ parallel free-viewing method. More [below](#screenshots).*
 
 ## What this edition adds
 
-Everything from Longshot 4.2.0 is here: the builder that makes the game from your copy, keyboard, mouse and controllers,
+Everything from Longshot 4.3.1 is here: the builder that makes the game from your copy, keyboard, mouse and controllers,
 high resolutions and frame rates, saves and settings. On top of it:
 
 - **Native stereoscopic 3D**, seven ways: interlaced and interlaced reversed (passive monitors), side by side, **full side
@@ -45,6 +45,8 @@ high resolutions and frame rates, saves and settings. On top of it:
 - **Text at its own depth.** Subtitles and dialogue boxes keep one depth per line, step in front of whatever stands
   behind them, glide instead of jumping, and stay centred between the eyes. Speech bubbles sit at the speaker's depth,
   the slingshot's and the boomerang's crosshairs on what you aim at, and the HUD at a depth of your choice.
+- **Longshot's Christmas event in both eyes** (24 and 25 December): the falling snow, the snow on the ground, the lights and
+  the decorations have real depth.
 - **Live hotkeys** for separation, convergence and HUD depth, with the value shown on screen.
 - **3D cutscene movies**, converted once on your own PC from your own copy (optional; see [below](#3d-cutscene-movies)).
 - **A launcher window** before each start, with the game's main settings and a **Stereo 3D** tab, in English and Spanish.
@@ -70,7 +72,7 @@ separation, Full view on, convergence Auto and the HUD at the screen.
 
 ## Install
 
-1. Download `LongshotStereo-v4.2.0-stereo-87-g2119464f5.zip` from the [latest release](../../releases/latest) and
+1. Download `LongshotStereo-v4.3.1-stereo-90-g8f038a696.zip` from the [latest release](../../releases/latest) and
    extract it into a new folder you can write to (not Program Files, and not over an older build).
 2. Run `LongshotStereo\Longshot.exe`. It asks for your dump and builds the game: a few minutes.
 3. It then prepares the shaders once (about 39,000 programs and 39,000 pipelines): about 5 minutes on a fast PC. If it
@@ -80,7 +82,7 @@ separation, Full view on, convergence Auto and the HUD at the screen.
 4. In the launcher window, open the **Stereo 3D** tab, pick your display's mode and press **Play**.
 
 Your saves are in `profile\saves` inside that folder. To bring saves from another build, start this one once, close it,
-and copy `profile\saves` over. Saves from the 4.1 test builds work.
+and copy `profile\saves` over. Saves from the 4.1 and 4.2 test builds work.
 
 ## Setting up 3D
 
@@ -145,8 +147,8 @@ the same percentage is a wider physical separation on a big screen.
 The game weaves the picture with `longshot_leia_sr.dll`, built from Leia's MIT-licensed SR SDK and
 [SR-lib](https://github.com/bo3b/SR-lib); Leia's own SR Platform runtime is not included. Without the SR Platform or an
 SR display, the mode shows both eyes side by side instead. The picture is shown at a steady two frames behind the game
-to keep camera motion smooth. masterotaku tested it on his 4K SR display (Acer SpatialLabs) and found the picture sharp
-and the motion smooth. If camera motion feels worse on yours, start the game with `HOS_LEIA_STEADY=0` set, and please
+to keep camera motion smooth. masterotaku tested this edition's 4.2 builds on his 4K SR display (Acer SpatialLabs) and found the
+picture sharp and the motion smooth. If camera motion feels worse on yours, start the game with `HOS_LEIA_STEADY=0` set, and please
 report it.
 
 ## 3D cutscene movies
@@ -166,14 +168,14 @@ share them.
   thin out the more you play.
 - DLSS, FSR, XeSS and frame generation are off in 3D.
 - The mods' screen effects and ReShade reach the left eye only: leave them off in 3D. The Sharpness setting reaches both.
-- Longshot 4.2's **VR Headset** shows the ordinary 2D game on a flat virtual screen in the headset. It's a separate mode
+- Longshot's **VR Headset** shows the ordinary 2D game on a flat virtual screen in the headset. It's a separate mode
   from Stereo 3D: use one or the other. **Coming in a later version:** our 3D on that big screen, each eye with its own
   picture, like a 3D cinema in the headset. It stays a screen in a room: this is a stereo 3D edition, not a VR port.
 - Over 60 fps is experimental (Longshot's own limit): a few cutscenes and bosses can misbehave.
 - **Not tested yet:** AMD and Intel graphics cards. Reports are very welcome.
 
 Tested on an NVIDIA GeForce RTX 3080 with an AMD Ryzen 9 7950X, on Windows, with a passive interlaced 3D monitor; and by
-masterotaku on a 4K Leia SR display, up to the build just before this one, which fixes what he found in it.
+masterotaku on a 4K Leia SR display with this edition's 4.2 builds. The 4.3 build hasn't been run on a Leia display yet.
 
 ## Reporting a bug
 
@@ -193,11 +195,11 @@ Nothing is sent on its own: this edition sends no crash reports or statistics to
 
 ## Building from source
 
-The release's source is this repository at the tag [`v4.2.0-stereo-87`](../../tree/v4.2.0-stereo-87), also in the release
-as `longshot-stereo-2119464f5.tar.gz`. With official Longshot 4.2's `Longshot.exe`, or the one in the release:
+The release's source is this repository at the tag [`v4.3.1-stereo-90`](../../tree/v4.3.1-stereo-90), also in the release
+as `longshot-stereo-8f038a696.tar.gz`. With official Longshot 4.3.1's `Longshot.exe`, or the one in the release:
 
 ```
-Longshot.exe from-source --archive "C:\path\to\longshot-stereo-2119464f5.tar.gz" --out "C:\Games\LongshotStereo" --name v4.2.0-stereo-87-g2119464f5
+Longshot.exe from-source --archive "C:\path\to\longshot-stereo-8f038a696.tar.gz" --out "C:\Games\LongshotStereo" --name v4.3.1-stereo-90-g8f038a696
 ```
 
 For development, Longshot's own [developer setup](docs/dev/setup.md) applies; the Leia SR module is built by

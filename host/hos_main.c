@@ -35,6 +35,9 @@ void hos_tracy_start(void) {
 #include "prepare_args.h"   /* (the supervised --prepare-shaders run's arguments) */
 #include "hos_wide_size.h"   /* (HOS_ASPECT's shape: game/crates/wide-size, shared with the Insert menu) */
 #include "game_settings.h"   /* (the Aspect ratio as the run started: HOS_SETTING_START) */
+#include "mod_module.h"      /* (a mod's code module by its address, for the line that stops it) */
+#include "mod_slots.h"       /* (the import slots a mod's code module may not change) */
+#include "slow_stretch.h"
 #include "ws_floor.h"        /* (the game's memory kept in RAM: HOS_WS_FLOOR_MB) */
 #include "../gpu/vk/vk_api.h"
 #include "longshot_profile.h"
@@ -135,39 +138,47 @@ int hos_game_is_mkw(void) { return !strcmp(hos_main_build_id, "d00e4f399e411d061
 /* nn_fs.c */
 extern const char *hos_romfs_dir, *hos_user_dir;
 
-/* HOS_LARGE_PAGES=1 (experiment): the guest window in 2 MB pages, for fewer TLB misses (the game touches hundreds of MB
-   of scattered heap; 4 KB pages cover only ~12 MB of it in the CPU's TLB). The whole window is then physical memory at
-   once (4 GB, locked), and Windows needs the account to hold "Lock pages in memory" (SeLockMemoryPrivilege, Local
-   Security Policy > User Rights Assignment; log off and on after): without it this logs why and uses normal pages. */
-int hos_large_pages;   /* (hos_mem.c: freed pages are not discarded then) */
-#if defined(_WIN32) && !defined(A64_MEM_ZERO)
-#pragma comment(lib, "advapi32.lib")   /* (the token privilege calls) */
-static void *reserve_large(SIZE_T size) {
-    HANDLE token;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token)) return NULL;
-    TOKEN_PRIVILEGES tp = {0};
-    tp.PrivilegeCount = 1;
-    tp.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
-    const BOOL looked = LookupPrivilegeValueA(NULL, "SeLockMemoryPrivilege", &tp.Privileges[0].Luid);
-    const BOOL adjusted = looked && AdjustTokenPrivileges(token, FALSE, &tp, 0, NULL, NULL);
-    const DWORD err = GetLastError();
-    CloseHandle(token);
-    if (!adjusted || err == ERROR_NOT_ALL_ASSIGNED) {
-        hos_log("mem: HOS_LARGE_PAGES: this account does not hold SeLockMemoryPrivilege (\"Lock pages in memory\"): "
-                "normal pages");
-        return NULL;
-    }
-    const SIZE_T large = GetLargePageMinimum();
-    if (!large || size % large) return NULL;
-    void *p = VirtualAlloc((void *)A64_HOST_BASE, size, MEM_RESERVE | MEM_COMMIT | MEM_LARGE_PAGES, PAGE_READWRITE);
-    if (!p) hos_log("mem: HOS_LARGE_PAGES: %llu MB of large pages not available (error %lu): normal pages",
-                    (unsigned long long)(size >> 20), GetLastError());
-    return p;
-}
-#endif
-
 #if !defined(_WIN32) && !defined(A64_MEM_ZERO)
 extern int hos_guest_memfd;   /* (below) */
+#endif
+#if !defined(_WIN32) && !defined(A64_MEM_ZERO) && !defined(__APPLE__)
+/* (linux) Whether /dev/udmabuf opens, asked once at the start (reserve_guest). asked: the guest_memfd row (0 Auto, 1 Off,
+   2 On). Permission denied warns once. Under Auto a device that does not open is said with errno's reason, and a missing
+   one (ENOENT: the kernel module not loaded, or a container that hides the device) with what loads it: without the
+   device every pool is a host-pointer import, 15-45 ms a submission on amdgpu (reserve_guest's comment) */
+static int udmabuf_usable(int asked) {
+    int usable = 0;
+    const int u = open("/dev/udmabuf", O_RDWR | O_CLOEXEC);
+    const int err = u < 0 ? errno : 0;
+    if (u < 0 && (err == EACCES || err == EPERM)) {
+        static int warned;
+        if (!warned) {
+            warned = 1;
+            const char *warning = "WARNING: /dev/udmabuf permission denied; GPU imports may be slower, especially on AMD/RADV. "
+                "Ask your administrator for access via its device group or a device-specific udev rule "
+                "(see https://longshot.magicbean.dev/settings/advanced/, udmabuf). Do not run the game as root.";
+            hos_log("%s (%s)", warning, strerror(err));
+        }
+    }
+    if (u >= 0) {
+        close(u);
+        /* usable whatever size_limit_mb says: the renderer reads the limit itself and takes udmabuf's
+           default, 64 MB, when it can't (gpu/vk/vk_memory.cpp import_dma_buf), and a limit too small only makes more
+           dma-bufs. A Flatpak's or Steam's container shows /dev/udmabuf but not /sys/module */
+        FILE *f = fopen("/sys/module/udmabuf/parameters/size_limit_mb", "r");
+        if (f)
+            fclose(f);
+        else
+            hos_log("mem: udmabuf's size_limit_mb cannot be read (in a container?): its default, 64 MB, assumed");
+        usable = 1;
+    }
+    if (!usable && !asked)
+        hos_log("mem: guest memory stays host-pointer imports for the GPU (slow submissions on AMD): "
+                "/dev/udmabuf cannot be opened (%s)%s", strerror(err),
+                err == ENOENT ? "; `sudo modprobe udmabuf` loads the device where the kernel has it as a module (see "
+                                "https://longshot.magicbean.dev/settings/advanced/, udmabuf)" : "");
+    return usable;
+}
 #endif
 /* The guest window lives at the constant A64_HOST_BASE (rt/a64.h), so lifted code never loads its base. */
 static int reserve_guest(void) {
@@ -177,11 +188,6 @@ static int reserve_guest(void) {
 #elif defined(_WIN32)
     /* Committed but untouched pages cost no physical memory. Not write-watched: lifted stores and host writes mark
        their pages themselves (the soft write watch, rt/a64.h A64_MARK), and the renderer reads those marks. */
-    if (env_on("HOS_LARGE_PAGES") && reserve_large(GUEST_SPACE) == (void *)A64_HOST_BASE) {
-        hos_large_pages = 1;
-        hos_log("mem: the guest window is in large pages (%llu MB)", (unsigned long long)(GUEST_SPACE >> 20));
-        return 1;
-    }
     /* mkw-recomp: 512 GB reserved, committed as the runtime hands memory out (hos_commit) or on first touch */
     void hos_commit_init(void);
     hos_commit_init();
@@ -212,36 +218,7 @@ static int reserve_guest(void) {
            size_limit_mb (64 MB unless raised) is imported as several dma-bufs bound into one sparse buffer, so no setting is
            needed. system/memory-settings:guest_memfd On (HOS_GUEST_MEMFD=1): the memfd all the same; Off (=0): anonymous) */
         const int asked = HOS_SETTING_START(guest_memfd, 0);   /* (0 Auto, 1 Off, 2 On) */
-        int usable = 0;
-        {
-            const int u = open("/dev/udmabuf", O_RDWR | O_CLOEXEC);
-            if (u < 0 && (errno == EACCES || errno == EPERM)) {
-                const int err = errno;
-                static int warned;
-                if (!warned) {
-                    warned = 1;
-                    const char *warning = "WARNING: /dev/udmabuf permission denied; GPU imports may be slower, especially on AMD/RADV. "
-                        "Ask your administrator for access via its device group or a device-specific udev rule "
-                        "(see https://longshot.magicbean.dev/settings/advanced/, udmabuf). Do not run the game as root.";
-                    hos_log("%s (%s)", warning, strerror(err));
-                }
-            }
-            if (u >= 0) {
-                close(u);
-                /* usable whatever size_limit_mb says: the renderer reads the limit itself and takes udmabuf's
-                   default, 64 MB, when it can't (gpu/vk/vk_memory.cpp import_dma_buf), and a limit too small only makes more
-                   dma-bufs. A Flatpak's or Steam's container shows /dev/udmabuf but not /sys/module */
-                FILE *f = fopen("/sys/module/udmabuf/parameters/size_limit_mb", "r");
-                if (f)
-                    fclose(f);
-                else
-                    hos_log("mem: udmabuf's size_limit_mb cannot be read (in a container?): its default, 64 MB, assumed");
-                usable = 1;
-            }
-            if (!usable && !asked)
-                hos_log("mem: guest memory stays host-pointer imports for the GPU (slow submissions on AMD): "
-                        "/dev/udmabuf cannot be opened");
-        }
+        const int usable = udmabuf_usable(asked);
         if (asked ? asked == 2 : usable) {
             const int fd = (int)syscall(SYS_memfd_create, "longshot-guest", 1u /* MFD_CLOEXEC */ | 2u /* MFD_ALLOW_SEALING */);
             if (fd >= 0 && ftruncate(fd, (off_t)GUEST_SPACE) == 0) {
@@ -306,6 +283,27 @@ static void call_guest_args(Ctx *c, uint64_t addr, uint64_t sp, const char *what
 static void call_guest(Ctx *c, uint64_t addr, uint64_t sp, const char *what) {
     c->x[0] = c->x[1] = 0;
     call_guest_args(c, addr, sp, what);
+}
+
+/* Stops the game, the mod named, when an import slot of the game that the build has already followed no longer holds what
+   it did before the game's first instruction (host/mod_slots.h, `was`). The mod is the one whose module the slot now
+   points into, since a mod's patch may have the game's own start routines call its module before that one starts; else
+   the one whose start routine has just returned (module `i`). The crash window reads this line
+   (builder/crates/crash/src/facts.rs). */
+static void mod_slots_stop(const A64Image *im, int i, const uint64_t *was) {
+    uint64_t first = 0;
+    const int32_t n = hos_mod_slots_changed(im->bound_slot, im->bound_count, was, &first);
+    if (!n) return;
+    char module[HOS_MOD_MODULE_CAP];
+    hos_mod_module_at(G64(first), module, sizeof module);
+    if (!module[0]) hos_mod_module_at(im->module_init[i], module, sizeof module);
+    if (!module[0]) snprintf(module, sizeof module, ", after the start routine of %s", im->module_name[i]);
+    hos_log_at(HOS_LOG_ERROR, "mods: not started: functions of the game are replaced in a way Longshot does not support (%d import "
+               "slot(s) the build has already followed, the first at %#llx)%s", (int)n, (unsigned long long)first, module);
+    hos_log_flush();
+    void hos_crash_clean_end(void);
+    hos_crash_clean_end();
+    ExitProcess(1);
 }
 
 /* (longshot) The user folder: the builder's choice, said in its hello (build_core::user_folder, every start, confined or
@@ -1004,6 +1002,9 @@ static int game_main(int argc, char **argv) {
             hos_aspect_ratio = hos_wide_ratio;
         }
     }
+#ifndef A64_MEM_ZERO
+    if (!hos_game_is_mkw()) hos_mem_fit_rt_pool(hos_rt_pool_planned(0x13100000ULL));
+#endif
     hos_log("boot: image %zu MB at %#llx, %llu MB of memory for the game", n >> 20, IMAGE_BASE,
             (unsigned long long)(hos_total_memory >> 20));
     if (hos_game_module_path()) hos_log("boot: the game module %s", hos_game_module_path());
@@ -1023,6 +1024,7 @@ static int game_main(int argc, char **argv) {
     uint64_t sp = c->x[31];
     void hos_prof_start(void);
     hos_prof_start();   /* HOS_PROFILE_EVERY=<seconds>, the samplers, HOS_PROFILE=1 */
+    hos_slow_stretch_start();   /* (longshot) a slow stretch's log line: what the PC did in it (host/slow_stretch.h) */
     void hos_code_warm_start(void);
     hos_code_warm_start();   /* (longshot) the game's code kept in memory under pressure, HOS_CODE_WARM (host/code_warm.c) */
     void hos_chain_start(void);
@@ -1036,6 +1038,12 @@ static int game_main(int argc, char **argv) {
     void hos_display_start(void);
     hos_display_start();  /* the game's window; HOS_HEADLESS=1 for none */
     hos_start_mark("display");
+    uint64_t *slots = NULL;   /* (what the import slots hold before the game's first instruction: host/mod_slots.h) */
+    if (im->bound_count > 0) {
+        slots = malloc((size_t)im->bound_count * sizeof *slots);
+        if (!slots) hos_fatal(c, "out of memory");
+        hos_mod_slots_keep(im->bound_slot, im->bound_count, slots);
+    }
     /* nn::init::Start's order (sdk+0xfa060), with rtld's three callbacks done here: f1 only marks rtld initialized,
        f2 is every module's DT_INIT, f3 the DT_FINIs (not needed: we never return from nnMain to unload). */
     call_guest(c, im->entry_init_libc0, sp, "_init_libc0");
@@ -1058,7 +1066,9 @@ static int game_main(int argc, char **argv) {
         char what[64];
         snprintf(what, sizeof what, "%s DT_INIT", im->module_name[i]);
         call_guest(c, im->module_init[i], sp, what);
+        if (slots) mod_slots_stop(im, i, slots);
     }
+    free(slots);
     hos_start_mark("module_init");   /* (nnMain entered next) */
     call_guest(c, im->entry_nnMain, sp, "nnMain");
     /* (longshot) the game is over: RenHDrum's backends stop and let go of the pads (host/rumble_renhdrum.c) */

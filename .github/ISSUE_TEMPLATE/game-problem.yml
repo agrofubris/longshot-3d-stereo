@@ -13,7 +13,7 @@ body:
     attributes:
       label: Longshot version
       description: The first line of `longshot_log.txt`, after `longshot`.
-      placeholder: v4.2.0-stereo-85-g123456789
+      placeholder: v4.3.1-stereo-90-g123456789
     validations:
       required: true
   - type: dropdown

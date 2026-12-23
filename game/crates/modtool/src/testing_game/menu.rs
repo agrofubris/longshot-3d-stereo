@@ -57,6 +57,10 @@ fn setting_of(d: &J) -> Result<J, String> {
     if !help.is_empty() {
         x["help"] = json!(help);
     }
+    let group = said(d, "group");
+    if !group.is_empty() {
+        x["group"] = json!(group);
+    }
     match kind.as_str() {
         "toggle" => {
             x["type"] = json!("toggle");
@@ -143,6 +147,11 @@ fn setting_of(d: &J) -> Result<J, String> {
     }
     // (the row's sentences and views as data, as the area mods declare them: settings-declarations.md)
     for k in DATA_FIELDS {
+        // UI declarations include an empty list when all choices are available.
+        // The manifest represents that by omitting the field.
+        if k == "notPickable" && d.get(k).and_then(J::as_array).is_some_and(Vec::is_empty) {
+            continue;
+        }
         if let Some(v) = d.get(k) {
             x[k] = v.clone();
         }
@@ -155,7 +164,7 @@ fn setting_of(d: &J) -> Result<J, String> {
 }
 
 /// The fields of a row's data (`hintWhen` and the like) a declaration carries as the area mods' do.
-const DATA_FIELDS: [&str; 10] = [
+const DATA_FIELDS: [&str; 11] = [
     "hintWhen",
     "textWhen",
     "noteWhen",
@@ -164,6 +173,7 @@ const DATA_FIELDS: [&str; 10] = [
     "valueFrom",
     "restartWhen",
     "restartLabel",
+    "notPickable",
     "shownOrder",
     "presets",
 ];
@@ -674,6 +684,11 @@ pub fn reset() {
     host_sys::settings_link::fake_set(None, None);
     let _ = host_sys::settings_link::fake_take_actions();
     host_sys::settings_link::fake_set_effects(Vec::new());
+    // (the renderer's statistics as a new game's: none measured, no detail asked. The ask is forgotten only when a
+    // test reads it (`game.frameStatsAsked`), so a game before this one would leave its mod's)
+    host_sys::settings_link::fake_stats(None);
+    host_sys::settings_link::fake_samples(Vec::new());
+    host_sys::settings_link::fake_stats_forget();
     EFFECT_EDITS.lock().unwrap_or_else(PoisonError::into_inner).clear();
     RESTART.lock().unwrap_or_else(PoisonError::into_inner).clear();
     LANG.lock().unwrap_or_else(PoisonError::into_inner).clear();
@@ -766,7 +781,9 @@ fn status_of(name: &str) -> PageStatus {
 /// `commands: [{ modId, id, label, help? }]` (no arguments), `hud: [{ modId, key, label }]` (at its mod's own place),
 /// `prompt: { modId, modName, version, asked: [<permission>] }` (a permission prompt waiting, as turning a mod on
 /// asks) and `startupFailed` (what `startupFailed()` says; left out: null, the start still under way). A
-/// page's `settings` are declarations as `game.menu.declare`'s (no `page`), each at its default, `editable` unless false.
+/// page's `settings` are declarations as `game.menu.declare`'s (no `page`), each at its default, `editable` unless
+/// false, its words as declared unless `translated: { label?, options? }` gives them as the mod's strings translate
+/// them.
 pub fn put(a: &J) -> Result<J, String> {
     bump();
     let b = |v: &J, k: &str| v.get(k).and_then(J::as_bool);
@@ -805,6 +822,7 @@ pub fn put(a: &J) -> Result<J, String> {
                             editable: true,
                             hint: String::new(),
                             locked: String::new(),
+                            preset_changed: false,
                             spec,
                         }
                     }),
@@ -978,7 +996,20 @@ fn page_settings(page: &J) -> Result<Vec<api::settings::SettingRow>, String> {
     for d in page.get("settings").and_then(J::as_array).into_iter().flatten() {
         let mut x = setting_of(d)?;
         x.as_object_mut().map(|o| o.remove("place"));
-        let spec = api::manifest::setting::read(&x, true).map_err(|e| format!("modsTab.put: {e}"))?;
+        let mut spec = api::manifest::setting::read(&x, true).map_err(|e| format!("modsTab.put: {e}"))?;
+        // (`translated`: its label and options as the mod's strings give them in the menu's language, which nothing
+        // caps as the manifest does)
+        if let Some(t) = d.get("translated") {
+            if let Some(l) = t.get("label").and_then(J::as_str) {
+                spec.label = l.to_owned();
+            }
+            if let api::manifest::SettingType::Choice { options } = &mut spec.kind {
+                let words = t.get("options").and_then(J::as_array).into_iter().flatten().filter_map(J::as_str);
+                for (o, w) in options.iter_mut().zip(words) {
+                    *o = w.to_owned();
+                }
+            }
+        }
         // (`hint`, `locked`: what the row says beside its help, as the settings service gives them; a locked row is
         // not editable)
         let locked = said(d, "locked");
@@ -988,6 +1019,7 @@ fn page_settings(page: &J) -> Result<Vec<api::settings::SettingRow>, String> {
             editable: d.get("editable").and_then(J::as_bool).unwrap_or(true) && locked.is_empty(),
             hint: said(d, "hint"),
             locked,
+            preset_changed: d.get("presetChanged").and_then(J::as_bool).unwrap_or(false),
             spec,
         });
     }

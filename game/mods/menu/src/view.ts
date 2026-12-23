@@ -7,7 +7,7 @@ import type { SettingsHostDecl, SettingsHostRow } from "longshot/settings-host";
 import { OWN, PAGES, PICK_VALUES, TABS } from "./layout.ts";
 import type { Panel } from "./layout.ts";
 import type { ModsEntry, ModsPlace } from "./mods.ts";
-import { UPSCALER, snapTwelfth, twelfthsOf, upscalerSpec } from "./upscaler_spec.ts";
+import { UPSCALER, effectiveDrsMinTwelfth, hasTwelfth, snapTwelfth, twelfthsOf, upscalerSpec } from "./upscaler_spec.ts";
 
 export { UPSCALER };
 
@@ -23,6 +23,16 @@ const SHOWN_WITH: ReadonlyMap<string, { readonly key: string; readonly any: bool
 /** The links' entries of the layout, by key. */
 const LINKS = new Map([...TABS, ...PAGES].flatMap((p) => p.entries.flatMap((e) => ("link" in e ? [[e.link, e] as const] : []))));
 
+/** The mods links show only while they run (layout.ts `withMod`), each once. */
+export const LINK_MODS: readonly string[] = [...new Set([...LINKS.values()].flatMap((e) => (e.withMod ? [e.withMod] : [])))];
+
+/** The mod a page needs running (the `withMod` of the link that opens it), undefined none. */
+export const pageModOf = (page: string): string | undefined =>
+  [...LINKS.values()].find((e) => e.opens === page && e.withMod)?.withMod;
+
+/** Any mod runs, as pageLines takes it when it is not told (the tests' pure calls). */
+const ALL_RUN = (_id: string) => true;
+
 /** The row whose value a line shows: a link's (layout.ts `value`) or a picking button's (PICK_VALUES); undefined none. */
 export function valueKeyOf(d: SettingsHostDecl): string | undefined {
   if (d.kind === "link")
@@ -36,6 +46,11 @@ export const countPageOf = (d: SettingsHostDecl): string | undefined =>
 
 /** Whether a page's rows are drawn as a Checklist (layout.ts `checklist`). */
 export const isChecklist = (page: string): boolean => PAGES.some((p) => p.key === page && p.checklist === true);
+/** The slot a system mod fills on a page (layout.ts `slot`), undefined for a page of rows. */
+export const slotOf = (page: string): string | undefined => PAGES.find((p) => p.key === page)?.slot;
+/** The slots whose filler opens pages of its own in them (layout.ts `filler`): slot, filler. */
+export const SLOT_FILLERS: readonly (readonly [string, string])[] = PAGES.flatMap((p) => (p.slot && p.filler
+  ? [[p.slot, p.filler] as const] : []));
 
 /** "3 / 11": how many of the rows are on (a toggle on, a count or a level past 0), of those shown; "" while any is not
  *  read, locked, or none is shown. */
@@ -468,14 +483,17 @@ export function optionTexts(d: SettingsHostDecl, now: SettingsHostRow | null): {
  *  them: `stateOf`), on its own tab or page and on those of its sections. `skip` are rows on no page. A page at a
  *  time, so a search's index is made over several frames. */
 export function searchPart(source: string, decls: readonly SettingsHostDecl[],
-  stateOf: (key: string) => SettingsHostRow | null, skip: readonly string[]): SearchPart {
+  stateOf: (key: string) => SettingsHostRow | null, skip: readonly string[], runs: (id: string) => boolean = ALL_RUN):
+  SearchPart {
   const entries: Found[] = [];
   const links: { opens: string; panel: string; label: string }[] = [];
   for (const panel of [...TABS, ...PAGES]) {
     if (sourceOf(panel.key) !== source)
       continue;
     let heading = "";
-    for (const line of pageLines(decls, panel.key, stateOf)) {
+    if (pageModOf(panel.key) !== undefined && !runs(pageModOf(panel.key)!))
+      continue;
+    for (const line of pageLines(decls, panel.key, stateOf, runs)) {
       if ("heading" in line) {
         heading = line.heading.label;
         continue;
@@ -688,25 +706,9 @@ export function percentOfTwelfth(twelfth: number): number {
   return twelfth >= 4 && twelfth <= 12 ? Math.floor((twelfth * 100 + 6) / 12) : 0;
 }
 
-/** Base upscaler engine for `u` (DLAA -> DLSS, FSR 4 Native AA -> FSR 4, XeSS Native AA -> XeSS). */
-export function upscalerEngine(u: number): number {
-  return upscalerSpec(u).legacyIniId;
-}
-
-/** Full-scale Native AA upscaler value for `u`, or `null` when the engine has none. */
-export function nativeUpscalerOf(u: number): number | null {
-  return upscalerSpec(u).legacyNativeAaIniId;
-}
-
-/** Whether `u` is a full-scale Native AA mode (DLAA, FSR 4 Native AA, XeSS Native AA). */
-export function isFullScaleUpscaler(u: number): boolean {
-  return upscalerSpec(u).legacyNativeAaIniId === u;
-}
-
-/** Whether engine `v` of the Upscaler row runs here: itself, or its native AA alone. */
+/** Whether engine `v` of the Upscaler row runs here. */
 function upscalerRuns(d: SettingsHostDecl, v: number): boolean {
-  const native = nativeUpscalerOf(v);
-  return !d.notPickable.includes(v) || (native !== null && !d.notPickable.includes(native));
+  return !d.notPickable.includes(v);
 }
 
 /** The Upscaler row's texts for its engines `values` (their names `texts`): one that does not run here, listed only
@@ -716,17 +718,13 @@ export function upscalerLabels(d: SettingsHostDecl, values: readonly number[], t
   return texts.map((text, i) => upscalerRuns(d, values[i]!) ? text : say("%s (not available)", [text]));
 }
 
-/** The Upscaler (`dlss`) row's values as it lists them: Off first, then the engines alone (the game's own, DLSS,
- *  FSR 3.1, FSR 4, XeSS, GSR 2, MAKO), each that runs here (`d.notPickable` leaves out the others, but the engine of `now`). DLAA, FSR 4's and XeSS's
- *  native AA are their engine's 100% on the Render resolution row, so the row shows their engine while they run. */
+/** The Upscaler (`dlss`) row's values as it lists them: Off first, then the engines (Game's own, DLSS, FSR 3.1,
+ *  FSR 4, XeSS, GSR 2, MAKO), each that runs here (`d.notPickable` leaves out the others, except `now`). */
 export function upscalerEngines(d: SettingsHostDecl, now: number): number[] {
-  const engine = upscalerEngine(now);
   const out: number[] = [];
   for (let v = d.lo; v <= d.hi; v++) {
-    if (isFullScaleUpscaler(v))
-      continue;
     // (an engine that does not run here: listed only while it is the one chosen, as every row's value shown only)
-    if (v === engine || upscalerRuns(d, v))
+    if (v === now || upscalerRuns(d, v))
       out.push(v);
   }
   // (Off is shown first; the values keep their numbers)
@@ -748,8 +746,7 @@ export const FIXED_RESOLUTION_DEFAULT = 8;
 
 /** Pickable fixed `resolution` stop twelfths for `upscaler` in ascending order, respecting `d.notPickable`. */
 export function resolutionStopValues(d: SettingsHostDecl, upscaler: number, now?: number): number[] {
-  const fullScale = isFullScaleUpscaler(upscaler);
-  const snappedNow = now !== undefined && !fullScale ? snapRenderResolution(upscaler, now) : undefined;
+  const snappedNow = now !== undefined ? snapRenderResolution(upscaler, now) : undefined;
   const out: number[] = [];
   for (const v of resolutionStops(upscaler)) {
     if (v === snappedNow || !d.notPickable.includes(v))
@@ -758,65 +755,74 @@ export function resolutionStopValues(d: SettingsHostDecl, upscaler: number, now?
   return out;
 }
 
-/** One displayed fixed Render resolution choice and the setting action(s) that realize it. */
+/** One displayed fixed Render resolution choice. */
 export interface ResolutionChoice {
   readonly label: string;
-  /** Target `resolution` INI value, or `null` when selecting the upscaler's Native full-scale mode. */
-  readonly resolution: number | null;
-  /** Target `dlss` (Upscaler) INI value when switching between engine and its Native mode, or `null` if unchanged. */
-  readonly upscaler: number | null;
+  /** Target canonical `resolution` twelfth (`4..=12`). */
+  readonly resolution: number;
   /** Resulting renderer render scale in percent (33..100), matching `snap_render` / `effective_resolution_scale`. */
   readonly percent: number;
 }
 
-/** Displayed fixed Render resolution choices and active index for `upscaler` (`dlss` value), matching C++ `snap_render`
- *  and full-scale Native AA modes (`DLAA`, `FSR 4 Native AA`, `XeSS Native AA`).
- *  - `stopLabels`: optional resolved labels (from `textsOf(d, resolutionStopValues(...))`) so host/renderer labels are preserved.
- *  - `allowNativeSwitch`: false when the `dlss` row is locked/fixed, gating entry into or exit from Native AA modes. */
+/** Displayed fixed Render resolution choices and active index for `upscaler` (`dlss` value), matching C++ `snap_render`.
+ *  `100%` (twelfth 12) appends ` (${nativeAaLabel})` when the engine has a Native AA label (`DLAA`, `FSR 4 Native AA`,
+ *  `XeSS Native AA`; kept untranslated as proper names). */
 export function resolutionChoices(
   d: SettingsHostDecl,
   upscaler: number,
   now?: number,
-  tr: (english: string) => string = (e) => e,
   stopLabels?: readonly string[],
-  allowNativeSwitch = true,
 ): { readonly choices: readonly ResolutionChoice[]; readonly index: number } {
-  const engine = upscalerEngine(upscaler);
-  const native = nativeUpscalerOf(upscaler);
-  const fullScale = isFullScaleUpscaler(upscaler);
-  const snappedNow = now !== undefined && !fullScale ? snapRenderResolution(upscaler, now) : undefined;
+  const spec = upscalerSpec(upscaler);
+  const snappedNow = now !== undefined ? snapRenderResolution(upscaler, now) : undefined;
+  const stops = resolutionStopValues(d, upscaler, now);
   const choices: ResolutionChoice[] = [];
-  if (!fullScale || allowNativeSwitch) {
-    const stops = resolutionStopValues(d, upscaler, now);
-    for (let i = 0; i < stops.length; i++) {
-      const v = stops[i]!;
-      const pct = percentOfTwelfth(v);
-      choices.push({
-        label: stopLabels?.[i] ?? d.choices[v - d.lo] ?? `${pct}%`,
-        resolution: v,
-        upscaler: fullScale ? engine : null,
-        percent: pct,
-      });
-    }
-  }
-  if (native !== null && (fullScale || allowNativeSwitch)) {
-    const suffix = upscalerSpec(upscaler).nativeAaLabel ?? "";
-    choices.push({
-      // (the 100% stop, as the row names it: the engine's Native, the 3D at full size)
-      label: `${d.choices[12 - d.lo] ?? tr("100%")} (${suffix})`,
-      resolution: null,
-      upscaler: native,
-      percent: 100,
-    });
+  for (let i = 0; i < stops.length; i++) {
+    const v = stops[i]!;
+    const pct = percentOfTwelfth(v);
+    const base = stopLabels?.[i] ?? d.choices[v - d.lo] ?? `${pct}%`;
+    const label = v === 12 && spec.nativeAaLabel !== null ? `${base} (${spec.nativeAaLabel})` : base;
+    choices.push({ label, resolution: v, percent: pct });
   }
   let index = 0;
-  if (fullScale) {
-    index = Math.max(choices.length - 1, 0);
-  } else if (snappedNow !== undefined) {
+  if (snappedNow !== undefined) {
     const found = choices.findIndex((c) => c.resolution === snappedNow);
     index = found >= 0 ? found : 0;
   }
   return { choices, index };
+}
+
+/** Pickable `drs_min_scale` option indices (`0..=5`, mapping to twelfths `4..=9`) supported by `upscaler`. */
+export function drsMinStops(upscaler: number): readonly number[] {
+  const mask = upscalerSpec(upscaler).supportedTwelfths;
+  const out: number[] = [];
+  for (let opt = 0; opt <= 5; opt++) {
+    if (hasTwelfth(mask, opt + 4))
+      out.push(opt);
+  }
+  return out;
+}
+
+/** Effective `drs_min_scale` option index (`0..=5`) for `savedOpt` under `upscaler`, matching C++/Rust `effective_drs_min_twelfth`. */
+export function effectiveDrsMin(upscaler: number, savedOpt: number): number {
+  const savedTwelfth = savedOpt >= 0 && savedOpt <= 5 ? savedOpt + 4 : 6;
+  return effectiveDrsMinTwelfth(upscalerSpec(upscaler), savedTwelfth) - 4;
+}
+
+/** Filtered `Dynamic res. min.` choices and active index for `upscaler`, highlighting the effective floor when `savedOpt`
+ *  is unsupported on the active engine without mutating the saved disk preference. */
+export function drsMinChoices(
+  d: SettingsHostDecl,
+  upscaler: number,
+  savedOpt: number,
+  _s?: SettingsHostRow,
+  stopLabels?: readonly string[],
+): { readonly values: readonly number[]; readonly options: readonly string[]; readonly index: number } {
+  const values = drsMinStops(upscaler);
+  const options = values.map((v, i) => stopLabels?.[i] ?? d.choices[v - d.lo] ?? `${percentOfTwelfth(v + 4)}%`);
+  const eff = effectiveDrsMin(upscaler, savedOpt);
+  const found = values.indexOf(eff);
+  return { values, options, index: found >= 0 ? found : 0 };
 }
 
 /** A row's values from lo to hi in its steps, at most `most` (null past that). */
@@ -916,7 +922,7 @@ function customShown(decls: readonly SettingsHostDecl[], stateOf: (key: string) 
 export type Line = { readonly heading: SettingsHostDecl } | { readonly row: SettingsHostDecl; readonly state: SettingsHostRow };
 
 export function pageLines(decls: readonly SettingsHostDecl[], page: string,
-  stateOf: (key: string) => SettingsHostRow | null): Line[] {
+  stateOf: (key: string) => SettingsHostRow | null, runs: (id: string) => boolean = ALL_RUN): Line[] {
   const out: Line[] = [];
   let pending: SettingsHostDecl | null = null;
   // (a choice a button picks from is that button's page, not a row of its own)
@@ -938,6 +944,10 @@ export function pageLines(decls: readonly SettingsHostDecl[], page: string,
     // (a link to a page of the tab's section: only while that page has a row to show)
     if (d.kind === "link" && FROM.has(d.opens) && !decls.some((x) => x.page === d.opens && x.mod !== MENU_OWN
       && rowState(x, stateOf(x.key))?.shown))
+      continue;
+    // (a link to the pages a mod draws: only while it runs)
+    const mod = d.kind === "link" ? LINKS.get(d.key)?.withMod : undefined;
+    if (mod !== undefined && !runs(mod))
       continue;
     const withKey = d.kind === "link" ? SHOWN_WITH.get(d.key) : undefined;
     if (withKey !== undefined) {

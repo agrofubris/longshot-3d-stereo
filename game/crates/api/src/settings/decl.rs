@@ -152,6 +152,10 @@ pub enum Codec {
     /// Render resolution: canonical twelfth (`0` Dynamic or `4..=12` = `33%..=100%`) in memory and snapshot, serialized
     /// as legacy disk integer `1..=9` in `settings.toml` while accepting both `0..=9` and `"auto"` / `"33%"`..`"100%"`.
     Resolution,
+    /// Upscaler: canonical dense engine (`0..=7` in `game/upscalers.toml` order) in memory and snapshot, coupled with
+    /// `resolution` at external load/save boundaries so legacy `2/5/8` and `"nvidia-dlaa"` / `"amd-fsr-4-native-aa"` /
+    /// `"intel-xess-native-aa"` round-trip losslessly.
+    Upscaler,
 }
 
 named_enum::named_enum!(Codec {
@@ -169,6 +173,7 @@ named_enum::named_enum!(Codec {
     Binding => "binding",
     Preset => "preset",
     Resolution => "resolution",
+    Upscaler => "upscaler",
 });
 
 impl Codec {
@@ -193,12 +198,9 @@ impl Codec {
 /// PC (`LsCapabilities`, game/settings_abi.h), and the host's.
 pub const CAPABILITIES: &[&str] = &[
     "dlss",
-    "dlaa",
     "fsr3",
     "fsr4",
-    "fsr4Aa",
     "xess",
-    "xessAa",
     "dlssFg",
     "builtinFg",
     "fsr3Fg",
@@ -543,6 +545,9 @@ pub struct SettingDecl {
     pub shown_if: Option<Cow<'static, str>>,
     /// The row locked while another setting is on (`"lockedBy"`: [`crate::manifest::setting::LockedBy`]).
     pub locked_by: Option<crate::manifest::setting::LockedBy>,
+    /// The row locked at a preset's value while that preset is chosen (`"presetValues"`:
+    /// [`crate::manifest::setting::PresetValues`]).
+    pub preset_values: Option<crate::manifest::setting::PresetValues>,
     /// How a slider's or a number's value reads on its row (no effect on other kinds).
     pub format: Format,
     /// What Longshot's own area mods say of it (empty for any other mod's).
@@ -640,6 +645,7 @@ pub fn decl_of(s: &SettingSpec) -> SettingDecl {
         renamed_from: s.renamed_from.clone(),
         shown_if: s.shown_if.clone().map(Cow::Owned),
         locked_by: s.locked_by.clone(),
+        preset_values: s.preset_values.clone(),
         format: Format {
             unit: Cow::Owned(unit.unwrap_or("").to_owned()),
             default_text: s.default_text.clone().map(Cow::Owned),

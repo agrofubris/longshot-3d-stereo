@@ -104,6 +104,12 @@ void clear_stats(int64_t* clears, int64_t* masked, int64_t* load_op = nullptr);
 /// after it (none: the last batch let go); and the counts since the last call (vk_draw.cpp mesh_conv_stats)
 bool mesh_conv_batching();
 int mesh_conv_mode();
+/// (RX_VK_MESH_CONV=3) The last batch was let go before its draws were drawn; and the batch handed over a part's end
+bool mesh_conv_batch_lost();
+void mesh_conv_part_end();
+void mesh_conv_part_begin(VkCommandBuffer cmd);
+void mesh_conv_written(uint64_t gpu, uint64_t bytes);
+void mesh_conv_carry_stats(int64_t* out);
 void mesh_conv_batch(VkCommandBuffer cmd, const mesh_conv::Item* items, size_t n);
 void mesh_conv_stats(int64_t out[7]);
 struct TurfActorSnapshot {
@@ -115,6 +121,8 @@ struct TurfActorSnapshot {
 void dispatch(VkCommandBuffer cmd, NvnState& s, uint32_t x, uint32_t y, uint32_t z, uint64_t indirect,
               const TurfActorSnapshot& turf_actor);
 void draw_stats(int64_t* draws, int64_t* skipped, int64_t* dispatches, int64_t* pipelines);
+int64_t pipelines_built();   // (draw_stats' pipelines alone: any thread)
+int driver_builds();   // (the driver's pipeline builds under way, on any thread: any thread)
 int turf_stats(MkwVkTurfStats* out);
 void draw_stats2(int64_t* passes, int64_t* mesh, double* pipeline_ms);
 void draw_stats3(int64_t* pending_skips, int64_t* waits, double* wait_ms);
@@ -239,8 +247,10 @@ std::string state_list_flush();
 
 /// The stream's uniform updates (UPDATE_UB, vk_replay.cpp) that overlap [addr, addr + n) and may not be in guest
 /// memory yet when the GPU reads it: a copy of the range with them applied, at the offset alloc(n, align) returns in
-/// the recording's stream (mapped at base), or UINT64_MAX when none overlaps
-uint64_t ub_overlay(uint64_t addr, uint64_t n, uint8_t* base, uint64_t (*alloc)(uint64_t n, uint64_t align), uint64_t align);
+/// the recording's stream (mapped at base), or UINT64_MAX when none overlaps. Disable cache_copy when the caller
+/// will change the copy, so earlier descriptors and subsequent reads keep the original contents.
+uint64_t ub_overlay(uint64_t addr, uint64_t n, uint8_t* base, uint64_t (*alloc)(uint64_t n, uint64_t align), uint64_t align,
+                    bool cache_copy = true);
 void ub_overlay_onto(uint64_t addr, uint64_t n, uint8_t* p);   // (stereo: the updates over bytes read as submitted)
 uint64_t ub_view(uint64_t* limit);   // (stereo: the update list's epoch and this thread's limit)
 /// Guest memory as the stream's place sees it: as submitted, the stream's uniform updates before it over it

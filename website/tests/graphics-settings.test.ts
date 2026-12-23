@@ -53,7 +53,7 @@ test('Dynamic res. min. has a badge and still requires its documented condition'
   const setting = readGraphicsSettings(page, menu).flatMap(group => group.settings)
     .find(setting => setting.name === 'Dynamic res. min.');
   assert(setting.badges.includes('While Dynamic resolution is On'));
-  const undocumented = page.replace('shown while Dynamic resolution is On; ', '');
+  const undocumented = page.replace(/(\| \| Dynamic res\. min\. \|[^\n]*)\(shown while Dynamic resolution is On\)/, '$1');
   assert.notEqual(undocumented, page);
   assert.throws(() => readGraphicsSettings(undocumented, menu), /no condition for Dynamic res\. min\./);
 });
@@ -115,7 +115,8 @@ test('HDR Native condition accepts current prose but remains required', () => {
 test('the tabs follow the table in the menu\'s order, Display first, and Debug stays out', () => {
   const groups = readGraphicsSettings(page, menu);
   assert.deepEqual([...new Set(groups.map(group => group.tab))], ['Display', 'Graphics', 'Gameplay', 'Audio', 'Controls', 'NFC']);
-  assert.deepEqual(groups.filter(group => group.name === group.tab).map(group => group.name), ['Audio', 'Controls', 'NFC']);
+  // (Gameplay's top, before its first heading: Christmas's switch, a group of the tab's name)
+  assert.deepEqual(groups.filter(group => group.name === group.tab).map(group => group.name), ['Gameplay', 'Audio', 'Controls', 'NFC']);
   assert(groups.find(group => group.name === 'Controls').settings.some(setting => setting.name === 'Vibration strength'));
   assert.equal(new Set(groups.flatMap(group => group.settings).map(setting => setting.id)).size, groups.flatMap(group => group.settings).length);
 });
@@ -168,8 +169,9 @@ test('upstream value, label and section-name edits flow through without another 
     headings('graphics'));
   assert.deepEqual(groups.filter(group => group.tab === 'Display').map(group => group.name),
     [...headings('display'), ...pages(['hdr_custom'])]);
+  // (Gameplay's top first, before its first heading: Christmas's switch, a group of the tab's name)
   assert.deepEqual(groups.filter(group => group.tab === 'Gameplay').map(group => group.name),
-    [...headings('gameplay'), ...pages(['hud_custom'])]);
+    ['Gameplay', ...headings('gameplay'), ...pages(['hud_custom'])]);
 });
 
 test('missing tables, incomplete cells, added/removed/reordered rows stop publication', () => {
@@ -268,7 +270,7 @@ test('cards take the menu\'s help, the source restart flag and the table\'s cond
   assert(settings.every(setting => setting.summary), 'every card has the menu\'s description');
   assert(!settings.some(setting => /Applies after/.test(setting.summary)));
   assert.deepEqual(settings.filter(setting => setting.restart).map(setting => setting.name),
-    ['Aspect ratio', 'Output resolution', 'Custom output size', 'Profile', 'GPU device', 'VR Headset', 'Game language', 'Skip title screen', 'Autosaves to keep', 'Speaker layout', 'Button prompts']);
+    ['Aspect ratio', 'Output resolution', 'Custom output size', 'Profile', 'GPU performance', 'GPU device', 'VR Headset', 'Game language', 'Skip title screen', 'Autosaves to keep', 'Speaker layout', 'Button prompts']);
   assert.deepEqual(find('Customize HUD Placement').badges, ['While HUD layout is Middle 16:9 or Custom']);
   assert.deepEqual(find('Customize FPS Counter').badges, ['While the FPS counter is on']);
   assert(find('Customize HDR').badges.includes('While HDR is on'));
