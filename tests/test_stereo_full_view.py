@@ -46,6 +46,8 @@ HARNESS = r'''
 #include <cstdlib>
 #include <cstring>
 #include "stereo_math.h"
+#include "stereo_pack.h"
+using namespace mkwvk;
 int failures = 0;
 #define CHECK(x) do { if (!(x)) { if (failures++ < 20) std::printf("FAIL line %d (k %.3f, gain %.2f): %s\n", __LINE__, k_frame, gain_frame, #x); } } while (0)
 struct Settings { int stereo_full_view; } row{1};
@@ -64,7 +66,7 @@ struct VkOffset3D { int32_t x, y, z; };
 struct Windows { VkOffset3D l0, l1, r0, r1; };
 // The packing's two windows of a W x H picture, its own lines
 Windows windows() {
-    const bool movie = false, mono_pair = false;
+    const bool movie = false, mono_pair = false, hud_windowed = false;
     const int32_t sx = 0, sy = 0;
     PACKING
     return {l_src0, l_src1, r_src0, r_src1};
@@ -183,7 +185,7 @@ def main():
                       block(eyes, "int window_start_pixels(uint32_t w) {"), "std::atomic<int> lens_ppm{0};",
                       block(eyes, "int stereo_eyes_lens_ppm() {"), block(eyes, "void lens_ppm_update() {")])
     pack = block(eyes, "VkImage stereo_eyes_pack(VkCommandBuffer cmd, const Texture* tex, const int crop[4], uint32_t* width, uint32_t* height) {")
-    lines = pack[pack.index("    const int32_t shift = (movie || mono_pair)"):pack.index("    auto black = [&](VkImage image) {")]
+    lines = pack[pack.index("    const int32_t shift = stereo_pack_whole("):pack.index("    auto black = [&](VkImage image) {")]
     with tempfile.TemporaryDirectory(prefix="stereo-full-view-") as d:
         src, exe = Path(d) / "t.cpp", Path(d) / "t.exe"
         src.write_text(HARNESS.replace("// PRODUCTION", code).replace("PACKING", lines), encoding="utf-8")

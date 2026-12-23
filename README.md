@@ -70,7 +70,7 @@ separation, Full view on, convergence Auto and the HUD at the screen.
 
 ## Install
 
-1. Download `LongshotStereo-v4.2.0-stereo-86-g37ca70335.zip` from the [latest release](../../releases/latest) and
+1. Download `LongshotStereo-v4.2.0-stereo-87-g2119464f5.zip` from the [latest release](../../releases/latest) and
    extract it into a new folder you can write to (not Program Files, and not over an older build).
 2. Run `LongshotStereo\Longshot.exe`. It asks for your dump and builds the game: a few minutes.
 3. It then prepares the shaders once (about 39,000 programs and 39,000 pipelines): about 5 minutes on a fast PC. If it
@@ -193,11 +193,11 @@ Nothing is sent on its own: this edition sends no crash reports or statistics to
 
 ## Building from source
 
-The release's source is this repository at the tag [`v4.2.0-stereo-86`](../../tree/v4.2.0-stereo-86), also in the release
-as `longshot-stereo-37ca70335.tar.gz`. With official Longshot 4.2's `Longshot.exe`, or the one in the release:
+The release's source is this repository at the tag [`v4.2.0-stereo-87`](../../tree/v4.2.0-stereo-87), also in the release
+as `longshot-stereo-2119464f5.tar.gz`. With official Longshot 4.2's `Longshot.exe`, or the one in the release:
 
 ```
-Longshot.exe from-source --archive "C:\path\to\longshot-stereo-37ca70335.tar.gz" --out "C:\Games\LongshotStereo" --name v4.2.0-stereo-86-g37ca70335
+Longshot.exe from-source --archive "C:\path\to\longshot-stereo-2119464f5.tar.gz" --out "C:\Games\LongshotStereo" --name v4.2.0-stereo-87-g2119464f5
 ```
 
 For development, Longshot's own [developer setup](docs/dev/setup.md) applies; the Leia SR module is built by
@@ -231,7 +231,7 @@ Without their recompiler, renderer and builder there would be nothing to see in 
 and sent the reports that shaped this one: the soft picture and the uneven camera motion on Leia SR, the side crop made optional (now Full view), things vanishing at the right eye's
 edges, the smoke of broken pots and crates, the frozen picture behind the pause menus, the Deku Tree's light shafts, the
 fog of the upstairs room, Death Mountain's heat haze, the haze of a big chest's treasure, the largest dungeons' minimaps, the
-boomerang's crosshair and the light in Princess Ruto's scene. His eye for stereo made this edition
+boomerang's crosshair, the light in Princess Ruto's scene and the size of the movies left in 2D. His eye for stereo made this edition
 far better than it would otherwise be.
 
 The 3D edition:

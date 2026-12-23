@@ -401,6 +401,8 @@ uint32_t hud_picture_id = 0;
 // no gameplay upscale: the pause menu, stereo_eyes_hud_late_mark)
 uint32_t hud_last_mark_id = 0;
 bool hud_late = false;
+// (no 3D camera ran in the last frame; a pane of this frame's was put in the window the eyes share: stereo_pack.h)
+bool last_flat = true, hud_windowed = false;
 uint64_t st_hud = 0, st_mirrors = 0, st_period_hud = 0, st_period_mirrors = 0;
 int32_t st_period_shift = 0;   // (the last packing's move of the right eye's picture, pixels: pair_shift_pixels)
 uint64_t st_period_flat = 0;   // (the period's draws after the mark that sample nothing, left at the screen: stereo_hud_moves)
@@ -2830,8 +2832,9 @@ VkImage stereo_eyes_pack(VkCommandBuffer cmd, const Texture* tex, const int crop
     // (symmetric stereo-window crop: left eye keeps [shift..W], right eye keeps [0..W-shift], both cropped vertically by
     // vcrop = shift * H / (2 * W) to keep 16:9 aspect with zero black bar on either eye)
     // (the right eye's window begins r_in columns in while a cut's ramp moves the pair less than the window's shift)
-    const int32_t shift = (movie || mono_pair) ? 0 : std::clamp(window_shift_pixels(W), 0, (int32_t)W - 1);
-    const int32_t r_in = shift ? std::min(window_start_pixels(W), shift) : 0;
+    // (no right eye, but panes in the left one's window: that window for both eyes)
+    const int32_t shift = stereo_pack_whole(movie, mono_pair, hud_windowed) ? 0 : std::clamp(window_shift_pixels(W), 0, (int32_t)W - 1);
+    const int32_t r_in = !shift ? 0 : mono_pair ? shift : std::min(window_start_pixels(W), shift);
     const int32_t vcrop = shift ? std::min<int32_t>((int32_t)((uint64_t)shift * H / (2u * W)), (int32_t)(H / 2u) - 1) : 0;
     const VkOffset3D l_src0{sx + shift, sy + vcrop, 0}, l_src1{sx + (int32_t)W, sy + (int32_t)H - vcrop, 1};
     const VkOffset3D r_src0{sx + r_in, sy + vcrop, 0}, r_src1{sx + r_in + (int32_t)W - shift, sy + (int32_t)H - vcrop, 1};
@@ -3928,6 +3931,7 @@ void stereo_eyes_frame_end(VkCommandBuffer cmd, uint64_t frame) {
         }
         if (hud_tracing()) logf("vk: stereo: hud trace: frame %llu ends", (unsigned long long)cur_frame);
         hud_picture = nullptr, conv_depth = nullptr, hud_late = false;   // (the frame's own)
+        last_flat = !st_cameras, hud_windowed = false;
         if (frame_main_w) main_w = frame_main_w, main_h = frame_main_h;   // (the next frame's draws: this frame's main view)
         frame_main_w = frame_main_h = 0;
         st_period_vrs += st_vrs_draws, st_vrs_draws = 0;
@@ -4102,6 +4106,7 @@ bool stereo_eyes_hud_note(uint64_t key, int px, bool camera) {
 bool stereo_eyes_hud_candidate(const Texture* color0) {
     // (a late mark's frame: its picture alone, not every target of its size: the menu's own targets are drawn before it)
     return stereo_eyes_shifting() && color0 && hud_picture && hud_picture->id == hud_picture_id &&
+           !stereo_flat_frame(last_flat, st_cameras, movie_st.frame_on) &&
            (hud_late ? color0->id == hud_picture_id : color0->width == hud_picture->width && color0->height == hud_picture->height) &&
            (window_shift_pixels(color0->width) != 0 || (stereo_eye_right && (hud_percent() != 0.0f || sub_hud_pct != 0.0f)));
 }
@@ -4216,6 +4221,7 @@ StereoHudXform stereo_eyes_hud_xform(const Texture* color0, uint32_t width, uint
     const bool rooms = !hud_late && ui_uv && stereo_hud_rooms(samples, n, (uint64_t)color0->width * color0->height);
     const int32_t shift = std::clamp(window_shift_pixels(width), 0, (int32_t)width - 1);
     const int32_t vcrop = shift ? std::min<int32_t>((int32_t)((uint64_t)shift * height / (2u * width)), (int32_t)(height / 2u) - 1) : 0;
+    hud_windowed |= !stereo_eye_right && shift;
     xf.sx = (float)(width - (uint32_t)shift) / (float)width;
     xf.sy = (float)(height - 2u * (uint32_t)vcrop) / (float)height;
     xf.oy = (float)vcrop;

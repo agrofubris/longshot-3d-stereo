@@ -51,6 +51,7 @@ HARNESS = r'''
 #include "stereo_math.h"
 #include "stereo_conv.h"
 #include "stereo_bubbles.h"
+#include "stereo_pack.h"
 MENU_INCLUDE
 using namespace mkwvk;
 int failures = 0;
@@ -59,7 +60,9 @@ enum { VK_FORMAT_B10G11R11_UFLOAT_PACK32 = 122, VK_FORMAT_R16G16B16A16_SFLOAT = 
 struct Texture { uint32_t id, width, height; int format; bool eye; };
 struct NotedImage { const Texture* t; bool written; };
 std::vector<NotedImage> right_images, graphics_images;
-bool stereo_eye_right = false, hud_late = false;
+bool stereo_eye_right = false, hud_late = false, last_flat = false, hud_windowed = false;   // (the menu's frames have cameras)
+uint64_t st_cameras = 1;
+struct { bool frame_on = false; } movie_st;
 uint64_t cur_frame = 100, st_hud = 0, st_period_flat = 0;
 int crop = 58, start = 0;   // (start: where the right window begins while a cut's ramp moves the pair by less than the crop)
 float k_now = 0.03f, conv_frame = 15.0f, aim_depth_z = 8.0f, sub_hud_pct = 0.0f;

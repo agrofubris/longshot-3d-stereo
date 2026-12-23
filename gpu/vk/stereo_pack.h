@@ -36,6 +36,18 @@ inline int32_t stereo_move_in(int32_t shift, uint32_t W, int32_t dw) {
     return W ? (int32_t)std::lround((double)shift * (double)dw / (double)W) : 0;
 }
 
+/// Whether what is drawn on the picture now stays where the game draws it, out of the window the eyes share: no 3D camera has
+/// run in this frame nor in the last one (last_flat), or a movie's sidecar gives the eyes (movie). Such a frame is packed
+/// whole, alike in both eyes. The pause menu's frames are told from it by the cameras of its 3D models, this frame's or the
+/// last's: they may be drawn after its first pane. (Once a game had been played, a movie with no sidecar, the title and the
+/// loading screens were drawn as a menu's panes, in the window, and packed whole: smaller, the more the wider the separation,
+/// and to the right in both eyes: masterotaku's report, 2026-12-22)
+inline bool stereo_flat_frame(bool last_flat, uint64_t cameras, bool movie) { return movie || (last_flat && !cameras); }
+
+/// Whether a picture is packed whole, both eyes' windows all of it: a movie's sidecar, and a picture with no right eye (mono)
+/// none of whose panes were put in the window (windowed). Some are in the first frame after the last camera's
+inline bool stereo_pack_whole(bool movie, bool mono, bool windowed) { return movie || (mono && !windowed); }
+
 /// (the packing's filter, shaders/stereo_scale.comp) Whether an eye's picture, src texels of it shown in dst of the packed one,
 /// grows along either side: the window's crop (pair_shift_pixels) is stretched back to the picture's size, 3 to 6 % each way,
 /// and the linear filter softened every texel of it. Such a side is made with Catmull-Rom; one that shrinks or keeps its

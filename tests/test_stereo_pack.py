@@ -101,7 +101,7 @@ def source_checks():
     # 2D mono screens packed identically into both eyes with shift = 0)
     # (a movie frame whose sidecar carries both eyes is not shifted either: its disparity is the encoded one)
     assert "const bool movie = movie_st.frame_on;" in pack
-    assert "const int32_t shift = (movie || mono_pair) ? 0 : std::clamp(window_shift_pixels(W), 0, (int32_t)W - 1);" in pack
+    assert "const int32_t shift = stereo_pack_whole(movie, mono_pair, hud_windowed) ? 0 : std::clamp(window_shift_pixels(W), 0, (int32_t)W - 1);" in pack
     assert "b.srcOffsets[0] = e ? r_src0 : l_src0;" in il
     assert "b.srcOffsets[1] = e ? r_src1 : l_src1;" in il
     assert "lb.srcOffsets[0] = l_src0, lb.srcOffsets[1] = l_src1;" in pack
