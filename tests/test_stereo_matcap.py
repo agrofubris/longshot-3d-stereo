@@ -141,6 +141,42 @@ int main() {
     }
     object(obj, eye[0], eye[1], eye[2] - .5, 0.1f), camera(0, 0, eye);
     assert(std::fabs(std::fabs(stereo_matcap_turn(block, sizeof block, obj, -.12f, 1, 4)) - .35f) < 1e-6f);
+    // the margin: the same corners through both cameras, in floats as the GPU has them; off by more than a steady 64 near and far out
+    // in the world, never by more than the margin; and the margin is never much in the world itself
+    float worst = 0;
+    unsigned seed = 1;
+    auto rnd = [&] { return (float)((seed = seed * 1103515245u + 12345u) >> 16 & 0x7fff) / 32767.0f - .5f; };
+    for (float out : {0.0f, 100.0f, 490.0f})
+        for (float d : {0.35f, 0.5f, 0.8f, 2.0f, 8.0f, 30.0f})
+            for (int c = 0; c < 40; c++) {
+                const D3 e = {-out * .2 + rnd(), 1.5 + rnd(), out + rnd()};
+                camera(rnd() * 6, rnd() * .6, e);
+                const float size = .4f * d;
+                D3 at;
+                for (int i = 0; i < 3; i++) at[i] = e[i] - d * f(0xb0)[i * 4 + 2];
+                object(obj, at[0], at[1], at[2], .5f * size);
+                float v[12], p[16], v2[12], p2[16];
+                std::memcpy(v, f(0), sizeof v), std::memcpy(p, f(0x70), sizeof p);
+                assert(stereo_matcap_turn(block, sizeof block, obj, -.06f, 1, 1) != 0.0f);
+                std::memcpy(v2, f(0), sizeof v2), std::memcpy(p2, f(0x70), sizeof p2);
+                const float margin = stereo_matcap_margin(block, sizeof block, obj);
+                auto depth = [](const float* m, const float* q, const float* w) {
+                    float s[3];
+                    for (int i = 0; i < 3; i++) s[i] = m[i * 4] * w[0] + m[i * 4 + 1] * w[1] + m[i * 4 + 2] * w[2] + m[i * 4 + 3];
+                    return (q[8] * s[0] + q[9] * s[1] + q[10] * s[2] + q[11]) / (q[12] * s[0] + q[13] * s[1] + q[14] * s[2] + q[15]);
+                };
+                for (int i = 0; i < 200; i++) {
+                    const float w[3] = {(float)at[0] + size * rnd(), (float)at[1] + size * rnd(), (float)at[2] + size * rnd()};
+                    const float off = std::fabs(depth(v, p, w) - depth(v2, p2, w)) * 16777216.0f;
+                    assert(off <= margin);
+                    worst = std::fmax(worst, off);
+                }
+                const double mm = margin / 16777216.0 * d * d / .2 * 1000;
+                assert(margin >= STEREO_MATCAP_MARGIN && (margin == STEREO_MATCAP_MARGIN || mm < 1.0));
+            }
+    assert(worst > 4 * STEREO_MATCAP_MARGIN);
+    object(obj, NAN, 0, 0, 1);
+    assert(stereo_matcap_margin(block, sizeof block, obj) == STEREO_MATCAP_MARGIN && stereo_matcap_margin(block, 0x70, obj) == STEREO_MATCAP_MARGIN);
     // the list: sorted, and what it is asked
     for (size_t i = 1; i < std::size(mkwvk::kStereoMatcapProgs); i++) assert(mkwvk::kStereoMatcapProgs[i - 1] < mkwvk::kStereoMatcapProgs[i]);
     assert(mkwvk::stereo_matcap_prog(0xa835aefc89e86225ull) && mkwvk::stereo_matcap_prog(0x370adba607846832ull) &&
@@ -174,6 +210,8 @@ def source_checks():
     assert draw.index("matcap_gain = stereo_eyes_matcap_gain(w);") < b
     # the depth's margin for those draws alone, never kept for the next draw
     assert "if (matcap && d.dt && (d.dop == VK_COMPARE_OP_EQUAL || d.dop == VK_COMPARE_OP_LESS_OR_EQUAL)) {" in draw
+    assert "d.bias[0] = -stereo_eyes_matcap_margin()" in draw
+    assert "matcap_margin = stereo_matcap_margin(block, " in eyes
     assert "if (hud_xf.active || matcap) cb.dyn_fast.on = false;" in draw
     assert "if (hud_candidate || menu_copy || matcap || !dynamic_state_gen_hit(" in draw
     # the left eye's plan leaves them to the right eye's own run

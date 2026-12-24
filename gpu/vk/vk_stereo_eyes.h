@@ -114,6 +114,23 @@ bool stereo_eyes_matcap(uint64_t prog);
 void stereo_eyes_matcap_turn(uint8_t* block, uint64_t n, const uint8_t* obj, bool vertex, float gain);
 int stereo_eyes_matcap_blend(uint64_t prog);
 float stereo_eyes_matcap_gain(float w);
+/// The depth's margin for the draw whose block was turned last (stereo_matcap_margin): asked as its state is set, after its descriptors
+float stereo_eyes_matcap_margin();
+/// A mirror's picture (stereo_math.h stereo_mirror_camera; HOS_STEREO_MIRROR=0: none): a target the game draws from the picture's camera
+/// mirrored, known for one when a later draw looks it up through that very camera. Then it is an eye image, drawn for both eyes.
+/// _seen (the left eye): a draw into a target from such a camera (its block's first 0xb0 bytes)
+/// _sampled (the left eye, after its descriptors): whether the draw reads such a target; _known: its object block's matrix, and whether
+/// it is that camera's: that program's block is the right eye's own from now on (_reader)
+/// _right: the right eye's draw is into such a target (t; null: not), so its camera is moved the mirror's way
+/// _lookup: that matrix, the right eye's (block: the object block's copy); false: not one of them, nothing changed
+bool stereo_eyes_mirror_on();
+void stereo_eyes_mirror_seen(const Texture* t, const uint8_t* camera);
+bool stereo_eyes_mirror_sampled();
+void stereo_eyes_mirror_known(uint64_t prog, const uint8_t* block);
+bool stereo_eyes_mirror_target(const Texture* t);
+bool stereo_eyes_mirror_reader(uint64_t prog);
+void stereo_eyes_mirror_right(const Texture* t);
+bool stereo_eyes_mirror_lookup(uint8_t* block);
 /// (vk_draw.cpp uniform_range, the right eye) whether this program's block at this slot is one of a light or shadow box's that
 /// stereo_eyes_camera moves (HOS_STEREO_BOXES=0: none)
 bool stereo_eyes_box(uint64_t prog, int slot);

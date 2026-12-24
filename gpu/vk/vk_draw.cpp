@@ -7140,6 +7140,21 @@ VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, uint32_
         const uint64_t want = used ? std::max<uint64_t>(used, 16) : std::max<uint64_t>(u.size, 16);
         const uint64_t n = std::min<uint64_t>(std::min<uint64_t>(want, u.size ? std::max<uint64_t>(u.size, 16) : want),
                                               dev.props.limits.maxUniformBufferRange);
+        // (stereo: what looks a mirror's picture up, with the right eye's mirrored camera: its object block's matrix)
+        if (index == 4 && stereo_eye_right && st.nvn_stage == 1 && u.size == STEREO_OBJECT_BLOCK_BYTES && stereo_eyes_mirror_reader(stereo_desc_prog)) {
+            uint8_t own[STEREO_OBJECT_BLOCK_BYTES];
+            const uint64_t no = std::max<uint64_t>(n, sizeof own);
+            if (memory_read_as_submitted(u.addr, own, sizeof own) && stream_reserve(no, align)) {
+                ub_overlay_onto(u.addr, sizeof own, own);
+                if (stereo_eyes_mirror_lookup(own))
+                    if (const uint64_t at = stream_alloc(no, align); at != UINT64_MAX) {
+                        std::memset(cur->mapped + at, 0, no), std::memcpy(cur->mapped + at, own, sizeof own);
+                        replay_audit::note_cam();
+                        pair_last_ubo_cam = true;
+                        return {cur->stream, at, n};
+                    }
+            }
+        }
         // (stereo, milestone 4c: the right eye's camera. A view block's effective bytes (inline ones or the game's memory as
         // submitted, with the stream's updates over them), its projection shifted for the right eye, in the stream. Not the
         // picture's camera (a shadow map's): the left eye's block, as below)
@@ -11419,10 +11434,10 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
             d.bias[0] = -eq_bias, d.bias[1] = 0.0f, d.bias[2] = 0.0f;
         }
         // (stereo: a painted reflection's right-eye draw, its camera turned and turned back (stereo_matcap_turn): its depth is the
-        // depth pass's but for the last bits, so the same small margin, whether it blends or not: it is the object itself)
+        // depth pass's but for the rounding, so a margin of that size (more, the nearer it is), whether it blends or not: it is the object itself)
         if (matcap && d.dt && (d.dop == VK_COMPARE_OP_EQUAL || d.dop == VK_COMPARE_OP_LESS_OR_EQUAL)) {
             d.dop = VK_COMPARE_OP_LESS_OR_EQUAL;
-            if (!d.bias_en) d.bias_en = VK_TRUE, d.bias[0] = -64.0f, d.bias[1] = 0.0f, d.bias[2] = 0.0f;
+            if (!d.bias_en) d.bias_en = VK_TRUE, d.bias[0] = -stereo_eyes_matcap_margin(), d.bias[1] = 0.0f, d.bias[2] = 0.0f;
         }
         // (longshot) A see-through effect the game lays on a surface with no bias of its own (the light wall in the Master Sword
         // cutscene on the platform's rim) gets the game's own decal bias while a temporal upscaler's camera jitter is on: the
@@ -18043,6 +18058,7 @@ void stereo_plan_after_draw(VkCommandBuffer cmd, const NvnState& s, const Progra
             last_tpl_bytes = (last_tpl && dt) ? (uint32_t)dt->data_bytes : 0;
         }
         const bool eligible = !p.fallback && !dump_on() && !rt::on() && !hud_candidate && !stereo_eyes_matcap(p.key) &&
+                              !stereo_eyes_mirror_reader(p.key) && !(at.n && stereo_eyes_mirror_target(at.color[0])) &&
                               !last_wm && d.prim != NVN_DRAW_PRIMITIVE_QUADS &&
                               !prev_depth_fb && !depth_fb && !plan_dw_has_big_stream &&
                               !p.rt_gi && !p.rt_refl && dw().views.empty() && plan_cur_op.valid;
@@ -19700,7 +19716,18 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     if ((hud_candidate || menu_copy) && stereo_eye_right) replay_audit::note_hud();
     // (stereo: a painted reflection's camera block is made for each object, though the block and the program are the last draw's)
     const bool matcap = stereo_eye_right && stereo_eyes_matcap(p.key);
-    const bool same_desc = !no_reuse && !early_rebind && !matcap && !eye_writes && !hud_candidate && !prev_depth_fb && !may_depth_fb && !menu_copy &&
+    // (stereo: a mirror's picture, vk_stereo_eyes.h stereo_eyes_mirror_seen: the camera it is drawn from, and in the right eye that moved)
+    if (stereo_eyes_frame() && stereo_eyes_mirror_on()) {
+        const Texture* c = at.n ? at.color[0] : nullptr;
+        if (stereo_eye_right) {
+            stereo_eyes_mirror_right(c);
+        } else if (c && at.depth && at.width == at.height && at.width >= 256 && s.ubo[0][0].addr && s.ubo[0][0].size == STEREO_BLOCK_BYTES) {
+            uint8_t cam[0xb0];
+            if (memory_read_as_submitted(s.ubo[0][0].addr, cam, sizeof cam)) ub_overlay_onto(s.ubo[0][0].addr, sizeof cam, cam), stereo_eyes_mirror_seen(c, cam);
+        }
+    }
+    const bool mirror = stereo_eye_right && stereo_eyes_mirror_reader(p.key);   // (its object block is the right eye's own)
+    const bool same_desc = !no_reuse && !early_rebind && !matcap && !mirror && !eye_writes && !hud_candidate && !prev_depth_fb && !may_depth_fb && !menu_copy &&
                            cb.desc.valid && cb.desc.prog == &p &&
                            (cb.desc.bind == s.bind_gen || (desc_delta_on() && desc_stages_match(cb.desc, s, p, false))) &&
                            cb.desc.ub == ub_gen && cb.desc.dgen == dgen && cb.desc.pgen == pgen &&
@@ -19708,7 +19735,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                            (!p.fallback || dw().prog == &p) &&
                            // (SegBind: never a set holding a gathered snapshot, nor one over pieces since gpu_bind_stamp() moved)
                            (!kMacPaths || (!cb.desc.seg_gathered && (!cb.desc.seg_pieces || cb.desc.seg_stamp == gpu_bind_stamp())));
-    const bool ubo_delta = !same_desc && desc_delta_on() && !no_reuse && !matcap && !menu_copy && !early_rebind && !eye_writes && !hud_candidate &&
+    const bool ubo_delta = !same_desc && desc_delta_on() && !no_reuse && !matcap && !mirror && !menu_copy && !early_rebind && !eye_writes && !hud_candidate &&
                            !prev_depth_fb && !may_depth_fb && cb.desc.valid && cb.desc.prog == &p &&
                            cb.desc.dgen == dgen && cb.desc.pgen == pgen &&
                            (slotgen ? cb.desc.fp_on && desc_slots_kept(cb.desc, reg_gen) : cb.desc.reg == reg_gen) &&
@@ -19866,6 +19893,10 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                 }
         }
         stereo_eyes_movie_draw(cmd);   // (a pre-rendered movie's target sampled here: the sidecar's eyes into it first)
+        if (stereo_eyes_mirror_on() && stereo_eyes_mirror_sampled() && s.ubo[1][1].addr && s.ubo[1][1].size == STEREO_OBJECT_BLOCK_BYTES) {
+            uint8_t own[STEREO_OBJECT_BLOCK_BYTES];   // (a mirror's picture read: through that camera's matrix?)
+            if (memory_read_as_submitted(s.ubo[1][1].addr, own, sizeof own)) ub_overlay_onto(s.ubo[1][1].addr, sizeof own, own), stereo_eyes_mirror_known(p.key, own);
+        }
         stereo_eyes_draw_left(cmd, cols, at.n, at.depth, p.key, blocks);
     }
     // (stereo: the left eye's)

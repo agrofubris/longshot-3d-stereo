@@ -414,6 +414,20 @@ bool hud_late = false;
 // (no 3D camera ran in the last frame; a pane of this frame's was put in the window the eyes share: stereo_pack.h)
 bool last_flat = true, hud_windowed = false;
 uint64_t st_hud = 0, st_mirrors = 0, st_period_hud = 0, st_period_mirrors = 0;
+struct Mirror {   // (a mirror's picture, stereo_eyes_mirror_seen: its last cameras, as what looks it up may come a frame after them)
+    const Texture* t = nullptr;
+    uint32_t id = 0;
+    float v[3][12] = {}, p00[3] = {};
+    int last = 0;
+    bool known = false;
+    uint64_t frame = 0;
+    float row0[3] = {}, dx = 0;   // (how the right eye's was moved, as its picture is now)
+};
+Mirror mirrors[4];
+std::vector<uint64_t> mirror_readers;
+Mirror* mirror_right = nullptr;   // (the right eye's draw is into this one)
+uint64_t st_mirror_views = 0;
+float matcap_margin = STEREO_MATCAP_MARGIN;   // (the last such block's: stereo_eyes_matcap_margin)
 uint64_t st_matcaps = 0, st_period_matcaps = 0;   // (blocks turned for a painted reflection: stereo_eyes_matcap_turn)
 int32_t st_period_shift = 0;   // (the last packing's move of the right eye's picture, pixels: pair_shift_pixels)
 uint64_t st_period_flat = 0;   // (the period's draws after the mark that sample nothing, left at the screen: stereo_hud_moves)
@@ -2390,7 +2404,7 @@ bool stereo_eyes_draw_left(VkCommandBuffer cmd, const Texture* const* colors, in
             logf("%s%s%s", line, blocks && *blocks ? "; blocks" : "", blocks ? blocks : "");
         }
     }
-    bool reads = false, all_eye = true;
+    bool reads = n && stereo_eyes_mirror_target(colors[0]), all_eye = true;   // (a mirror's picture: the right eye's own too)
     for (const NotedImage& m : graphics_images) reads |= twin_of(m.t) != nullptr;
     for (int i = 0; i < n; i++) all_eye &= !colors[i] || twin_of(colors[i]) != nullptr;
     all_eye &= !depth || twin_of(depth) != nullptr;
@@ -3058,6 +3072,8 @@ void stereo_eyes_texture_gone(const Texture* t) {
     if (packed_from == t) packed_from = nullptr;
     if (conv_depth == t) conv_depth = nullptr;   // (a grid already copied from it is its own buffer)
     if (hud_picture == t) hud_picture = nullptr;
+    for (Mirror& m : mirrors)
+        if (m.t == t) m = Mirror{};
     refused.erase(t);
     const auto it = twins.find(t);
     if (it == twins.end()) return;
@@ -3457,6 +3473,14 @@ static bool eye_camera_patch(uint8_t* block, uint64_t n, uint64_t size, uint64_t
     }();
     float p[16];
     if (len >= 0xb0) memcpy(p, block + 0x70, sizeof p);
+    if (mirror_right && slot == 0 && pic_p00 > 0.0f && stereo_mirror_camera(block, len)) {   // (a mirror's own camera)
+        Mirror& m = *mirror_right;
+        memcpy(m.row0, block, sizeof m.row0);
+        m.dx = stereo_mirror_move(block, -2.0f * k * conv / pic_p00);
+        stereo_block_move(block, len, m.dx, m.dx * prev_scale(k, conv), view_lookups);
+        if (st_mirror_views++ == 0) logf("vk: stereo: a mirror's picture %ux%u drawn for the right eye too", mirror_right->t->width, mirror_right->t->height);
+        return true;
+    }
     const bool done = (camera_in_projection() ? stereo_block_patch_projection(block, len, 0.0f, k, conv)
                                               : stereo_block_patch_prev(block, len, 0.0f, k, conv, view_lookups, prev_scale(k, conv))) != 0;
     if (done) pic_p00 = p[0], pic_two_near = -p[11];   // (P23 = -2n: the boxes' P V M is told by it)
@@ -3506,11 +3530,91 @@ bool stereo_eyes_matcap(uint64_t prog) {
 
 int stereo_eyes_matcap_blend(uint64_t prog) { return stereo_matcap_blend(prog); }
 float stereo_eyes_matcap_gain(float w) { return stereo_matcap_gain(w); }
+float stereo_eyes_matcap_margin() { return matcap_margin; }
+
+bool stereo_eyes_mirror_on() {
+    static const bool on = [] {
+        const char* e = getenv("HOS_STEREO_MIRROR");
+        return !(e && *e && atoi(e) == 0);
+    }();
+    return on && stereo_eyes_shifting() && !camera_in_projection();
+}
+
+void stereo_eyes_mirror_seen(const Texture* t, const uint8_t* camera) {
+    if (!t || !stereo_mirror_camera(camera, 0xb0)) return;
+    Mirror* m = &mirrors[0];
+    for (Mirror& x : mirrors) {
+        if (x.t == t && x.id == t->id) { m = &x; break; }
+        if (x.frame < m->frame) m = &x;   // (else the one seen longest ago)
+    }
+    if (m->t != t || m->id != t->id) *m = Mirror{}, m->t = t, m->id = t->id;
+    m->frame = cur_frame;
+    if (!memcmp(m->v[m->last], camera, sizeof m->v[0])) return;
+    m->last = (m->last + 1) % 3;
+    memcpy(m->v[m->last], camera, sizeof m->v[0]), memcpy(&m->p00[m->last], camera + 0x70, 4);
+}
+
+static Mirror* mirror_sampled() {
+    for (Mirror& m : mirrors)
+        if (m.t)
+            for (const NotedImage& i : graphics_images)
+                if (i.t == m.t && i.t->id == m.id) return &m;
+    return nullptr;
+}
+bool stereo_eyes_mirror_sampled() { return mirror_sampled() != nullptr; }
+
+static const Mirror* mirror_fitting(const uint8_t* block) {
+    float o[16];
+    memcpy(o, block + STEREO_MIRROR_MATRIX_AT, sizeof o);
+    for (const Mirror& m : mirrors)
+        for (int i = 0; m.t && i < 3; i++)
+            if (m.p00[i] > 0.0f && stereo_mirror_fits(o, m.v[i], m.p00[i])) return &m;
+    return nullptr;
+}
+
+void stereo_eyes_mirror_known(uint64_t prog, const uint8_t* block) {
+    Mirror* m = mirror_sampled();
+    if (!m || mirror_fitting(block) != m) return;
+    if (!m->known) logf("vk: stereo: a mirror's picture %ux%u, looked up by %016llx", m->t->width, m->t->height, (unsigned long long)prog);
+    m->known = true;
+    if (!stereo_eyes_mirror_reader(prog)) mirror_readers.push_back(prog);
+}
+
+bool stereo_eyes_mirror_target(const Texture* t) {
+    if (!t) return false;
+    for (const Mirror& m : mirrors)
+        if (m.known && m.t == t && m.id == t->id) return stereo_eyes_mirror_on();
+    return false;
+}
+
+bool stereo_eyes_mirror_reader(uint64_t prog) {
+    return !mirror_readers.empty() && std::find(mirror_readers.begin(), mirror_readers.end(), prog) != mirror_readers.end();
+}
+
+void stereo_eyes_mirror_right(const Texture* t) {
+    mirror_right = nullptr;
+    if (t)
+        for (Mirror& m : mirrors)
+            if (m.known && m.t == t && m.id == t->id) mirror_right = &m;
+}
+
+bool stereo_eyes_mirror_lookup(uint8_t* block) {
+    const Mirror* m = mirror_fitting(block);
+    if (!m || !m->known || m->dx == 0.0f || !twin_of(m->t)) return false;
+    float o[16];
+    memcpy(o, block + STEREO_MIRROR_MATRIX_AT, sizeof o);
+    stereo_mirror_lookup(o, m->row0, m->dx);
+    memcpy(block + STEREO_MIRROR_MATRIX_AT, o, sizeof o);
+    return true;
+}
 
 void stereo_eyes_matcap_turn(uint8_t* block, uint64_t n, const uint8_t* obj, bool vertex, float gain) {
+    matcap_margin = stereo_matcap_margin(block, (unsigned)std::min<uint64_t>(n, STEREO_BLOCK_BYTES), obj);
     const float k = eye_k(), conv = effective_conv(k, pic_p00);
     if (!(pic_p00 > 0.0f) || !(k > 0.0f) || !(conv > 0.0f)) return;
-    const float turn = stereo_matcap_turn(block, (unsigned)std::min<uint64_t>(n, STEREO_BLOCK_BYTES), obj, -2.0f * k * conv / pic_p00, vertex, gain);
+    float dx = -2.0f * k * conv / pic_p00;
+    if (mirror_right) dx = stereo_mirror_move(block, dx);
+    const float turn = stereo_matcap_turn(block, (unsigned)std::min<uint64_t>(n, STEREO_BLOCK_BYTES), obj, dx, vertex, gain);
     st_matcaps += turn != 0.0f;
 }
 

@@ -35,13 +35,17 @@ high resolutions and frame rates, saves and settings. On top of it:
 - **Native stereoscopic 3D**, seven ways: interlaced and interlaced reversed (passive monitors), side by side, **full side
   by side** (XR glasses, 32:9 windows), top and bottom, cross-view, and **Leia SR** eye-tracked displays.
 - **A second eye that is really there.** The right eye is the left eye's frame drawn again from its own camera, pass for
-  pass: the fog, the smoke of broken pots and crates, the Deku Tree's light shafts, Death Mountain's heat haze, the
+  pass: the fog, the smoke of broken pots and crates, the Deku Tree's light shafts, heat haze, the
   haze when Link holds up a big chest's treasure, the grass and foliage the game culls on the GPU. Nothing is copied
   from one eye into the other.
+- **Reflections of their own in each eye**: polished metal, wet and glassy things, the glint in characters' eyes, and
+  characters mirrored in water. They have depth, instead of looking painted on the surface.
 - **Full view**: the 3D picture shows as much of the world as 2D does, at the same size, with no black strips at the
   sides.
 - **Automatic convergence** that follows Link in play and the subject of the shot in cutscenes, and recognises camera
   cuts so a new shot never starts at the old one's depth.
+- **A camera that eases in** when it comes close to a wall or an object, instead of jumping, so the depth doesn't jump
+  with it.
 - **Text at its own depth.** Subtitles and dialogue boxes keep one depth per line, step in front of whatever stands
   behind them, glide instead of jumping, and stay centred between the eyes. Speech bubbles sit at the speaker's depth,
   the slingshot's and the boomerang's crosshairs on what you aim at, and the HUD at a depth of your choice.
@@ -72,7 +76,7 @@ separation, Full view on, convergence Auto and the HUD at the screen.
 
 ## Install
 
-1. Download `LongshotStereo-v4.3.1-stereo-97-gdbf978b8e.zip` from the [latest release](../../releases/latest) and
+1. Download `LongshotStereo-v4.3.1-stereo-98-gb866408e2.zip` from the [latest release](../../releases/latest) and
    extract it into a new folder you can write to (not Program Files, and not over an older build).
 2. Run `LongshotStereo\Longshot.exe`. It asks for your dump and builds the game: a few minutes.
 3. It then prepares the shaders once (about 39,000 programs and 39,000 pipelines): about 5 minutes on a fast PC. If it
@@ -150,8 +154,8 @@ SR display, the mode shows both eyes side by side instead. The picture is shown 
 to keep camera motion smooth. masterotaku tested this edition's 4.2 builds on his 4K SR display (Acer SpatialLabs) and found the
 picture sharp and the motion smooth. If camera motion feels worse on yours, start the game with `HOS_LEIA_STEADY=0` set, and please
 report it. If you see double edges when you move your head, or the picture trembles when you hold still, try `HOS_LEIA_PREDICT=2`
-or `=3` (1 is the default, 4 the most): how many frames ahead your eyes' place is predicted. It hasn't been tried on a real SR
-display yet, so tell me which one looks best.
+or `=3` (1 is the default, 4 the most): how many frames ahead your eyes' place is predicted. I have no results
+from a real SR display yet, so tell me which one looks best.
 
 ## 3D cutscene movies
 
@@ -169,6 +173,8 @@ share them.
   fraction of a second while its shaders are compiled. Each happens once: they're cached after that, so the hitches
   thin out the more you play.
 - DLSS, FSR, XeSS and frame generation are off in 3D.
+- When something near stands far out of the screen, a few distant things beside it can be missing from the right eye.
+  Bringing the convergence nearer (F5) helps.
 - The mods' screen effects and ReShade reach the left eye only: leave them off in 3D. The Sharpness setting reaches both.
 - Longshot's **VR Headset** shows the ordinary 2D game on a flat virtual screen in the headset. It's a separate mode
   from Stereo 3D: use one or the other. **Coming in a later version:** our 3D on that big screen, each eye with its own
@@ -177,7 +183,8 @@ share them.
 - **Not tested yet:** AMD and Intel graphics cards. Reports are very welcome.
 
 Tested on an NVIDIA GeForce RTX 3080 with an AMD Ryzen 9 7950X, on Windows, with a passive interlaced 3D monitor; and by
-masterotaku on a 4K Leia SR display with this edition's 4.2 builds. The 4.3 build hasn't been run on a Leia display yet.
+masterotaku, who tried the 4.2 builds on a 4K Leia SR display and has since played the 4.3 builds in 3D as far as the last
+scene.
 
 ## Reporting a bug
 
@@ -197,11 +204,11 @@ Nothing is sent on its own: this edition sends no crash reports or statistics to
 
 ## Building from source
 
-The release's source is this repository at the tag [`v4.3.1-stereo-97`](../../tree/v4.3.1-stereo-97), also in the release
-as `longshot-stereo-dbf978b8e.tar.gz`. With official Longshot 4.3.1's `Longshot.exe`, or the one in the release:
+The release's source is this repository at the tag [`v4.3.1-stereo-98`](../../tree/v4.3.1-stereo-98), also in the release
+as `longshot-stereo-b866408e2.tar.gz`. With official Longshot 4.3.1's `Longshot.exe`, or the one in the release:
 
 ```
-Longshot.exe from-source --archive "C:\path\to\longshot-stereo-dbf978b8e.tar.gz" --out "C:\Games\LongshotStereo" --name v4.3.1-stereo-97-gdbf978b8e
+Longshot.exe from-source --archive "C:\path\to\longshot-stereo-b866408e2.tar.gz" --out "C:\Games\LongshotStereo" --name v4.3.1-stereo-98-gb866408e2
 ```
 
 For development, Longshot's own [developer setup](docs/dev/setup.md) applies; the Leia SR module is built by
@@ -234,8 +241,8 @@ Without their recompiler, renderer and builder there would be nothing to see in 
 **A big thank you to masterotaku**, who tested build after build on his own Leia SR display
 and sent the reports that shaped this one: the soft picture and the uneven camera motion on Leia SR, the side crop made optional (now Full view), things vanishing at the right eye's
 edges, the smoke of broken pots and crates, the frozen picture behind the pause menus, the Deku Tree's light shafts, the
-fog of the upstairs room, Death Mountain's heat haze, the haze of a big chest's treasure, the largest dungeons' minimaps, the
-boomerang's crosshair, the light in Princess Ruto's scene and the size of the movies left in 2D. His eye for stereo made this edition
+fog of the upstairs room, the heat haze, the haze of a big chest's treasure, the largest dungeons' minimaps, the
+boomerang's crosshair, a cutscene's light, the size of the movies left in 2D, the reflections, and a camera that wandered off. His eye for stereo made this edition
 far better than it would otherwise be.
 
 The 3D edition:

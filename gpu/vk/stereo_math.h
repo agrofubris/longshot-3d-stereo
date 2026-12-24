@@ -155,16 +155,8 @@ static inline int stereo_cascades_shape(const unsigned char *b) {
    HOS_STEREO_MAPS=0 leave them as the game made them, to compare) */
 #define STEREO_VIEW_CASCADES 1
 #define STEREO_VIEW_MAPS 2
-/* prev_scale: the previous frame's right-eye offset over this frame's (k conv then over k conv now). The previous frame's
-   matrices (0x150, 0x180, 0x200) take dx times it: they were the previous frame's camera, moved by the previous frame's
-   offset. With the offset changing (a convergence moving, a cut's separation coming back), this frame's offset in them gave
-   the right eye's motion a wrong part (2026-12-07 reviews). 1: the offset as this frame's */
-static inline int stereo_block_patch_prev(unsigned char *b, unsigned n, float wide, float k, float conv, int what, float prev_scale) {
-    if (n < 0xb0) return 0;   /* (P itself: what says whether it is the picture's camera) */
-    float p[16], d[2];
-    memcpy(p, b + 0x70, sizeof p);
-    if (!stereo_shift(p, wide, 1, 2.0f * k, conv, d)) return 0;
-    const float dx = d[1] / p[0], dxp = dx * prev_scale;
+/* The camera block's matrices moved: the view's x gains dx (dxp in the previous frame's), what the block's P and shape are not asked */
+static inline void stereo_block_move(unsigned char *b, unsigned n, float dx, float dxp, int what) {
     if ((what & STEREO_VIEW_CASCADES) && n >= STEREO_CASCADES_END && stereo_cascades_shape(b))   /* (the shadow lookups from the right eye's view space) */
         for (unsigned o = STEREO_CASCADES_AT; o < STEREO_CASCADES_END; o += 0x40) stereo_block_view_space(b, o, 4, dx);
     if (what & STEREO_VIEW_MAPS)   /* (each where the copy reaches it whole) */
@@ -177,7 +169,60 @@ static inline int stereo_block_patch_prev(unsigned char *b, unsigned n, float wi
     if (n >= 0x230) stereo_block_view_inverse(b, 0x200, dxp);
     if (n >= 0xa40) stereo_block_view(b, 0xa10, dx);
     if (n >= 0xa70) stereo_block_view_inverse(b, 0xa40, dx);
+}
+/* prev_scale: the previous frame's right-eye offset over this frame's (k conv then over k conv now). The previous frame's
+   matrices (0x150, 0x180, 0x200) take dx times it: they were the previous frame's camera, moved by the previous frame's
+   offset. With the offset changing (a convergence moving, a cut's separation coming back), this frame's offset in them gave
+   the right eye's motion a wrong part (2026-12-07 reviews). 1: the offset as this frame's */
+static inline int stereo_block_patch_prev(unsigned char *b, unsigned n, float wide, float k, float conv, int what, float prev_scale) {
+    if (n < 0xb0) return 0;   /* (P itself: what says whether it is the picture's camera) */
+    float p[16], d[2];
+    memcpy(p, b + 0x70, sizeof p);
+    if (!stereo_shift(p, wide, 1, 2.0f * k, conv, d)) return 0;
+    const float dx = d[1] / p[0];
+    stereo_block_move(b, n, dx, dx * prev_scale, what);
     return 1;
+}
+
+/* A mirror's picture (the last scene's water, masterotaku 2026-12-24): the game draws the characters again from a camera of its own,
+   the picture's mirrored in the water, into a square texture, and the water looks it up through that camera's own matrix, in its object
+   block. Drawn once, it was the left eye's in both: in the right eye it lay on the water, slanting away from the feet.
+   stereo_mirror_camera: whether a camera block (n >= 0xb0) may be such a one's: a perspective as wide as high, V a camera's.
+   stereo_mirror_fits: whether the matrix m at 0xa0 of the block of what is drawn with it is that camera's: its last row the distance
+   before it (-V row 2), its first V's x and half that distance. 0.03: some millimetres hundreds of metres out
+   stereo_mirror_move: how much that camera's x gains for the right eye. The mirror turns left and right round, and a camera's x goes to
+   its right all the same: the game's is turned round with it (V's determinant positive), so it gains what the picture's loses
+   stereo_mirror_lookup: m for the camera moved by dx along its x (row0: V's first row) */
+#define STEREO_MIRROR_MATRIX_AT 0xa0u
+static inline int stereo_mirror_camera(const unsigned char *b, unsigned n) {
+    float v[12], p[16];
+    if (n < 0xb0) return 0;
+    memcpy(v, b, sizeof v), memcpy(p, b + 0x70, sizeof p);
+    if (p[12] != 0.0f || p[13] != 0.0f || p[14] != -1.0f || p[15] != 0.0f || !(p[0] > 0.0f) || !(fabsf(p[5] / p[0] - 1.0f) < 0.01f)) return 0;
+    for (int r = 0; r < 3; r++)
+        if (!(fabsf(v[r * 4] * v[r * 4] + v[r * 4 + 1] * v[r * 4 + 1] + v[r * 4 + 2] * v[r * 4 + 2] - 1.0f) < 0.01f)) return 0;
+    return 1;
+}
+static inline int stereo_mirror_fits(const float m[16], const float v[12], float p00) {
+    float x = 0.0f, side = 0.0f;
+    for (int i = 0; i < 3; i++)
+        if (!(fabsf(m[12 + i] + v[8 + i]) < 1e-3f)) return 0;
+    if (!(fabsf(m[15] + v[11]) < 0.03f)) return 0;
+    for (int i = 0; i < 3; i++) {
+        const float a = m[i] - 0.5f * m[12 + i];
+        side += a * v[i], x += a * a;
+    }
+    x = sqrtf(x);
+    return fabsf(x - 0.5f * p00) < 0.01f * p00 && fabsf(fabsf(side) - x) < 0.01f * p00;
+}
+static inline float stereo_mirror_move(const unsigned char *b, float dx) {
+    float v[12];
+    memcpy(v, b, sizeof v);
+    const float det = v[0] * (v[5] * v[10] - v[6] * v[9]) - v[1] * (v[4] * v[10] - v[6] * v[8]) + v[2] * (v[4] * v[9] - v[5] * v[8]);
+    return det > 0.0f ? -dx : dx;
+}
+static inline void stereo_mirror_lookup(float m[16], const float row0[3], float dx) {
+    for (int r = 0; r < 4; r++) m[r * 4 + 3] += dx * (m[r * 4] * row0[0] + m[r * 4 + 1] * row0[1] + m[r * 4 + 2] * row0[2]);
 }
 static inline int stereo_block_patch_ex(unsigned char *b, unsigned n, float wide, float k, float conv, int what) {
     return stereo_block_patch_prev(b, n, wide, k, conv, what, 1.0f);
@@ -747,6 +792,30 @@ static inline float stereo_matcap_turn(unsigned char *b, unsigned n, const unsig
     if (n >= STEREO_CASCADES_END && stereo_cascades_shape(b))
         for (unsigned o = STEREO_CASCADES_AT; o < STEREO_CASCADES_END; o += 0x40) stereo_turn_columns(b, o, 4, c, s);
     return (float)turn;
+}
+/* How much nearer such a draw's depth is let be than the depth pass's, in a depth buffer's smallest steps (2^-24). The two are the
+   same corners through V and through R V: each sum is rounded for itself, and the sums are of the world's size (hundreds of metres
+   from its middle), so a corner lands some 0.03 mm nearer or further; in the depth that is P[2][3] / distance^2 as much. A steady 64
+   was enough from 2 m on; the fish in its tank, 0.5 m away and 490 m from the world's middle, was off by up to 700, and whole
+   triangles of its skin were left out of the right eye (white patches; masterotaku, 2026-12-24). The nearest of the object counts,
+   but never nearer than a third of its middle: its far end would be let through what is before it */
+#define STEREO_MATCAP_MARGIN 64.0f
+static inline float stereo_matcap_margin(const unsigned char *b, unsigned n, const unsigned char *obj) {
+    float v[4], p23, lo[3], hi[3], at[3], r = 0.0f, world = 0.0f;
+    if (n < 0xb0) return STEREO_MATCAP_MARGIN;
+    memcpy(v, b + 0x20, sizeof v), memcpy(&p23, b + 0x9c, 4);
+    memcpy(lo, obj + 0xa0, 12), memcpy(hi, obj + 0xb0, 12), memcpy(at, obj + 0xd0, 12);
+    for (int i = 0; i < 3; i++) {
+        if (!(hi[i] >= lo[i]) || !(hi[i] - lo[i] < 1000.0f) || !(fabsf(at[i]) < 1e6f)) return STEREO_MATCAP_MARGIN;
+        at[i] += 0.5f * (lo[i] + hi[i]);
+        r += 0.25f * (hi[i] - lo[i]) * (hi[i] - lo[i]);
+        world = fmaxf(world, fabsf(at[i]));
+    }
+    const float middle = -(v[0] * at[0] + v[1] * at[1] + v[2] * at[2] + v[3]);
+    if (!(middle > 0.1f)) return STEREO_MATCAP_MARGIN;
+    const float near_ = fmaxf(middle - sqrtf(r), middle / 3.0f);
+    const float steps = 4.0f * world * fabsf(p23) / (near_ * near_);
+    return steps > STEREO_MATCAP_MARGIN ? steps : STEREO_MATCAP_MARGIN;   /* (not a number: the steady one) */
 }
 
 #endif

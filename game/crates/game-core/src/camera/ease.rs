@@ -145,11 +145,19 @@ pub struct Hold {
     /// Where it is drawn less where the game has it, and its speed.
     off: V3,
     speed: V3,
+    /// The last step was a snap.
+    snapped: bool,
     begun: bool,
 }
 
 /// A step of it (metres in a 60th) that much unlike the one before is a snap.
 const HOLD_SNAP: f64 = 0.010;
+/// ... when it was all but still until then, no further than this in a 60th (metres), and the snap is no longer than [`HOLD_MOST`].
+/// Anything else is the game moving its view (back from the fishing pond's tank, 8 m/s and slowing: every frame of it was taken for a
+/// snap, and the camera went 1.2 m off and stayed there, masterotaku, 2026-12-24).
+const HOLD_CALM: f64 = 0.012;
+/// What is held is never more than this (metres): the fountain's snap was 0.052.
+const HOLD_MOST: f64 = 0.10;
 /// How fast what is held is let go (a critical spring's, a second): 5 cm at 4 mm a frame at most.
 const HOLD_RATE: f64 = 12.0;
 
@@ -164,11 +172,19 @@ impl Hold {
         let step = sub(at, self.was);
         self.was = at;
         let odd = sub(step, self.step);
-        if on && length(odd) > HOLD_SNAP * dt * 60.0 {
+        let frames = dt * 60.0;
+        let calm = length(self.step) <= HOLD_CALM * frames;
+        // (one frame alone: a second one in a row is how it moves now)
+        self.snapped = on && !self.snapped && calm && (HOLD_SNAP * frames..=HOLD_MOST).contains(&length(odd));
+        if self.snapped {
             // (drawn on as it was going; its own step stays what it was)
             self.off = sub(self.off, odd);
         } else {
             self.step = step;
+        }
+        let far = length(self.off);
+        if far > HOLD_MOST {
+            self.off = self.off.map(|v| v * HOLD_MOST / far);
         }
         for i in 0..3 {
             let a = -HOLD_RATE * HOLD_RATE * self.off[i] - 2.0 * HOLD_RATE * self.speed[i];
@@ -228,7 +244,7 @@ struct State {
 static STATE: Mutex<State> = Mutex::new(State {
     seen: None,
     ease: Ease { now: 0.0, game: 0.0, speed: 0.0, on: false, begun: false },
-    hold: Hold { was: [0.0; 3], step: [0.0; 3], off: [0.0; 3], speed: [0.0; 3], begun: false },
+    hold: Hold { was: [0.0; 3], step: [0.0; 3], off: [0.0; 3], speed: [0.0; 3], snapped: false, begun: false },
     moved: [0.0; 3],
     asked: Vec::new(),
     free: f64::INFINITY,
@@ -476,6 +492,36 @@ mod tests {
         let (fast, left) = run(true);
         assert!(fast < 0.0105 && left.abs() < 1e-12, "{fast} {left}");
         assert!(run(false).0 > 0.05, "not eased, the game's own");
+    }
+
+    #[test]
+    fn the_games_own_move_of_its_view_is_not_held() {
+        // (the most it is held off, and what is left when it has stood still for a second, the easing on from frame `on`)
+        let run = |steps: &[f64], on: usize| {
+            let (mut h, mut at, mut most, mut last) = (Hold::default(), 0.0f64, 0.0f64, 0.0f64);
+            for i in 0..steps.len() + 60 {
+                at += steps.get(i).copied().unwrap_or(0.0);
+                last = h.step([at, 1.2, 0.0], i >= on, DT)[0].abs();
+                most = most.max(last);
+            }
+            (most, last)
+        };
+        // the view's way back from the tank, metres a frame (his save, run fish-2)
+        let tank = [0.183, 0.170, 0.155, 0.137, 0.119, 0.099, 0.079, 0.057, 0.034, 0.011, 0.0];
+        for on in 0..tank.len() {
+            let (most, last) = run(&tank, on);
+            assert!(most <= 0.04 && last < 1e-3, "on from {on}: {most} {last}");
+        }
+        // one long jump, and the easing on in the very next frame: it stayed 9 m off for as long as it was on
+        for jump in [0.02, 0.3, 1.0, 1.9] {
+            for on in 0..4 {
+                let (most, last) = run(&[0.0, jump], on);
+                assert!(most <= HOLD_MOST && last < 1e-3, "{jump} on from {on}: {most} {last}");
+            }
+        }
+        // jumps in every frame, any way: never past what a snap may be
+        let shaken: Vec<f64> = (0..200).map(|i| 0.09 * f64::from(i * 7919 % 13 - 6) / 6.0).collect();
+        assert!(run(&shaken, 0).0 <= HOLD_MOST + 1e-9);
     }
 
     #[test]
