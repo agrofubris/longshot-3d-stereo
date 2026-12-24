@@ -7232,7 +7232,23 @@ VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, uint32_
             const uint64_t epoch = ub_view(&limit), stamp = gpu_bind_stamp();
             const uint8_t* const inline_bytes = nullptr;   // (no inline blocks in Longshot: the key's field stays)
             // (programs with per-program FX overrides bypass the shared cache so they don't reuse or pollute other shaders' copies)
-            const bool prog_custom_fx = (u.size == STEREO_FX_BLOCK_BYTES && stereo_eyes_keeps_left_eye(stereo_desc_prog));
+            // (nor a painted reflection's: its camera is turned for its own object, the vertex stage's c1)
+            uint8_t matcap_obj[STEREO_OBJECT_BLOCK_BYTES];
+            const bool matcap = stereo_eye_right && u.size == STEREO_BLOCK_BYTES && stereo_slot == 0 && stereo_eyes_matcap(stereo_desc_prog) &&
+                                s.ubo[0][1].addr && s.ubo[0][1].size == STEREO_OBJECT_BLOCK_BYTES &&
+                                memory_read_as_submitted(s.ubo[0][1].addr, matcap_obj, sizeof matcap_obj);
+            if (matcap) ub_overlay_onto(s.ubo[0][1].addr, sizeof matcap_obj, matcap_obj);
+            // (one blended with the surface's own place: how much of it is a reflection is the material's, the fragment stage's c5)
+            float matcap_gain = 1.0f;
+            if (const int at = matcap ? stereo_eyes_matcap_blend(stereo_desc_prog) : -1; at >= 0) {
+                const uint64_t mat = s.ubo[1][2].addr, off = (uint64_t)at * 4;
+                float w = 0;
+                if (mat && s.ubo[1][2].size >= off + 4 && memory_read_as_submitted(mat + off, &w, 4)) {
+                    ub_overlay_onto(mat + off, 4, reinterpret_cast<uint8_t*>(&w));
+                    matcap_gain = stereo_eyes_matcap_gain(w);
+                }
+            }
+            const bool prog_custom_fx = matcap || (u.size == STEREO_FX_BLOCK_BYTES && stereo_eyes_keeps_left_eye(stereo_desc_prog));
             // (the right eye's copies only: the left eye's culling blocks are made each time, never one of the right eye's)
             if (!prog_custom_fx)
                 for (const EyeCamera& e : eye_cameras().e)
@@ -7298,6 +7314,7 @@ VkDescriptorBufferInfo uniform_range(const NvnState& s, const Stage& st, uint32_
                                          : left_occ_block ? stereo_eyes_occlusion_left(p, nc)
                                                           : stereo_eyes_camera(p, nc, u.size, stereo_desc_prog, stereo_slot);
                     if (!cull_block && !left_occ_block) stereo_cam_note(stereo_desc_prog, stereo_slot, u.size, p, nc, patched, "direct");
+                    if (matcap && patched) stereo_eyes_matcap_turn(p, nc, matcap_obj, st.nvn_stage == 0, matcap_gain);
                     if (staged >= 0) cull_stage_check(staged != 0, patched, p, nc);
                     if (cull_stage) cull_stage_report();
                     if (patched) {
@@ -11304,7 +11321,8 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
     const uint64_t hooks_gen = pipeline_hooks ? hooks->generation : 0;
     const bool tie = tie_bias_wanted(s, at, p, hooks, pipeline_hooks);   // (the packed state does not hold it: compared too)
     const float sun = sun_bias_slope(s, at, p, hooks, pipeline_hooks);   // (the same)
-    if (!dump_on() && !hud_xf.active && !(pipeline_hooks && hooks->pipelines_by_program) && cb.dyn_valid && cb.dyn_fast.on &&
+    const bool matcap = stereo_eye_right && at.depth && stereo_eyes_matcap(p.key);   // (the same; asked below)
+    if (!dump_on() && !hud_xf.active && !matcap && !(pipeline_hooks && hooks->pipelines_by_program) && cb.dyn_valid && cb.dyn_fast.on &&
         cb.dyn_fast.hooks_gen == hooks_gen && cb.dyn_fast.tie == tie && cb.dyn_fast.sun == sun && cb.dyn_fast.nb == nb &&
         dyn_same(df, kDynF, du, kDynU, db, nb, cb.dyn_fast.fp, cb.dyn_fast.up, cb.dyn_fast.raw)) {
         ps.wm_or |= cb.dyn_fast.wm0, ps.wm_n = cb.dyn_fast.wm_n;   // (the pass trace still sees the masks)
@@ -11400,6 +11418,12 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
             d.bias_en = VK_TRUE;
             d.bias[0] = -eq_bias, d.bias[1] = 0.0f, d.bias[2] = 0.0f;
         }
+        // (stereo: a painted reflection's right-eye draw, its camera turned and turned back (stereo_matcap_turn): its depth is the
+        // depth pass's but for the last bits, so the same small margin, whether it blends or not: it is the object itself)
+        if (matcap && d.dt && (d.dop == VK_COMPARE_OP_EQUAL || d.dop == VK_COMPARE_OP_LESS_OR_EQUAL)) {
+            d.dop = VK_COMPARE_OP_LESS_OR_EQUAL;
+            if (!d.bias_en) d.bias_en = VK_TRUE, d.bias[0] = -64.0f, d.bias[1] = 0.0f, d.bias[2] = 0.0f;
+        }
         // (longshot) A see-through effect the game lays on a surface with no bias of its own (the light wall in the Master Sword
         // cutscene on the platform's rim) gets the game's own decal bias while a temporal upscaler's camera jitter is on: the
         // two equal depths' winner then no longer flips with the jitter step (jitter_tie_bias.h, tie_bias_wanted)
@@ -11472,7 +11496,7 @@ void dynamic_state(VkCommandBuffer cmd, const NvnState& s, const Targets& at, Vk
     std::memcpy(cb.dyn_fast.raw, db, (size_t)nb);
     cb.dyn_fast.wm0 = d.n ? (uint32_t)d.wm[0] : 0, cb.dyn_fast.wm_n = (uint32_t)d.n;
     ps.wm_or |= cb.dyn_fast.wm0, ps.wm_n = cb.dyn_fast.wm_n;
-    if (hud_xf.active) cb.dyn_fast.on = false;   // (stereo: a shifted state is not the inputs' own)
+    if (hud_xf.active || matcap) cb.dyn_fast.on = false;   // (stereo: a shifted state is not the inputs' own)
     menu_again = hud_xf.again, menu_again_from = std::clamp(hud_xf.again_from, 0, (int32_t)at.width);
 #ifdef MKWVK_IN_VK_DRAW
     dyn_fast_note_gen(cb.dyn_fast, s, at, topo, mesh, p);
@@ -18018,7 +18042,7 @@ void stereo_plan_after_draw(VkCommandBuffer cmd, const NvnState& s, const Progra
             last_tpl = dt ? (p.push ? dt->push_tpl[0] : dt->set_tpl) : VK_NULL_HANDLE;
             last_tpl_bytes = (last_tpl && dt) ? (uint32_t)dt->data_bytes : 0;
         }
-        const bool eligible = !p.fallback && !dump_on() && !rt::on() && !hud_candidate &&
+        const bool eligible = !p.fallback && !dump_on() && !rt::on() && !hud_candidate && !stereo_eyes_matcap(p.key) &&
                               !last_wm && d.prim != NVN_DRAW_PRIMITIVE_QUADS &&
                               !prev_depth_fb && !depth_fb && !plan_dw_has_big_stream &&
                               !p.rt_gi && !p.rt_refl && dw().views.empty() && plan_cur_op.valid;
@@ -19674,7 +19698,9 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
     const bool hud_candidate = stereo_eyes_frame() && at.n && stereo_eyes_hud_candidate(at.color[0]);
     const bool menu_copy = stereo_eyes_frame() && at.n && stereo_eyes_menu_candidate(at.color[0]);   // (as the HUD's)
     if ((hud_candidate || menu_copy) && stereo_eye_right) replay_audit::note_hud();
-    const bool same_desc = !no_reuse && !early_rebind && !eye_writes && !hud_candidate && !prev_depth_fb && !may_depth_fb && !menu_copy &&
+    // (stereo: a painted reflection's camera block is made for each object, though the block and the program are the last draw's)
+    const bool matcap = stereo_eye_right && stereo_eyes_matcap(p.key);
+    const bool same_desc = !no_reuse && !early_rebind && !matcap && !eye_writes && !hud_candidate && !prev_depth_fb && !may_depth_fb && !menu_copy &&
                            cb.desc.valid && cb.desc.prog == &p &&
                            (cb.desc.bind == s.bind_gen || (desc_delta_on() && desc_stages_match(cb.desc, s, p, false))) &&
                            cb.desc.ub == ub_gen && cb.desc.dgen == dgen && cb.desc.pgen == pgen &&
@@ -19682,7 +19708,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                            (!p.fallback || dw().prog == &p) &&
                            // (SegBind: never a set holding a gathered snapshot, nor one over pieces since gpu_bind_stamp() moved)
                            (!kMacPaths || (!cb.desc.seg_gathered && (!cb.desc.seg_pieces || cb.desc.seg_stamp == gpu_bind_stamp())));
-    const bool ubo_delta = !same_desc && desc_delta_on() && !no_reuse && !menu_copy && !early_rebind && !eye_writes && !hud_candidate &&
+    const bool ubo_delta = !same_desc && desc_delta_on() && !no_reuse && !matcap && !menu_copy && !early_rebind && !eye_writes && !hud_candidate &&
                            !prev_depth_fb && !may_depth_fb && cb.desc.valid && cb.desc.prog == &p &&
                            cb.desc.dgen == dgen && cb.desc.pgen == pgen &&
                            (slotgen ? cb.desc.fp_on && desc_slots_kept(cb.desc, reg_gen) : cb.desc.reg == reg_gen) &&
@@ -20230,7 +20256,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         FINE_SCOPE(FT_DYN);
         // (stereo: a draw that may be the HUD's or the pause menu's is asked every time: its depth is a shift of the viewport
         // that dynamic_state finds, from what the draw samples and its pane, and no generation of the game's state tells it)
-        if (hud_candidate || menu_copy || !dynamic_state_gen_hit(s, at, topo, d.mesh && !p.fallback, p))
+        if (hud_candidate || menu_copy || matcap || !dynamic_state_gen_hit(s, at, topo, d.mesh && !p.fallback, p))
             dynamic_state(cmd, s, at, topo, d.mesh && !p.fallback, p);
     }
     if (stereo_eyes_vrs_rate()) {   // (stereo: the shading rate matched to the output, stereo_vrs.h; 1x1 elsewhere)

@@ -76,6 +76,7 @@ struct { uint32_t wm_or = 0, wm_n = 0; } ps;
 bool dump_on() { return false; }
 // (stereo port, vk_draw.cpp dynamic_state: no HUD transform this draw (HOS_STEREO_MENU_FIT), so the fast path is Longshot's)
 struct { bool active = false; float again = 0.0f; int32_t again_from = 0; } hud_xf;
+[[maybe_unused]] constexpr bool matcap = false;   // (nor a painted reflection turned for the right eye)
 [[maybe_unused]] float menu_again = 0.0f;
 [[maybe_unused]] int32_t menu_again_from = 0;
 int bias_calls = 0;

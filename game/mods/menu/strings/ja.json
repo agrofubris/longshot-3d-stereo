@@ -1341,5 +1341,6 @@
   "How far the dialogue box, the title cards and the text at the bottom may come out in front of the HUD depth to stay clear of the scene, in percent of the picture's width. At 0 they stay at the HUD depth.": "会話ウィンドウ、タイトル表示、下部の文字が、場面と重ならないようにHUDの奥行きよりどこまで手前に出られるか（画像の幅に対する割合）。0ではHUDの奥行きのままです。",
   "No limit": "制限なし",
   "Full view": "全体表示",
-  "Shows as much of the world as without 3D, at the same size. Off: the picture a little larger and its edges cut, more the wider the eye separation.": "3Dなしのときと同じ範囲を同じ大きさで表示します。オフ：映像が少し大きくなり、端が切れます。視差が強いほど大きく切れます。"
+  "Shows as much of the world as without 3D, at the same size. Off: the picture a little larger and its edges cut, more the wider the eye separation.": "3Dなしのときと同じ範囲を同じ大きさで表示します。オフ：映像が少し大きくなり、端が切れます。視差が強いほど大きく切れます。",
+  "The picture stays SDR: Leia SR shows it in SDR.": "画面はSDRのままです: Leia SRはSDRで表示します。"
 }

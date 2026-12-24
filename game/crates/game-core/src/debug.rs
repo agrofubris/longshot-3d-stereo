@@ -1451,6 +1451,28 @@ fn mod_view(view: u64) -> bool {
     true
 }
 
+/// Stereo 3D's eased camera ([`crate::camera::ease`]): the view's matrix, at `out`, moved to where it is eased to. Its
+/// turn is the game's (with any tilt or shake), its last column alone changes.
+fn ease_view(view: u64, out: u64) {
+    if !crate::camera::ease::wanted() {
+        return;
+    }
+    let (Some(eye), Some(target)) = (read_vec3_f64(view, layout::VIEW_EYE), read_vec3_f64(view, layout::VIEW_TARGET))
+    else {
+        return;
+    };
+    if !eye.iter().chain(&target).all(|v| v.is_finite()) {
+        return;
+    }
+    let Some(by) = crate::camera::ease::view(eye, target).filter(|m| m.iter().all(|v| v.is_finite())) else { return };
+    for row in 0..3u64 {
+        let at = |c: u64| mem::read::<f32>(out, 16 * row + 4 * c).map(f64::from);
+        let (Some(x), Some(y), Some(z), Some(w)) = (at(0), at(1), at(2), at(3)) else { return };
+        let moved = w - (x * by[0] + y * by[1] + z * by[2]);
+        let _ = mem::write::<f32>(out, 16 * row + 12, moved as f32);
+    }
+}
+
 /// The view matrix the frame is drawn with, once every writer has had its turn (the game's, the free camera's or a
 /// mod's), for the mods' world roots and projections (`game_record_matrix`). With nothing watched, one load.
 fn record_matrix(view: u64) {
@@ -1477,7 +1499,11 @@ pub fn free_view(view: u64) {
     if mod_view(view) {
         fc.step(0, out);
     } else {
-        fc.step(if free_camera() { view } else { 0 }, out);
+        let flying = free_camera();
+        fc.step(if flying { view } else { 0 }, out);
+        if !flying {
+            ease_view(view, out);
+        }
     }
     drop(fc);
     record_matrix(view);

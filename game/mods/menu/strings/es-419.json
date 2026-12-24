@@ -1338,5 +1338,6 @@
   "How far the dialogue box, the title cards and the text at the bottom may come out in front of the HUD depth to stay clear of the scene, in percent of the picture's width. At 0 they stay at the HUD depth.": "Cuánto pueden salir el cuadro de diálogo, los carteles de título y el texto de abajo por delante de la profundidad del HUD para no chocar con la escena, en porcentaje del ancho de la imagen. Con 0 se quedan a la profundidad del HUD.",
   "No limit": "Sin límite",
   "Full view": "Vista completa",
-  "Shows as much of the world as without 3D, at the same size. Off: the picture a little larger and its edges cut, more the wider the eye separation.": "Muestra tanto del mundo como sin 3D, al mismo tamaño. Desactivado: la imagen un poco más grande y con los bordes recortados, más cuanto mayor sea la separación de los ojos."
+  "Shows as much of the world as without 3D, at the same size. Off: the picture a little larger and its edges cut, more the wider the eye separation.": "Muestra tanto del mundo como sin 3D, al mismo tamaño. Desactivado: la imagen un poco más grande y con los bordes recortados, más cuanto mayor sea la separación de los ojos.",
+  "The picture stays SDR: Leia SR shows it in SDR.": "La imagen sigue en SDR: Leia SR la muestra en SDR."
 }

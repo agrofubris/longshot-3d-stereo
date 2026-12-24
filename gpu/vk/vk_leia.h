@@ -16,11 +16,14 @@
 //   the shared woven image, signals the next value); once done, the woven image copied into a woven slot for the present.
 // The present shows the woven picture 2 frames back by default (HOS_LEIA_STEADY=2, 1 or 2, or 0 for the newest woven picture);
 // its log line 'Leia SR pacing' counts every 10 s the woven pictures shown twice and the frames never shown (vk_leia_picture.cpp
-// Pacing). Steady 2 adds about 0.5-1 frame over as-woven's 1.0-1.55 frame lag and removes repeats and skips; the eyes' tracking
-// is not late: the weaver reads the eyes' position as it weaves (SR-lib's late latching).
+// Pacing). Steady 2 adds about 0.5-1 frame over as-woven's 1.0-1.55 frame lag and removes repeats and skips. The weaver takes
+// the eyes' position as it weaves (SR-lib's late latching), predicted 1 frame ahead by SR-lib's default; the woven picture then
+// waits for its frame, and V-Sync adds to it, so the eyes are likely 2 or 3 frames on when it is seen. HOS_LEIA_PREDICT=1..4
+// (the module's) sets how far ahead, to be compared on an SR display: none here.
 //
-// Without the module, the SR Platform, an SR display, the drivers' Win32 sharing or with HDR output: the pair is shown side
-// by side as it is (the game logs why). The weaver is let go at the game's close (the display back in 2D).
+// Without the module, the SR Platform, an SR display or the drivers' Win32 sharing: the pair is shown side by side as it is (the
+// game logs why). The weave is SDR, so in this mode the window's surface stays SDR with the menu's HDR on, switched on while
+// playing too (create_swapchain, as with the headset): the woven picture was shown unconverted on an HDR10 surface. The weaver is let go at the game's close (the display back in 2D).
 #pragma once
 
 #include <cstdint>

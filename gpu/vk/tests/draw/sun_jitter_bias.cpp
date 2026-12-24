@@ -61,6 +61,7 @@ bool dump_on() { return false; }
 int gen_hits = 0;
 // (stereo port: the HUD's depth, none here: the cuts carry it)
 struct { bool active = false; float again = 0.0f; int32_t again_from = 0; } hud_xf;
+[[maybe_unused]] constexpr bool matcap = false;   // (nor a painted reflection turned for the right eye)
 [[maybe_unused]] float menu_again = 0.0f;
 [[maybe_unused]] int32_t menu_again_from = 0;
 int bias_calls = 0;

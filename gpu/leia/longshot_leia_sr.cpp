@@ -15,7 +15,8 @@
 // conker_leia_sr.dll): the weaver made before the context is initialized (SR-lib does both), the input's size and format read
 // on the resource every frame, the output format set only when it changes, viewport and scissor set on the command list
 // itself (the weaver's viewport does not drive the rasterizer), sRGB conversion off (UNORM on both sides: the pair is already
-// gamma encoded), one frame of latency and late latching (SR-lib's defaults).
+// gamma encoded), late latching (SR-lib's default), and the eyes predicted one frame ahead (SR-lib's default) or by
+// HOS_LEIA_PREDICT's frames.
 //
 // Diagnostics: HOS_LEIA_SIMULATE=1 makes create() succeed with no SR runtime and replaces the weave by a known copy (the left
 // half of the left eye beside the right half of the right eye): the whole Vulkan -> D3D12 -> Vulkan route is checked to the
@@ -49,6 +50,12 @@ void (*g_log)(const char*) = nullptr;   // the game's log (set_log), else stderr
 bool on(const char* name) {
     const char* v = std::getenv(name);
     return v && *v && std::strcmp(v, "0") != 0;
+}
+// HOS_LEIA_PREDICT: how many frames ahead the eyes' place is predicted, 1 to 4; 0: not set (SR-lib's own, 1), or not a number
+int predictFrames() {
+    const char* v = std::getenv("HOS_LEIA_PREDICT");
+    const int n = v ? std::atoi(v) : 0;
+    return n < 1 ? 0 : n > 4 ? 4 : n;
 }
 void say(const char* fmt, ...) {
     char line[512];
@@ -264,12 +271,14 @@ static bool __cdecl leiaCreate(const uint8_t* luid, void* window, void** outHand
                 return false;
             }
             m->sr->SetShaderSRGBConversion(false, false);
+            if (const int n = predictFrames()) m->sr->SetLatencyInFrames(static_cast<unsigned long long>(n));
             readRecommend(*m);
 #endif
         }
         HANDLE f = nullptr;
         if (FAILED(m->device->CreateSharedHandle(m->fence.Get(), nullptr, GENERIC_ALL, nullptr, &f))) return false;
-        say("[LeiaSR] weaver initialized.");
+        say("[LeiaSR] weaver initialized; the eyes predicted %d frame(s) ahead (%s).", predictFrames() ? predictFrames() : 1,
+            predictFrames() ? "HOS_LEIA_PREDICT" : "SR-lib's default");
         *outFence = f;
         *outHandle = m.release();
         return true;

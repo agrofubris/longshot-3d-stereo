@@ -1345,5 +1345,6 @@
   "How far the dialogue box, the title cards and the text at the bottom may come out in front of the HUD depth to stay clear of the scene, in percent of the picture's width. At 0 they stay at the HUD depth.": "Насколько окно диалога, титульные надписи и текст внизу могут выходить перед глубиной HUD, чтобы не сталкиваться со сценой, в процентах от ширины картинки. При 0 они остаются на глубине HUD.",
   "No limit": "Без ограничения",
   "Full view": "Полный обзор",
-  "Shows as much of the world as without 3D, at the same size. Off: the picture a little larger and its edges cut, more the wider the eye separation.": "Показывает столько же мира, сколько без 3D, в том же размере. Выкл.: картинка немного крупнее, а края обрезаны, тем сильнее, чем больше расстояние между глазами."
+  "Shows as much of the world as without 3D, at the same size. Off: the picture a little larger and its edges cut, more the wider the eye separation.": "Показывает столько же мира, сколько без 3D, в том же размере. Выкл.: картинка немного крупнее, а края обрезаны, тем сильнее, чем больше расстояние между глазами.",
+  "The picture stays SDR: Leia SR shows it in SDR.": "Картинка остаётся SDR: Leia SR показывает её в SDR."
 }

@@ -72,7 +72,7 @@ separation, Full view on, convergence Auto and the HUD at the screen.
 
 ## Install
 
-1. Download `LongshotStereo-v4.3.1-stereo-90-g8f038a696.zip` from the [latest release](../../releases/latest) and
+1. Download `LongshotStereo-v4.3.1-stereo-97-gdbf978b8e.zip` from the [latest release](../../releases/latest) and
    extract it into a new folder you can write to (not Program Files, and not over an older build).
 2. Run `LongshotStereo\Longshot.exe`. It asks for your dump and builds the game: a few minutes.
 3. It then prepares the shaders once (about 39,000 programs and 39,000 pipelines): about 5 minutes on a fast PC. If it
@@ -149,7 +149,9 @@ The game weaves the picture with `longshot_leia_sr.dll`, built from Leia's MIT-l
 SR display, the mode shows both eyes side by side instead. The picture is shown at a steady two frames behind the game
 to keep camera motion smooth. masterotaku tested this edition's 4.2 builds on his 4K SR display (Acer SpatialLabs) and found the
 picture sharp and the motion smooth. If camera motion feels worse on yours, start the game with `HOS_LEIA_STEADY=0` set, and please
-report it.
+report it. If you see double edges when you move your head, or the picture trembles when you hold still, try `HOS_LEIA_PREDICT=2`
+or `=3` (1 is the default, 4 the most): how many frames ahead your eyes' place is predicted. It hasn't been tried on a real SR
+display yet, so tell me which one looks best.
 
 ## 3D cutscene movies
 
@@ -195,11 +197,11 @@ Nothing is sent on its own: this edition sends no crash reports or statistics to
 
 ## Building from source
 
-The release's source is this repository at the tag [`v4.3.1-stereo-90`](../../tree/v4.3.1-stereo-90), also in the release
-as `longshot-stereo-8f038a696.tar.gz`. With official Longshot 4.3.1's `Longshot.exe`, or the one in the release:
+The release's source is this repository at the tag [`v4.3.1-stereo-97`](../../tree/v4.3.1-stereo-97), also in the release
+as `longshot-stereo-dbf978b8e.tar.gz`. With official Longshot 4.3.1's `Longshot.exe`, or the one in the release:
 
 ```
-Longshot.exe from-source --archive "C:\path\to\longshot-stereo-8f038a696.tar.gz" --out "C:\Games\LongshotStereo" --name v4.3.1-stereo-90-g8f038a696
+Longshot.exe from-source --archive "C:\path\to\longshot-stereo-dbf978b8e.tar.gz" --out "C:\Games\LongshotStereo" --name v4.3.1-stereo-97-gdbf978b8e
 ```
 
 For development, Longshot's own [developer setup](docs/dev/setup.md) applies; the Leia SR module is built by

@@ -1344,5 +1344,6 @@
   "How far the dialogue box, the title cards and the text at the bottom may come out in front of the HUD depth to stay clear of the scene, in percent of the picture's width. At 0 they stay at the HUD depth.": "대화 상자, 제목 카드, 아래쪽 글자가 장면과 겹치지 않도록 HUD 깊이보다 얼마나 앞으로 나올 수 있는지를 그림 너비의 퍼센트로 정합니다. 0이면 HUD 깊이에 머뭅니다.",
   "No limit": "제한 없음",
   "Full view": "전체 화면 보기",
-  "Shows as much of the world as without 3D, at the same size. Off: the picture a little larger and its edges cut, more the wider the eye separation.": "3D를 쓰지 않을 때와 같은 범위를 같은 크기로 보여 줍니다. 끔: 그림이 조금 커지고 가장자리가 잘리며, 눈 간격이 넓을수록 더 잘립니다."
+  "Shows as much of the world as without 3D, at the same size. Off: the picture a little larger and its edges cut, more the wider the eye separation.": "3D를 쓰지 않을 때와 같은 범위를 같은 크기로 보여 줍니다. 끔: 그림이 조금 커지고 가장자리가 잘리며, 눈 간격이 넓을수록 더 잘립니다.",
+  "The picture stays SDR: Leia SR shows it in SDR.": "화면이 SDR로 남습니다: Leia SR은 SDR로 표시합니다."
 }

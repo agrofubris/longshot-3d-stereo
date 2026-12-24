@@ -55,9 +55,9 @@ bool device_idle_for_probe_locked();
 // (longshot) why the swapchain is SDR though the Insert menu's HDR is on (Device::hdr_sdr_why): no VK_EXT_swapchain_colorspace;
 // HDR off in Windows' display settings; HDR on there but the driver lists no HDR10 surface
 // (docs/user/common-issues.md); the display lists none and the system's setting is not known (Linux, or a Windows that doesn't say);
-// the Headset row on (vk_headset.h on: its picture is the SDR one).
+// the Headset row on (vk_headset.h on: its picture is the SDR one); (stereo) the Leia SR output (vk_leia.h: its weave is SDR).
 // hdr_sdr_count: how many, for the log's and the menu's line for each
-enum HdrSdrWhy : int { hdr_sdr_none, hdr_sdr_no_extension, hdr_sdr_os_off, hdr_sdr_driver, hdr_sdr_unknown, hdr_sdr_headset, hdr_sdr_count };
+enum HdrSdrWhy : int { hdr_sdr_none, hdr_sdr_no_extension, hdr_sdr_os_off, hdr_sdr_driver, hdr_sdr_unknown, hdr_sdr_headset, hdr_sdr_leia, hdr_sdr_count };
 
 /// (longshot) A call that may wait, made with a queue's lock held: an idle wait, a present, an OpenXR runtime's call. Named, so a
 /// long hold of dev.present_mu says what it spent its time in (vk_replay.cpp queue_hold_watch), and the headset's calls are

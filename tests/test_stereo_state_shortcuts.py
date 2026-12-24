@@ -71,11 +71,13 @@ bool dump_on() { return false; }
 int asked = 0;           // (dynamic_state's calls)
 float viewport_x = 0;    // (the viewport the draw goes out with)
 float wanted_shift = 0;  // (what dynamic_state finds for the draw: the HUD's depth)
+bool painted = false;    // (the draw is the right eye's of a painted reflection: stereo_eyes_matcap)
+bool margin = false;     // (the depth margin the draw goes out with: such a draw's alone)
 void dynamic_state(VkCommandBuffer, const NvnState& s, const Targets& at, VkPrimitiveTopology topo, bool mesh, const Program& p) {
     asked++;
-    viewport_x = wanted_shift;
+    viewport_x = wanted_shift, margin = painted;
     bound().dyn_valid = true;
-    bound().dyn_fast.on = wanted_shift == 0.0f;   // (a shifted state is not the inputs' own)
+    bound().dyn_fast.on = wanted_shift == 0.0f && !painted;   // (a shifted state is not the inputs' own)
     dyn_fast_note_gen(bound().dyn_fast, s, at, topo, mesh, p);
 }
 void draw_state_of(const NvnState& s, bool hud_candidate, bool menu_copy) {
@@ -84,6 +86,7 @@ void draw_state_of(const NvnState& s, bool hud_candidate, bool menu_copy) {
     const Targets at;
     const Program p;
     struct { bool mesh = false; } d;
+    const bool matcap = painted;
     @SITE@
 }
 
@@ -122,6 +125,15 @@ int main() {
     wanted_shift = 9.0f;    // (the pause menu's picture)
     draw_state_of(state, false, true);
     CHECK(asked == 5 && viewport_x == 9.0f);
+    wanted_shift = 0.0f;
+    draw_state_of(state, false, false);
+    CHECK(asked == 6 && !margin);
+    painted = true;         // (a painted reflection's right-eye draw, by another program and no state op since: its own margin)
+    draw_state_of(state, false, false);
+    CHECK(asked == 7 && margin);
+    painted = false;        // (and the draw after it goes out without)
+    draw_state_of(state, false, false);
+    CHECK(asked == 8 && !margin);
 
     // the right eye's copies: each one's own program, though all lie at one address and no op of theirs says so
     NvnState a, b;
@@ -146,7 +158,7 @@ int main() {
 """
 
 COPY = "eye_state_gens(eye);"
-GUARD = "hud_candidate || menu_copy || "
+GUARD = "hud_candidate || menu_copy || matcap || "
 
 
 def cut():
@@ -196,8 +208,9 @@ def main():
     if parts["SITE"].count(GUARD) != 1:
         raise SystemExit("FAIL: the draw's shortcut is taken without asking whether it may be the HUD's or the menu's")
     broken = {
-        "no_hud_guard": {**parts, "SITE": parts["SITE"].replace(GUARD, "menu_copy || ")},
-        "no_menu_guard": {**parts, "SITE": parts["SITE"].replace(GUARD, "hud_candidate || ")},
+        "no_hud_guard": {**parts, "SITE": parts["SITE"].replace(GUARD, "menu_copy || matcap || ")},
+        "no_menu_guard": {**parts, "SITE": parts["SITE"].replace(GUARD, "hud_candidate || matcap || ")},
+        "no_matcap_guard": {**parts, "SITE": parts["SITE"].replace(GUARD, "hud_candidate || menu_copy || ")},
         "no_counters": {**parts, "COPY": ""},
         "same_counters": {**parts, "GENS": parts["GENS"].replace("    base += 1ull << 32;\n", "")},
     }

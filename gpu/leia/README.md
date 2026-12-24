@@ -16,3 +16,6 @@ SpatialLabs, Samsung Odyssey 3D, Lenovo ThinkPad 3D and others). The renderer lo
   comes with the player's own SR Platform install under Leia's commercial license. The module delay-loads it.
 - Without SR-lib the build makes a simulate-only module (`HOS_LEIA_SIMULATE`), for checking the Vulkan to Direct3D 12 to
   Vulkan route with no SR display.
+- `HOS_LEIA_PREDICT=1..4` sets how many frames ahead the weaver predicts the eyes' place (unset: SR-lib's 1); the log's
+  `[LeiaSR] weaver initialized` line names it. The woven picture waits 2 frames and V-Sync adds to it, so 2 or 3 may suit
+  better: to be compared on an SR display, while moving the head and while still.

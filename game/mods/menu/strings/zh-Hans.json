@@ -1341,5 +1341,6 @@
   "How far the dialogue box, the title cards and the text at the bottom may come out in front of the HUD depth to stay clear of the scene, in percent of the picture's width. At 0 they stay at the HUD depth.": "对话框、标题卡和底部文字为避开场景，最多可以比 HUD 深度向前移出多少，以画面宽度的百分比计。为 0 时保持在 HUD 深度。",
   "No limit": "无限制",
   "Full view": "完整视野",
-  "Shows as much of the world as without 3D, at the same size. Off: the picture a little larger and its edges cut, more the wider the eye separation.": "显示与不开启 3D 时相同的范围，大小也相同。关闭：画面略微放大，边缘被裁切，双眼间距越大裁切越多。"
+  "Shows as much of the world as without 3D, at the same size. Off: the picture a little larger and its edges cut, more the wider the eye separation.": "显示与不开启 3D 时相同的范围，大小也相同。关闭：画面略微放大，边缘被裁切，双眼间距越大裁切越多。",
+  "The picture stays SDR: Leia SR shows it in SDR.": "画面保持 SDR：Leia SR 以 SDR 显示。"
 }

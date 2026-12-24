@@ -193,7 +193,7 @@ parts = [
 source = "gpu/vk/vk_draw.cpp"
 parts = [
   { between = ["    const bool tie = tie_bias_wanted(", "\n"] },
-  { between = ["    if (!dump_on() && !hud_xf.active && !(pipeline_hooks", "    FINE_N(FC_DYN_FULL, 1);"] },   # (stereo: the HUD transform)
+  { between = ["    if (!dump_on() && !hud_xf.active && !matcap && !(pipeline_hooks", "    FINE_N(FC_DYN_FULL, 1);"] },   # (stereo: the HUD transform, a painted reflection)
 ]
 
 [[tie_state_head.mutant]]
@@ -229,7 +229,7 @@ replace = [
 source = "gpu/vk/vk_draw.cpp"
 parts = [
   { between = ["    const float sun = sun_bias_slope(", "\n"] },
-  { between = ["    if (!dump_on() && !hud_xf.active && !(pipeline_hooks", "    FINE_N(FC_DYN_FULL, 1);"] },   # (stereo: the HUD transform)
+  { between = ["    if (!dump_on() && !hud_xf.active && !matcap && !(pipeline_hooks", "    FINE_N(FC_DYN_FULL, 1);"] },   # (stereo: the HUD transform, a painted reflection)
 ]
 
 [[sun_state_head.mutant]]

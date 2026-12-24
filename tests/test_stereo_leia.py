@@ -123,6 +123,19 @@ def check_sides():
          "the module looked for beside the game, then the executable")
     need("get(LEIA_SR_ABI_VERSION)" in f, "the module asked for the header's ABI version")
     need('if (dev.hdr) return give_up(' in f, "HDR output refuses the weave (SDR)")
+    # (and never comes: the surface stays SDR in this mode, HDR switched on while playing too; gpu/vk/tests/present/hdr_sdr_why.cpp
+    # runs the choice)
+    swap = flat(read("gpu", "vk", "vk_main.cpp"))
+    need("const bool leia_on = leia::wanted();" in swap and "const bool held = headset_on || leia_on;" in swap
+         and "== VK_COLOR_SPACE_HDR10_ST2084_EXT && !held &&" in swap and ": leia_on ? hdr_sdr_leia" in swap,
+         "create_swapchain keeps the surface SDR for the Leia SR output")
+    need('status.hdrSdrWhy == 6", text = "The picture stays SDR: Leia SR shows it in SDR."' in read("game", "mods", "hdr", "mod.toml"),
+         "the HDR row says why under Leia SR")
+    # (how far ahead the eyes are predicted: the module's, off unless asked for)
+    m = flat(mod)
+    need("if (const int n = predictFrames()) m->sr->SetLatencyInFrames(static_cast<unsigned long long>(n));" in m
+         and "return n < 1 ? 0 : n > 4 ? 4 : n;" in m and 'std::getenv("HOS_LEIA_PREDICT")' in m,
+         "HOS_LEIA_PREDICT sets the weaver's prediction, 1 to 4 frames")
     submit = flat(section(leia, "bool submit(uint64_t wait, uint64_t signal) {", "\n}\n"))
     need("const auto queue = headset::queue_hold(); r = vkQueueSubmit2(dev.queue, 1, &si, b.fence);" in submit,
          "the Leia thread submits under the queue's lock")

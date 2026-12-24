@@ -16,6 +16,7 @@ struct VkSurfaceFormatKHR { VkFormat format; VkColorSpaceKHR colorSpace; };
 struct Device { bool swapchain_colorspace = true, hdr = false; HdrSdrWhy hdr_sdr_why = hdr_sdr_none; } dev;
 struct Options { int hdr = 1; } opts;
 namespace headset { bool is = false; bool on() { return is; } }   // (vk_headset.h)
+namespace leia { bool is = false; bool wanted() { return is; } }   // (vk_leia.h)
 int windows_says = -1;   // (system_hdr_on's answer: 1 on, 0 off, -1 not known)
 const char* windows_display = "Screen A";   // (and the display it names)
 int system_hdr_on(std::string* display) {
@@ -106,6 +107,17 @@ TEST_CASE("with HDR on and an SDR swapchain, the log says why") {
     NEED(pick(hdr) == VK_FORMAT_B8G8R8A8_UNORM && !dev.hdr && dev.hdr_sdr_why == hdr_sdr_headset && lines == 8);
     NEED(std::strstr(said.c_str(), "the headset is on") && !std::strstr(said.c_str(), "lists no HDR10"));
     headset::is = false;
+    NEED(pick(hdr) == VK_FORMAT_A2B10G10R10_UNORM_PACK32 && dev.hdr);
+    // (stereo, the Leia SR output: its woven picture is SDR and shown as it is, so SDR whatever the display lists, the menu's
+    // HDR switched on while playing (the swapchain made again) included; Windows not asked, that reason in the line, once)
+    opts.hdr = 0, leia::is = true, windows_says = 1;
+    NEED(pick(hdr) == VK_FORMAT_B8G8R8A8_UNORM && !dev.hdr && dev.hdr_sdr_why == hdr_sdr_none);
+    for (const int native : {1, 2}) {
+        opts.hdr = native;
+        NEED(pick(both) == VK_FORMAT_B8G8R8A8_UNORM && !dev.hdr && dev.hdr_sdr_why == hdr_sdr_leia);
+        NEED(std::strstr(said.c_str(), "Leia SR weaves an SDR picture") && !std::strstr(said.c_str(), "lists no HDR10"));
+    }
+    leia::is = false;
     NEED(pick(hdr) == VK_FORMAT_A2B10G10R10_UNORM_PACK32 && dev.hdr);
 }
 

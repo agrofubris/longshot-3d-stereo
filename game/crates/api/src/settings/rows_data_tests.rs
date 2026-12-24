@@ -310,6 +310,8 @@ fn hdr_says_why_the_picture_stays_sdr() {
         a.hint(&d, "hdr", 1),
         Some(t("The picture stays SDR: HDR is off for this display in Windows' display settings."))
     );
+    a.s.hdr_sdr_why = 6;
+    assert_eq!(a.hint(&d, "hdr", 2), Some(t("The picture stays SDR: Leia SR shows it in SDR.")), "Leia SR, not the display");
     a.s.hdr_sdr_why = 9;
     assert!(
         a.hint(&d, "hdr", 2).unwrap()["key"].as_str().unwrap().starts_with("The picture stays SDR: the display offers")

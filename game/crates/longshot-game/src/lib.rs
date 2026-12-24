@@ -182,6 +182,8 @@ pub extern "C" fn game_init() -> c_int {
             // (the live input's !cheat first: the Cheats mod's command, whether the runtime is made or not)
             cheats::take_live();
             runtime::frame(main, frame);
+            // (stereo 3D: the rays that ease the camera in before something is between an eye and Link)
+            game_core::camera::ease::step(main);
         }),
     );
     host_sys::log::info(&format!("game: the game side is made ({} native system mods)", registry::NATIVE_MODS.len()));

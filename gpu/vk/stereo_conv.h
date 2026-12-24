@@ -338,6 +338,59 @@ inline float stereo_clearance_step(float dx, float target, bool talk) {
                             : (lt < lc ? std::max(kPlayIn * (lt - lc), -kPlayInMost) : std::min(kPlayOutMost, kPlayOut * (lt - lc)));
     return std::exp(lc + step);
 }
+/// The same in play, eased where the screen plane shows it (HOS_STEREO_CLEARANCE_EASE=0: not). A flower pot passing beside the camera
+/// at the Market's fountain, 1.4 m away, closed the cap in and the plane went from 3.74 to 3.14 m in 8 frames: Link 22 px of
+/// 1920 further back in depth, a hard step (the user's report, 2026-12-23; run conv-trace1). The right camera was 0.43 m to the
+/// side, nowhere near the pot. So: the cap starts from where the plane would be without it (one further out holds nothing
+/// back), and moves toward its target at kMost of log distance a frame at 60, its speed built up and braked, both ways. The
+/// further the right camera is on its way to the near thing (kSafe of its distance to kClose), the faster it may close in, up to
+/// kFast: beside a wall it gives way in time, without a snap (switched to the old steps there, it moved 16 % in a frame where
+/// they had 11: runs guard-house-0 and -1). free_dx: the right camera's offset if nothing were near (metres)
+struct StereoClearanceEase {
+    static constexpr float kMost = 0.003f, kGrow = 0.0002f, kShare = 0.08f, kThere = 0.0005f;
+    static constexpr float kSafe = 0.30f, kClose = 0.60f, kFast = 0.09f, kFastGrow = 0.0315f, kFastShare = 0.30f;
+    float speed = 0.0f;   // (log a frame at 60; positive: opening)
+    float step(float dx, float target, float free_dx, float dt) {
+        const bool closing = target < dx;
+        const float from = closing ? std::min(dx, std::max(free_dx, target)) : dx;
+        const float goal = closing ? target : std::min(target, std::max(free_dx, dx));
+        const float way = std::log(goal / from);
+        if (!(free_dx > 0.0f) || std::fabs(way) < kThere) {
+            speed = 0.0f;
+            return stereo_clearance_step(dx, target, false);
+        }
+        // (target: a quarter of the near thing's distance)
+        const float u = closing ? std::clamp((from / (4.0f * target) - kSafe) / (kClose - kSafe), 0.0f, 1.0f) : 0.0f;
+        const float near_it = u * u * (3.0f - 2.0f * u);
+        const auto by = [&](float calm, float fast) { return calm + (fast - calm) * near_it; };
+        const float f = 60.0f * std::clamp(dt, 1.0f / 480.0f, 0.1f), sign = way < 0.0f ? -1.0f : 1.0f;
+        const float was = speed * sign > 0.0f ? speed * sign : 0.0f;
+        const float now = std::min({was + by(kGrow, kFastGrow) * f, by(kMost, kFast), by(kShare, kFastShare) * std::fabs(way)});
+        speed = sign * now;
+        return from * std::exp(sign * std::min(now * f, std::fabs(way)));
+    }
+};
+
+/// The game's camera pushed in on Link, or let out again (HOS_STEREO_CLEARANCE_EASE=0: not): how far the screen plane goes with it this
+/// frame, as a log factor for the plane; 0: not at all. At the Market's fountain the game moves its camera past the flowers in
+/// one frame, then in on Link: the plane stayed where it was, and he went from 36 px of 1920 behind the screen to 42 in front in
+/// 40 frames, 18 of them in the first (the user's recording, 2026-12-23). What the plane does as his distance does leaves his
+/// depth as it was, and infinity's too. Only a push: below kCalm (his depth's change were the plane still, of the width a
+/// second) nothing is done, as before; from kPush on all of it. was, now: his distance last frame and this one (0: none)
+struct StereoPush {
+    static constexpr float kCalm = 0.02f, kPush = 0.05f;
+    static float follow(float was, float now, float k, float dt) {
+        if (!(was > 0.0f) || !(now > 0.0f) || !(k > 0.0f)) return 0.0f;
+        const float way = std::log(now / was);
+        const float u = std::clamp((std::fabs(way) * k / std::clamp(dt, 1.0f / 480.0f, 0.1f) - kCalm) / (kPush - kCalm), 0.0f, 1.0f);
+        return way * u * u * (3.0f - 2.0f * u);
+    }
+    /// The clearance cap with it: in, the same way (nearer is always clear); out, no further than what is near allows
+    static float cap(float dx, float target, float way) {
+        if (way <= 0.0f) return dx * std::exp(way);
+        return dx < target ? std::min(target, dx * std::exp(way)) : dx;
+    }
+};
 
 /// The grid's place in a w x h depth image: gx x gy samples over the middle half of the width and the middle 60 % of the height
 inline void stereo_conv_grid_at(uint32_t w, uint32_t h, int gx, int gy, int i, int j, uint32_t* x, uint32_t* y) {

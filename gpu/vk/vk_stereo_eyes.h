@@ -105,6 +105,15 @@ bool stereo_eyes_view_projection(float vp[16], const float p[16]);
 inline bool stereo_eyes_keeps_left_eye(uint64_t prog) {
     return prog == 0x5b2f3e8c5fd94e0cull || prog == 0x4a91d92f1b5a8d3eull;
 }
+/// Whether this right-eye draw's painted reflection is given its own place (stereo_matcap_progs.h; HOS_STEREO_MATCAP=0: none), and
+/// it done: the draw's camera block, made the right eye's already, turned for its object (obj: the vertex stage's c1 as submitted,
+/// 0x100 bytes; stereo_math.h stereo_matcap_turn). Such a draw's block is its own: never kept for another, never in a plan
+bool stereo_eyes_matcap(uint64_t prog);
+/// gain: how much further, for one blended with the surface's own place: from its reflection's part, the material's number at
+/// stereo_eyes_matcap_blend (an index into the fragment stage's c5; -1: not blended)
+void stereo_eyes_matcap_turn(uint8_t* block, uint64_t n, const uint8_t* obj, bool vertex, float gain);
+int stereo_eyes_matcap_blend(uint64_t prog);
+float stereo_eyes_matcap_gain(float w);
 /// (vk_draw.cpp uniform_range, the right eye) whether this program's block at this slot is one of a light or shadow box's that
 /// stereo_eyes_camera moves (HOS_STEREO_BOXES=0: none)
 bool stereo_eyes_box(uint64_t prog, int slot);

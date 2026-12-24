@@ -26,6 +26,7 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering, 
 
 use crate::layout::camera as layout;
 
+pub mod ease;
 pub mod lens;
 pub mod mouse;
 

@@ -22,6 +22,7 @@
 #include "stereo_conv.h"   // (automatic convergence, the HUD's shift, mirrored cameras: milestone 5)
 #include "stereo_menu.h"   // (the pause menu's 3D models in the window its panes are in: HOS_STEREO_MENU_FIT)
 #include "stereo_math.h"   // (stereo_block_patch: the right eye's camera)
+#include "stereo_matcap_progs.h"
 #include "stereo_vrs.h"    // (the matched shading rate)
 #include "vk_present_rect.h"   // (interlaced at the window's size: the picture's rectangle there)
 #include "stereo_pack.h"       // (interlaced at the window's size: the rows' arithmetic)
@@ -369,6 +370,15 @@ bool near_cap_have = false;
 StereoClearance clearance;   // (the clearance's readings: held while all are near; in a talk, opened only as far as 1.5 s of them allow; a cut forgets them)
 uint64_t dialogue_seen_frame = 0;   // (the last frame a dialogue box was drawn: a talk while it is up, and a second after)
 bool in_talk() { return dialogue_seen_frame && cur_frame - dialogue_seen_frame <= 60; }
+/// (HOS_STEREO_CLEARANCE_EASE=0: as before) In play, the scene's depth gives way gently to something passing beside the camera, and goes with
+/// a camera the game pushes in on Link (stereo_conv.h StereoClearanceEase, StereoPush)
+bool clearance_ease_on() {
+    static const bool on = [] {
+        const char* e = getenv("HOS_STEREO_CLEARANCE_EASE");
+        return !(e && *e && atoi(e) == 0);
+    }();
+    return on;
+}
 void near_held_forget() { clearance.forget(); }
 float sub_hud_pct = 0.0f, sub_hud_target = 0.0f;      // (depth-aware HUD/subtitle auto-float in % of width, <= hud_percent())
 bool sub_hud_cut_wait = false;                        // (waiting for the first post-cut depth readback before locking a dialogue panel)
@@ -404,6 +414,7 @@ bool hud_late = false;
 // (no 3D camera ran in the last frame; a pane of this frame's was put in the window the eyes share: stereo_pack.h)
 bool last_flat = true, hud_windowed = false;
 uint64_t st_hud = 0, st_mirrors = 0, st_period_hud = 0, st_period_mirrors = 0;
+uint64_t st_matcaps = 0, st_period_matcaps = 0;   // (blocks turned for a painted reflection: stereo_eyes_matcap_turn)
 int32_t st_period_shift = 0;   // (the last packing's move of the right eye's picture, pixels: pair_shift_pixels)
 uint64_t st_period_flat = 0;   // (the period's draws after the mark that sample nothing, left at the screen: stereo_hud_moves)
 int64_t st_time[STT_COUNT];      // (the period's, ns: stereo_eyes_time)
@@ -3161,6 +3172,55 @@ bool stereo_pvm_all_on() {
     }();
     return on && stereo_eyes_shifting() && !camera_in_projection();
 }
+/// The screen plane's distance as the controller and the clearance cap have it now (conv_frame, fixed for a frame)
+static float plane_now() {
+    static const char* const c_env = getenv("HOS_STEREO_CONV");
+    if (c_env && *c_env && strcmp(c_env, "auto") != 0) return (float)atof(c_env);
+    // (Auto's distance trimmed by the player: Auto convergence trim, the hotkeys' nearer and farther while Auto is on)
+    const float base = conv_auto() ? conv_state.conv * conv_trim() : (float)settings_now().stereo_conv / 10.0f;
+    const float k = eye_k();
+    if (k > 0.0f && pic_p00 > 0.0f && near_cap_dx > 0.0f)
+        return std::max(0.5f, std::min(base, near_cap_dx * pic_p00 / (2.0f * k)));
+    return base;
+}
+/// Link's depth along a view, from his place and its view-projection; 0 when he is at the eye (first person) or off the picture
+static float subject_depth(const float vp[16], const float pos[3], float c[4], bool* too_near, bool* off_pic) {
+    const float x = pos[0], y = pos[1] + kSubjectRise, z = pos[2];
+    for (int r = 0; r < 4; r++) c[r] = vp[r * 4] * x + vp[r * 4 + 1] * y + vp[r * 4 + 2] * z + vp[r * 4 + 3];
+    *too_near = !(c[3] > 0.6f && std::isfinite(c[3]));
+    *off_pic = !*too_near && !(std::fabs(c[0]) <= 1.1f * c[3] && std::fabs(c[1]) <= 1.1f * c[3]);
+    return *too_near || *off_pic ? 0.0f : c[3];
+}
+/// The game's camera pushed in on Link since was, his depth then: the plane goes with it, his depth stays (StereoPush)
+static bool push_follow(float was, float dt) {
+    const float way = StereoPush::follow(was, conv_state.subject, eye_k_base(), dt);
+    if (way == 0.0f) return false;
+    conv_state.conv = std::clamp(conv_state.conv * std::exp(way), conv_state.lo, StereoConv::kMax);
+    near_cap_dx = StereoPush::cap(near_cap_dx, near_cap_target, way);
+    return true;
+}
+// (this frame: a right-eye camera already made with conv_frame; the push already looked for. And for the log: the frames whose
+// plane moved in time, and those whose camera came too late for it)
+static bool conv_used = false, push_looked = false;
+static uint64_t st_push_now = 0, st_push_late = 0;
+/// The frame's own camera, before the right eye draws anything with the plane. Set at the end of the frame before, it was a frame
+/// late: as the camera jumped, that one frame had Link 28 px of 1920 nearer, then back (the user's second recording, 2026-12-23)
+static void push_look(const float vp[16]) {
+    if (push_looked || !clearance_ease_on() || !conv_auto() || conv_state.after_cut || hud_late) return;
+    push_looked = true;
+    float pos[3], c[4];
+    bool too_near, off_pic;
+    if (!(conv_state.subject > 0.0f) || !host || !host->stereo_subject || !host->stereo_subject(pos)) return;
+    const float z = subject_depth(vp, pos, c, &too_near, &off_pic);
+    if (!(z > 0.0f)) return;
+    if (conv_used) {   // (one frame with two planes would be worse: a depth pass with one, its colour pass with the other)
+        st_push_late++;
+        return;
+    }
+    const float was = conv_state.subject;
+    conv_state.see_subject(z);
+    if (push_follow(was, last_frame_s)) conv_frame = plane_now(), st_push_now++;
+}
 static float effective_conv(float k, float p00) {
     (void)k; (void)p00;
     if (hud_late && menu_fit_on()) return kStereoMenuConv;   // (the pause menu's own camera: its models are not at play's distance)
@@ -3175,6 +3235,7 @@ static float prev_scale(float k, float conv) {
 
 int stereo_pvm_all(uint8_t* b, uint64_t n) {
     const float k = eye_k();
+    conv_used = true;
     const float conv = effective_conv(k, pic_p00);
     if (!(pic_p00 > 0.0f) || !(pic_two_near > 0.0f) || !(k > 0.0f) || !(conv > 0.0f)) return 0;
     const float dx = -2.0f * k * conv / pic_p00;
@@ -3280,6 +3341,7 @@ bool stereo_screen_noise_on() {
 float stereo_eyes_screen_du() {
     if (!stereo_eye_right || !stereo_screen_noise_on() || !stereo_eyes_shifting() || camera_in_projection()) return 0.0f;
     const float k = eye_k();
+    conv_used = true;
     const float conv = effective_conv(k, pic_p00);
     const float du = k * conv;
     return k > 0.0f && conv > 0.0f && std::isfinite(du) ? du : 0.0f;
@@ -3295,12 +3357,12 @@ void stereo_eyes_mist_note(uint64_t prog, uint32_t w, uint32_t h) {
 bool stereo_eyes_view_projection(float vp[16], const float p[16]) {
     if (!stereo_eye_right) return false;
     const float k = eye_k();
+    conv_used = true;
     if (!stereo_eyes_shifting() || !(k > 0.0f)) return true;   // (one camera for both eyes)
     return stereo_view_projection_patch(vp, p, k, effective_conv(k, pic_p00), camera_in_projection()) != 0;
 }
 
-bool stereo_eyes_camera(uint8_t* block, uint64_t n, uint64_t size, uint64_t prog, int slot) {
-    if (!stereo_eye_right || !stereo_eyes_shifting()) return false;
+static bool eye_camera_patch(uint8_t* block, uint64_t n, uint64_t size, uint64_t prog, int slot) {
     const float k = eye_k();
     const float conv = effective_conv(k, pic_p00);
     if (size != STEREO_BLOCK_BYTES && size != STEREO_FX_BLOCK_BYTES) {   // (a light/shadow box, froxel/SS camera, mist mesh, or particle frag block)
@@ -3419,6 +3481,37 @@ bool stereo_eyes_camera(uint8_t* block, uint64_t n, uint64_t size, uint64_t prog
         }
     }
     return done;
+}
+
+bool stereo_eyes_camera(uint8_t* block, uint64_t n, uint64_t size, uint64_t prog, int slot) {
+    if (!stereo_eye_right || !stereo_eyes_shifting()) return false;
+    // (the frame's first right-eye camera is this block itself, the picture's, before any depth of the main view is bound)
+    if (!push_looked && size == STEREO_BLOCK_BYTES && n >= 0xb0) {
+        float view[12], vp[16], p[16];
+        memcpy(view, block, sizeof view), memcpy(vp, block + 0x30, sizeof vp), memcpy(p, block + 0x70, sizeof p);
+        if (dlss_picture_projection(p, 0.0f) && stereo_view_det(view) > 0.0f) push_look(vp);   // (never a mirror's camera)
+    }
+    const bool patched = eye_camera_patch(block, n, size, prog, slot);
+    conv_used |= patched;   // (a block left as it is, a light's view from above that comes first in some frames, has not used the plane)
+    return patched;
+}
+
+bool stereo_eyes_matcap(uint64_t prog) {
+    static const bool on = [] {
+        const char* e = getenv("HOS_STEREO_MATCAP");
+        return !(e && *e && atoi(e) == 0);
+    }();
+    return on && stereo_eyes_shifting() && !camera_in_projection() && stereo_matcap_prog(prog);
+}
+
+int stereo_eyes_matcap_blend(uint64_t prog) { return stereo_matcap_blend(prog); }
+float stereo_eyes_matcap_gain(float w) { return stereo_matcap_gain(w); }
+
+void stereo_eyes_matcap_turn(uint8_t* block, uint64_t n, const uint8_t* obj, bool vertex, float gain) {
+    const float k = eye_k(), conv = effective_conv(k, pic_p00);
+    if (!(pic_p00 > 0.0f) || !(k > 0.0f) || !(conv > 0.0f)) return;
+    const float turn = stereo_matcap_turn(block, (unsigned)std::min<uint64_t>(n, STEREO_BLOCK_BYTES), obj, -2.0f * k * conv / pic_p00, vertex, gain);
+    st_matcaps += turn != 0.0f;
 }
 
 void stereo_eyes_copy(VkCommandBuffer cmd, const Texture& src, const Texture& dst, const VkImageCopy& copy) {
@@ -3825,6 +3918,7 @@ void stereo_eyes_frame_end(VkCommandBuffer cmd, uint64_t frame) {
             readbacks.push_back(std::move(r));
         }
         // (automatic convergence & near-wall clearance: a cut by the camera's move or turn since the last frame; then fixed for the next frame)
+        const float drawn = conv_frame;   // (for the trace: the plane this frame was drawn with)
         kc_prev = eye_k() * conv_frame;   // (this frame's right-eye offset, before the next frame's numbers are set)
         if (hud_late && menu_fit_on()) kc_prev = eye_k() * kStereoMenuConv;   // (the pause menu's: effective_conv)
         const auto now = std::chrono::steady_clock::now();
@@ -3865,12 +3959,9 @@ void stereo_eyes_frame_end(VkCommandBuffer cmd, uint64_t frame) {
                 bool nobody = conv_state.nobody;   // (an event plays, or no Link: someone close at a cut may be the shot's. A frame with no view: as it was)
                 if (conv_have_vp) nobody = false;
                 if (conv_have_vp && host && host->stereo_subject && host->stereo_subject(pos)) {   // (none while an event plays)
-                    const float x = pos[0], y = pos[1] + kSubjectRise, z = pos[2];
                     float c[4];
-                    for (int r = 0; r < 4; r++) c[r] = conv_vp[r * 4] * x + conv_vp[r * 4 + 1] * y + conv_vp[r * 4 + 2] * z + conv_vp[r * 4 + 3];
-                    const bool too_near = !(c[3] > 0.6f && std::isfinite(c[3]));
-                    const bool off_pic = !too_near && !(std::fabs(c[0]) <= 1.1f * c[3] && std::fabs(c[1]) <= 1.1f * c[3]);
-                    if (!too_near && !off_pic) subject_z = c[3];
+                    bool too_near, off_pic;
+                    subject_z = subject_depth(conv_vp, pos, c, &too_near, &off_pic);
                     st_subject_near += too_near, st_subject_off += off_pic;
                     static int told_reject = 0;
                     if ((too_near || off_pic) && told_reject < 6 && (cur_frame % 120) == 0) {
@@ -3896,14 +3987,24 @@ void stereo_eyes_frame_end(VkCommandBuffer cmd, uint64_t frame) {
                 }();
                 conv_state.near_on = near_env, conv_state.nobody = nobody, conv_state.instant_on = instant_env;
                 conv_state.pass_on = pass_env;
+                const float subject_was = conv_state.after_cut ? 0.0f : conv_state.subject;   // (this frame's already, if push_look took it)
                 conv_state.see_subject(subject_z);
+                if (clearance_ease_on()) push_follow(subject_was, (float)(ms / 1000.0));
                 if (subject_z > 0.0f) st_subject_frames++, st_subject_sum += subject_z;
                 conv_state.step(eye_k_base(), (float)(ms / 1000.0));
                 st_conv_sum += conv_state.conv;
             }
         }
         if (near_cap_have) {
-            near_cap_dx = stereo_clearance_step(near_cap_dx, near_cap_target, in_talk());
+            // (in play, no hard step of the scene's depth as something passes beside the camera)
+            static StereoClearanceEase ease;
+            if (clearance_ease_on() && !in_talk()) {
+                const float free_m = conv_auto() ? conv_state.conv * conv_trim() : (float)settings_now().stereo_conv / 10.0f;
+                near_cap_dx = ease.step(near_cap_dx, near_cap_target, pic_p00 > 0.0f ? 2.0f * eye_k_base() * free_m / pic_p00 : 0.0f, last_frame_s);
+            } else {
+                ease.speed = 0.0f;
+                near_cap_dx = stereo_clearance_step(near_cap_dx, near_cap_target, in_talk());
+            }
         }
         if (last_frame_at.time_since_epoch().count()) last_frame_s = std::chrono::duration<float>(now - last_frame_at).count();
         last_frame_at = now;
@@ -3912,29 +4013,18 @@ void stereo_eyes_frame_end(VkCommandBuffer cmd, uint64_t frame) {
         gain_frame = conv_auto() ? conv_state.gain * conv_state.ease : 1.0f;
         k_frame = eye_k_setting();   // (the next frame's separation, whole: eye_k_base)
         lens_frame = lens_setting() ? 1 : 0;
-        {
-            static const char* const c_env = getenv("HOS_STEREO_CONV");
-            if (c_env && *c_env && strcmp(c_env, "auto") != 0) {
-                conv_frame = (float)atof(c_env);
-            } else {
-                // (Auto's distance trimmed by the player: Auto convergence trim, the hotkeys' nearer and farther while Auto is on)
-                const float base = conv_auto() ? conv_state.conv * conv_trim() : (float)settings_now().stereo_conv / 10.0f;
-                const float k = eye_k();
-                if (k > 0.0f && pic_p00 > 0.0f && near_cap_dx > 0.0f)
-                    conv_frame = std::max(0.5f, std::min(base, near_cap_dx * pic_p00 / (2.0f * k)));
-                else
-                    conv_frame = base;
-            }
-        }
+        conv_frame = plane_now();
+        conv_used = push_looked = false;
         sub_float();
         conv_state.plane = conv_frame;   // (what comes out, and by how much: against the plane drawn with)
         {   // (HOS_STEREO_CONV_TRACE=1: each frame's screen plane and what set it, for measuring a scene's depth motion)
             static const bool trace = env_on("HOS_STEREO_CONV_TRACE");
             if (trace)
                 logf("vk: stereo: conv trace frame %llu: plane %.3f m, auto %d (conv %.3f, target %.2f, subject %.2f, close one %d, moving %d), "
-                     "clearance dx %.3f (target %.3f), gain %.2f, k %.4f, P00 %.4f, eased %.2f%s", (unsigned long long)cur_frame, conv_frame, (int)conv_auto(),
+                     "clearance dx %.3f (target %.3f), gain %.2f, k %.4f, P00 %.4f, eased %.2f%s, drawn %.3f, pushes in time %llu, late %llu", (unsigned long long)cur_frame, conv_frame, (int)conv_auto(),
                      conv_state.conv, conv_state.target(), conv_state.subject, (int)!conv_state.nears.empty(), (int)conv_state.moving, near_cap_dx, near_cap_target,
-                     gain_frame, eye_k(), pic_p00, conv_auto() ? conv_state.ease : 1.0f, hud_late ? " (a menu)" : hud_picture ? "" : " (no picture)");
+                     gain_frame, eye_k(), pic_p00, conv_auto() ? conv_state.ease : 1.0f, hud_late ? " (a menu)" : hud_picture ? "" : " (no picture)",
+                     drawn, (unsigned long long)st_push_now, (unsigned long long)st_push_late);
         }
         if (hud_tracing()) logf("vk: stereo: hud trace: frame %llu ends", (unsigned long long)cur_frame);
         hud_picture = nullptr, conv_depth = nullptr, hud_late = false;   // (the frame's own)
@@ -3944,6 +4034,7 @@ void stereo_eyes_frame_end(VkCommandBuffer cmd, uint64_t frame) {
         st_period_vrs += st_vrs_draws, st_vrs_draws = 0;
         prune_pool();   // (scratch unused for 300 frames freed, also while nothing is returned)
         st_period_hud += st_hud, st_period_mirrors += st_mirrors, st_hud = st_mirrors = 0;
+        st_period_matcaps += st_matcaps, st_matcaps = 0;
         cur_frame = frame + 1;
         st_period_frames++, st_period_segments += st_segments, st_period_dispatches += st_dispatches;
         st_period_cameras += st_cameras;
@@ -3971,6 +4062,8 @@ void stereo_eyes_frame_end(VkCommandBuffer cmd, uint64_t frame) {
                  conv_auto() ? conv_state.conv : StereoConv::kDefault, (unsigned long long)conv_state.cuts, (int)st_period_shift);
             st_period_frames = st_period_segments = st_period_dispatches = st_period_cameras = 0;
             st_period_hud = st_period_mirrors = st_period_flat = st_period_fx = st_period_boxes = st_period_culls = st_period_occlusion = st_period_cull_cameras = 0;
+            if (st_period_matcaps) logf("vk: stereo: %.1f camera blocks a frame turned for painted reflections", st_period_matcaps / 600.0);
+            st_period_matcaps = 0;
             const auto ms = [](int64_t ns) { return ns / 1e6 / 600.0; };
             char phases[320] = "";
             static const char* const names[] = {"submit", "present", "draw", "descriptors", "texture lookups", "uploads",
@@ -4061,6 +4154,11 @@ void stereo_eyes_conv_note(const Texture* depth, const uint8_t* block, uint64_t 
         return;   // (the main view's: the largest)
     conv_depth = depth, conv_depth_id = depth->id, conv_p10 = p[10], conv_p11 = p[11];
     memcpy(conv_vp, block + 0x30, sizeof conv_vp), conv_have_vp = true;
+    // (any depth of the view's, a quarter-size one too: in some frames a light's block is the right eye's first, before the main
+    // depth; the left eye has shown the frame's camera by then. Never a mirror's)
+    float view[12];
+    memcpy(view, block, sizeof view);
+    if (stereo_view_det(view) > 0.0f) push_look(conv_vp);
 }
 
 void stereo_eyes_hud_mark(VkCommandBuffer cmd, const Texture* picture) {
@@ -4303,6 +4401,14 @@ StereoHudXform stereo_eyes_hud_xform(const Texture* color0, uint32_t width, uint
         }
         return pct;
     };
+    // (a title card, the area's name in its frame: its panes at one depth, held while it shows: stereo_bubbles.h. Its shift is
+    // shared by the eyes, every pane of it: the frame's lower quarters touch the panel its name's backdrop is taken for, and
+    // moved by half of theirs in the left eye, the upper ones by none: the frame broken in two, 38 px of 1920 aside (the
+    // user's report, 2026-12-23))
+    static StereoCardLock card{};
+    const auto card_percent = [&](float at) {
+        return std::max(stereo_card_percent(&card, std::min(at, sub_hud_pct)), std::min(text_float_floor(), at));
+    };
     if (stereo_eye_right && rooms) {
         xf.ox = (float)window_start_pixels(width) + (float)stereo_hud_pixels(hud_percent(), width) * xf.sx;
         st_hud += (shift != 0 || xf.ox != 0.0f);
@@ -4315,8 +4421,6 @@ StereoHudXform stereo_eyes_hud_xform(const Texture* color0, uint32_t width, uint
         char bubble_kind = 0;
         float bubble_z = -1.0f;
         StereoBox group{};
-        // (a title card, the area's name in its frame: its panes at one depth, held while it shows: stereo_bubbles.h)
-        static StereoCardLock card{};
         const StereoBox pane_box = ui_uv ? StereoBox{ui_uv[0], ui_uv[1], ui_uv[2], ui_uv[3]} : StereoBox{};
         // (a speech bubble first, anywhere on the picture, every pane of it together, at the depth of the point the game
         // pins it to: its speaker. Every other pane is the HUD's, below)
@@ -4338,7 +4442,7 @@ StereoHudXform stereo_eyes_hud_xform(const Texture* color0, uint32_t width, uint
             eff_hud = stereo_bubble_percent(stereo_packed_k(eye_k(), !camera_in_projection()), conv_frame, z);
             bubble_kind = 'A', bubble_z = z;
         } else if (card_on && !(ui_uv && 0.5f * (ui_uv[1] + ui_uv[3]) < 0.72f && hud_pane_compact(ui_uv))) {
-            eff_hud = std::max(stereo_card_percent(&card, std::min(eff_hud, sub_hud_pct)), std::min(text_float_floor(), eff_hud));
+            eff_hud = card_percent(eff_hud);
             bubble_kind = 'C';
         } else if (line_on && ui_uv && stereo_line_pane(pane_box) && !stereo_prompt_member(&prompts, pane_box)) {
             eff_hud = line_percent(eff_hud);
@@ -4405,13 +4509,15 @@ StereoHudXform stereo_eyes_hud_xform(const Texture* color0, uint32_t width, uint
                 for (const BubbleFrame::Held& h : bubbles.held)
                     bubble |= h.frame != 0 && h.frame + 1 == cur_frame && stereo_box_inside(box, h.box, STEREO_BUBBLE_TOUCH);
             }
-            if (!bubble && (on_it || stereo_panel_pane(box) || stereo_line_pane(box))) {
+            const bool of_card = !bubble && stereo_card_note(&card, cur_frame, &box) &&
+                                 !(0.5f * (box.v0 + box.v1) < 0.72f && hud_pane_compact(ui_uv));   // (the right eye's rule for a card's pane)
+            if (!bubble && (of_card || on_it || stereo_panel_pane(box) || stereo_line_pane(box))) {
                 seed();
-                const bool of_line = line_on && stereo_line_pane(box) && !stereo_prompt_member(&prompts, box);
-                const bool of_panel = !of_line && shown() && (on_it || on(panel.cluster));
+                const bool of_line = !of_card && line_on && stereo_line_pane(box) && !stereo_prompt_member(&prompts, box);
+                const bool of_panel = !of_card && !of_line && shown() && (on_it || on(panel.cluster));
                 if (halves.frame != cur_frame) halves.frame = cur_frame, halves.n = 0;
-                if ((of_line || of_panel) && halves.n < 64) {
-                    const int px = -stereo_hud_pixels(of_line ? line_percent(hud_percent()) : panel_percent(hud_percent()), width) / 2;
+                if ((of_card || of_line || of_panel) && halves.n < 64) {
+                    const int px = -stereo_hud_pixels(of_card ? card_percent(hud_percent()) : of_line ? line_percent(hud_percent()) : panel_percent(hud_percent()), width) / 2;
                     halves.box[halves.n] = box, halves.px[halves.n++] = px;
                     xf.ox += (float)px * xf.sx;
                 }

@@ -536,6 +536,102 @@ int main() {
             assert(least == 9.0f);
         }
     }
+    // the clearance eased in play (HOS_STEREO_CLEARANCE_EASE): the right camera's offset the screen gives (the least of the
+    // cap and the free one), a flower pot passing (run conv-trace1: free 0.43 m, the cap's target 1.24 to 0.353 m for 90
+    // frames and out again), a wall closing in, and nothing to ease
+    {
+        const float dt = 1.0f / 60.0f, free_dx = 0.43f;
+        const auto pot = [&](bool eased, float* deepest) {   // (the fastest move of the screen, log a frame; and its change a frame)
+            StereoClearanceEase e;
+            float cap = 1.24f, shown = free_dx, fastest = 0.0f, was = 0.0f, jerk = 0.0f;
+            *deepest = free_dx;
+            for (int i = 0; i < 600; i++) {
+                const float target = i >= 60 && i < 150 ? 0.353f : 1.24f;
+                cap = eased ? e.step(cap, target, free_dx, dt) : stereo_clearance_step(cap, target, false);
+                const float next = std::min(free_dx, cap), move = std::log(next / shown);
+                fastest = std::max(fastest, std::fabs(move)), jerk = std::max(jerk, std::fabs(move - was));
+                was = move, shown = next, *deepest = std::min(*deepest, next);
+            }
+            assert(near_eq(shown, free_dx, 0.01f));   // (all the way back once it has passed)
+            assert(!eased || jerk <= 0.0008f);        // (no jolt as it starts, turns or ends)
+            return fastest;
+        };
+        float hard_deep, soft_deep;
+        const float hard = pot(false, &hard_deep), soft = pot(true, &soft_deep);
+        assert(hard > 0.025f && soft <= 0.003f + 1e-5f);   // (before: ten times as fast)
+        assert(soft_deep < 0.375f && soft_deep >= 0.353f - 1e-4f && near_eq(hard_deep, 0.353f, 0.01f));   // (it still gives way)
+        // at half the frame rate: the same path in seconds
+        {
+            StereoClearanceEase a, b;
+            float ca = 1.24f, cb = 1.24f;
+            for (int i = 0; i < 40; i++) ca = a.step(a.step(ca, 0.353f, free_dx, dt), 0.353f, free_dx, dt), cb = b.step(cb, 0.353f, free_dx, 2.0f * dt);
+            assert(near_eq(ca, cb, 0.02f));
+        }
+        // a wall beside the camera: from 3 m to 0.5 m in half a second, and at once from 1.1 m to 0.5 m (as in Link's house, run guard-house-1:
+        // the first version snapped 16 % in a frame there). The right camera never in it, past half of the way for a few
+        // frames only, in the end where the old rule has it, and slower on the way than the old rule
+        for (const bool at_once : {false, true}) {
+            StereoClearanceEase e;
+            float cap = 1.0f, old = 1.0f, fast = 0.0f, was = free_dx, fast_old = 0.0f, was_old = free_dx;
+            int late = 0;
+            for (int i = 0; i < 300; i++) {
+                const float z = at_once ? (i < 20 ? 1.1f : 0.5f) : std::max(0.5f, 3.0f - 2.5f * (float)i / 30.0f);
+                const float target = std::clamp(z * 0.25f, 0.06f, 2.0f);
+                cap = e.step(cap, target, free_dx, dt), old = stereo_clearance_step(old, target, false);
+                const float s = std::min(free_dx, cap), so = std::min(free_dx, old);
+                fast = std::max(fast, std::fabs(std::log(s / was))), was = s;
+                fast_old = std::max(fast_old, std::fabs(std::log(so / was_old))), was_old = so;
+                late += s > 0.5f * z;
+                assert(at_once ? s < 0.9f * z : s < 0.7f * z);
+            }
+            assert(late <= 8 && near_eq(cap, 0.125f, 0.02f));
+            assert(fast <= 0.09f + 1e-5f && fast < 0.8f * fast_old);
+        }
+        // nothing near, or no offset known: the old steps
+        {
+            StereoClearanceEase e;
+            float cap = 2.0f;
+            for (int i = 0; i < 300; i++) {
+                const float target = 1.0f + 0.5f * std::sin(0.05f * (float)i);
+                cap = e.step(cap, target, free_dx, dt);
+                assert(std::min(free_dx, cap) == free_dx);
+                assert(e.step(cap, target, 0.0f, dt) == stereo_clearance_step(cap, target, false));
+            }
+        }
+    }
+    // the game's camera pushed in on Link (StereoPush): his distance from 4.12 m to 3.55 in one frame, then to 2.4 in 40 (the
+    // user's recording at the Market's fountain), and let out again. Link's place in depth, of 1920 px
+    {
+        const float dt = 1.0f / 60.0f, k = 0.075f;
+        const auto play = [&](bool push, float* most, float* range) {
+            StereoConv c;
+            c.see_subject(4.12f), c.take(4.12f);
+            float was = 0.0f, lo = 1e9f, hi = -1e9f;
+            *most = 0.0f;
+            for (int i = 0; i < 400; i++) {
+                const float z = i < 100 ? 4.12f : i < 140 ? 3.55f - 1.15f * (float)(i - 100) / 40.0f : i < 260 ? 2.4f : std::min(4.12f, 2.4f + 1.72f * (float)(i - 260) / 40.0f);
+                const float last = c.subject;
+                c.see_subject(z);
+                if (push) c.conv *= std::exp(StereoPush::follow(last, c.subject, k, dt));
+                c.step(k, dt);
+                const float at = 1920.0f * k * (1.0f - 0.9f * c.conv / z);
+                if (i) *most = std::max(*most, std::fabs(at - was));
+                was = at, lo = std::min(lo, at), hi = std::max(hi, at);
+            }
+            *range = hi - lo;
+        };
+        float still_most, still_range, most, range;
+        play(false, &still_most, &still_range), play(true, &most, &range);
+        assert(still_most > 15.0f && still_range > 80.0f);   // (as the user saw it)
+        assert(most < 1.0f && range < 10.0f);
+        // calm play is left alone: Link's distance drifting by under kCalm of depth a second, and standing; nobody before or now
+        assert(StereoPush::follow(4.0f, 4.0f * std::exp(-0.9f * StereoPush::kCalm * dt / k), k, dt) == 0.0f);
+        assert(StereoPush::follow(4.0f, 4.0f, k, dt) == 0.0f && StereoPush::follow(0.0f, 4.0f, k, dt) == 0.0f && StereoPush::follow(4.0f, 0.0f, k, dt) == 0.0f);
+        assert(near_eq(StereoPush::follow(4.0f, 3.0f, k, dt), std::log(0.75f), 1e-4f) && near_eq(StereoPush::follow(3.0f, 4.0f, k, dt), std::log(4.0f / 3.0f), 1e-4f));
+        // the clearance cap goes in with it; out, never past what is near allows
+        assert(near_eq(StereoPush::cap(0.4f, 1.0f, std::log(0.75f)), 0.3f, 1e-4f) && near_eq(StereoPush::cap(0.4f, 1.0f, std::log(1.5f)), 0.6f, 1e-4f));
+        assert(StereoPush::cap(0.4f, 0.45f, std::log(1.5f)) == 0.45f && StereoPush::cap(0.4f, 0.3f, std::log(1.5f)) == 0.4f);
+    }
     // the grid: inside the image, over the middle
     {
         uint32_t x, y;
@@ -659,7 +755,7 @@ def source_checks():
     assert "settings_now().stereo_text_float / 10.0f" in eyes and "return stereo_text_floor(hud_percent(), lim);" in eyes
     assert "return std::clamp(geom_pct - 0.35f, std::min(text_float_floor(), base_hud), base_hud);" in eyes
     # (reckoned with the plane the next frame is drawn with, after it is set: in conv_read it was still the last shot's)
-    assert eyes.index("conv_frame = base;") < eyes.index("        sub_float();\n") < eyes.index("conv_state.plane = conv_frame;")
+    assert eyes.index("        conv_frame = plane_now();\n        conv_used = push_looked = false;\n") < eyes.index("        sub_float();\n") < eyes.index("conv_state.plane = conv_frame;")
     assert "if (sub_have) sub_hud_target = text_clear_pct(sub_z);" in eyes and "text_ready = text_depth.n > 0;" in eyes
     assert "sub_have = false, text_depth.n = text_depth.at = 0, text_cuts++;" in eyes   # (a cut)
     # (read back a sample at a time: in memory the CPU caches)
@@ -671,7 +767,7 @@ def source_checks():
     # (the band's float from the packed separation, as the speech bubbles': stereo_bubbles.h stereo_packed_k)
     assert "const float k = stereo_packed_k(eye_k_base(), !camera_in_projection());" in eyes
     assert "const float geom_pct = 100.0f * k * (1.0f - conv_frame / z);" in eyes
-    assert "eff_hud = std::max(stereo_card_percent(&card, std::min(eff_hud, sub_hud_pct)), std::min(text_float_floor(), eff_hud));" in eyes
+    assert "return std::max(stereo_card_percent(&card, std::min(at, sub_hud_pct)), std::min(text_float_floor(), at));" in eyes
     # (a dialogue box: the scene under its own panes, a subtitle's samples and spring, one stray sample, the subtitle's limit)
     assert "panel_live = text_panel_pct(panel.cluster.u1 > panel.cluster.u0 ? panel.cluster : panel.panel);" in eyes and "            eff_hud = panel_percent(eff_hud);\n" in eyes
     assert "stereo_panel_clear(&text_depth, b, k, stereo_packed_k(eye_k_base(), !camera_in_projection()), conv_frame, hud_percent(), panel_float_floor());" in eyes
@@ -700,7 +796,7 @@ def source_checks():
     # Link, from the host's position under the frame's main view-projection, its clip w his depth along the view)
     assert eyes.count("conv_state.step(") == 1 and "conv_state.step(eye_k_base(), (float)(ms / 1000.0));" in eyes
     assert "conv_state.see_subject(subject_z);" in eyes and "host->stereo_subject(pos)" in eyes
-    assert "subject_z = c[3];" in eyes
+    assert "subject_z = subject_depth(conv_vp, pos, c, &too_near, &off_pic);" in eyes and "return *too_near || *off_pic ? 0.0f : c[3];" in eyes
     # (the close one at a cut: only with no Link to follow, a frame with no view changing nothing; its switch)
     assert "bool nobody = conv_state.nobody;" in eyes and "if (conv_have_vp) nobody = false;" in eyes
     assert "st_subject_nopos++, nobody = true;" in eyes
@@ -714,7 +810,7 @@ def source_checks():
     assert "center_x[cn] = 0.05f + 0.90f * ((float)i + 0.5f) / (float)kConvGX" in eyes
     assert "const float fx = 0.05f + 0.90f * ((float)i + 0.5f) / (float)kConvGX;" in eyes
     assert "gain_frame = conv_auto() ? conv_state.gain * conv_state.ease : 1.0f;" in eyes
-    assert eyes.index("conv_frame = base;") < eyes.index("conv_state.plane = conv_frame;")
+    assert eyes.index("        conv_frame = plane_now();\n        conv_used = push_looked = false;\n") < eyes.index("conv_state.plane = conv_frame;")
     assert "conv_state.pass_on = pass_env;" in eyes and 'getenv("HOS_STEREO_CONV_PASS")' in eyes
     # (off unless asked for: the background's depth jumped with it at Link's house)
     assert 'getenv("HOS_STEREO_CONV_PASS");\n                    return e && *e && atoi(e) != 0;' in eyes
@@ -727,6 +823,26 @@ def source_checks():
     # dialogue box is up and a second after)
     assert "const float z_near = clearance.note(valid[std::min(valid.size() - 1, (size_t)(0.10f * (float)valid.size()))], in_talk());" in eyes
     assert "near_cap_dx = stereo_clearance_step(near_cap_dx, near_cap_target, in_talk());" in eyes
+    # (eased in play, never in a talk; HOS_STEREO_CLEARANCE_EASE=0, the line above)
+    assert 'getenv("HOS_STEREO_CLEARANCE_EASE");\n        return !(e && *e && atoi(e) == 0);' in eyes
+    assert "if (clearance_ease_on() && !in_talk()) {" in eyes
+    # (a camera pushed in on Link: never after a cut, and not with the switch at 0; within the frame, before the right eye has drawn
+    # anything with the plane, else not in that frame: every camera of the right eye says that it has)
+    assert "conv_state.after_cut ? 0.0f : conv_state.subject;" in eyes
+    assert "if (clearance_ease_on()) push_follow(subject_was, (float)(ms / 1000.0));" in eyes and eyes.count("push_follow(") == 3
+    look = eyes[eyes.index("static void push_look(const float vp[16]) {"):]
+    look = look[:look.index("\n}\n")]
+    assert "if (push_looked || !clearance_ease_on() || !conv_auto() || conv_state.after_cut || hud_late) return;" in look
+    assert look.index("if (conv_used) {") < look.index("conv_state.see_subject(z);") < look.index("conv_frame = plane_now()")
+    for name in ("int stereo_pvm_all(", "bool stereo_eyes_view_projection(", "float stereo_eyes_screen_du("):
+        body = eyes[eyes.index("\n" + name):]
+        assert body.index("conv_used = true;") < body.index("effective_conv("), name
+    note = eyes[eyes.index("void stereo_eyes_conv_note("):]
+    assert note.index("memcpy(conv_vp, block + 0x30") < note.index("push_look(conv_vp);") < note.index("\n}\n")
+    camera = eyes[eyes.index("\nbool stereo_eyes_camera("):]
+    assert "if (dlss_picture_projection(p, 0.0f) && stereo_view_det(view) > 0.0f) push_look(vp);" in camera
+    assert camera.index("push_look(vp);") < camera.index("= eye_camera_patch(") < camera.index("conv_used |= patched;")
+    assert "SW(HOS_STEREO_CLEARANCE_EASE, kill, bool," in (ROOT / "gpu/vk/switches.def").read_text(encoding="utf-8")
     assert "bool in_talk() { return dialogue_seen_frame && cur_frame - dialogue_seen_frame <= 60; }" in eyes
     assert "if (panel_on) dialogue_seen_frame = cur_frame;" in eyes
     assert "static const bool held_ready = (near_held_forget(), true);" in eyes and "near_held_forget();" in eyes
@@ -789,7 +905,7 @@ def source_checks():
     assert eyes.count("far_uv") == 3 and far in eyes and eyes.index(far) < eyes.index("(uint64_t)color0->width * color0->height, ui_uv, hud_late)) {")
     # (symmetric stereo-window crop + per-eye HUD viewport mapping)
     assert "StereoHudXform stereo_eyes_hud_xform(" in eyes
-    assert "if (!dump_on() && !hud_xf.active && " in draw and "if (hud_xf.active) cb.dyn_fast.on = false;" in draw
+    assert "if (!dump_on() && !hud_xf.active && " in draw and "if (hud_xf.active || matcap) cb.dyn_fast.on = false;" in draw
     assert "reads_picture_camera(s, p)" in draw
     # (Longshot: every gameplay upscale's picture, the stand-ins', the stub's and the game's own network's, is finished in one
     # place, finish_upscale_picture: the HUD's mark is there, after the picture's own passes)

@@ -691,4 +691,62 @@ static inline int stereo_light_grid_wanted(int on, int right_eye, unsigned long 
     return on && right_eye && grid_addr && grid_size && !written && addr == grid_addr && size == grid_size;
 }
 
+/* A painted reflection looked up by the surface's direction in the view alone (stereo_matcap_progs.h) is the same in both eyes,
+   which look the same way: it stuck to the surface. A real one, far away, is looked up by the ray the eye's own line to the
+   surface makes: with the right eye's line turned by d from the left's at the object, that is the picture's place for a surface
+   turned back by d / 2. So the right eye's view is turned that much about itself for that draw (b: its block, already the right
+   eye's, stereo_block_patch), and everything that goes with it: V' = R V, V^-1' = V^-1 R^T, what is applied to a view-space point
+   (the cascades, the maps) M R^T; and in the vertex stage P' = P R^T, so P' V' = P V and the object is drawn where it was. What
+   the stages work out in the world (lights, true reflections, shadows) stays; VP and the previous frame's are not touched.
+   gain: how much further, for one blended with the surface's own place (stereo_matcap_gain), 1 for the rest.
+   obj: the draw's object block (0x100 bytes: its place at 0xd0, its box around it at 0xa0 and 0xb0). dx: the view's move. The
+   angle turned (radians), 0: nothing changed */
+#define STEREO_OBJECT_BLOCK_BYTES 0x100u
+static inline void stereo_turn_columns(unsigned char *b, unsigned off, int rows, double c, double s) {
+    float m[16];
+    memcpy(m, b + off, (size_t)rows * 16);
+    for (int r = 0; r < rows; r++) {
+        const double x = m[r * 4], z = m[r * 4 + 2];
+        m[r * 4] = (float)(c * x - s * z), m[r * 4 + 2] = (float)(s * x + c * z);
+    }
+    memcpy(b + off, m, (size_t)rows * 16);
+}
+/* w: the reflection's part of the lookup, the rest the surface's own place: it goes w as far with the view, so the view is turned 1 / w
+   as much (four times at most) */
+static inline float stereo_matcap_gain(float w) {
+    if (!(w > 0.0f) || !(w < 1.0f)) return 1.0f;
+    return w < 0.25f ? 4.0f : 1.0f / w;
+}
+static inline float stereo_matcap_turn(unsigned char *b, unsigned n, const unsigned char *obj, float dx, int vertex, float gain) {
+    if (n < 0xe0 || !(fabsf(dx) > 0.0f)) return 0.0f;
+    float v[12], lo[3], hi[3], at[3], p[3];
+    memcpy(v, b, sizeof v);
+    memcpy(lo, obj + 0xa0, 12), memcpy(hi, obj + 0xb0, 12), memcpy(at, obj + 0xd0, 12);
+    for (int i = 0; i < 3; i++) {
+        if (!(hi[i] >= lo[i]) || !(hi[i] - lo[i] < 1000.0f) || !(fabsf(at[i]) < 1e6f)) return 0.0f;   /* (not such a block) */
+        at[i] += 0.5f * (lo[i] + hi[i]);
+    }
+    for (int i = 0; i < 3; i++) p[i] = v[i * 4] * at[0] + v[i * 4 + 1] * at[1] + v[i * 4 + 2] * at[2] + v[i * 4 + 3];
+    const double depth = -(double)p[2];
+    if (!(depth > 0.1)) return 0.0f;   /* (its middle is not before the camera) */
+    double turn = 0.5 * (atan2(-(double)p[0], depth) - atan2(-((double)p[0] - dx), depth));
+    if (!(fabs(turn) > 1e-5) || !(fabs(turn) < 0.35)) return 0.0f;
+    turn *= gain;
+    if (fabs(turn) > 0.35) turn = turn > 0 ? 0.35 : -0.35;
+    const double c = cos(turn), s = sin(turn);
+    float out[12];
+    memcpy(out, v, sizeof out);
+    for (int i = 0; i < 4; i++) {
+        const double x = v[i], z = v[8 + i];
+        out[i] = (float)(c * x - s * z), out[8 + i] = (float)(s * x + c * z);
+    }
+    memcpy(b, out, sizeof out);
+    stereo_turn_columns(b, 0xb0, 3, c, s);
+    if (vertex) stereo_turn_columns(b, 0x70, 4, c, s);
+    for (unsigned o = STEREO_MAPS_AT; o + 0x30 <= STEREO_MAPS_END && o + 0x30 <= n; o += 0x30) stereo_turn_columns(b, o, 3, c, s);
+    if (n >= STEREO_CASCADES_END && stereo_cascades_shape(b))
+        for (unsigned o = STEREO_CASCADES_AT; o < STEREO_CASCADES_END; o += 0x40) stereo_turn_columns(b, o, 4, c, s);
+    return (float)turn;
+}
+
 #endif
