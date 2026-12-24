@@ -151,8 +151,8 @@ the same percentage is a wider physical separation on a big screen.
 The game weaves the picture with `longshot_leia_sr.dll`, built from Leia's MIT-licensed SR SDK and
 [SR-lib](https://github.com/bo3b/SR-lib); Leia's own SR Platform runtime is not included. Without the SR Platform or an
 SR display, the mode shows both eyes side by side instead. The picture is shown at a steady two frames behind the game
-to keep camera motion smooth. masterotaku tested this edition's 4.2 builds on his 4K SR display (Acer SpatialLabs) and found the
-picture sharp and the motion smooth. If camera motion feels worse on yours, start the game with `HOS_LEIA_STEADY=0` set, and please
+to keep camera motion smooth. masterotaku has played this edition's 4.2 and 4.3 builds extensively on his 4K SR display (Acer
+SpatialLabs) and found the picture sharp and the motion smooth. If camera motion feels worse on yours, start the game with `HOS_LEIA_STEADY=0` set, and please
 report it. If you see double edges when you move your head, or the picture trembles when you hold still, try `HOS_LEIA_PREDICT=2`
 or `=3` (1 is the default, 4 the most): how many frames ahead your eyes' place is predicted. I have no results
 from a real SR display yet, so tell me which one looks best.
@@ -183,8 +183,7 @@ share them.
 - **Not tested yet:** AMD and Intel graphics cards. Reports are very welcome.
 
 Tested on an NVIDIA GeForce RTX 3080 with an AMD Ryzen 9 7950X, on Windows, with a passive interlaced 3D monitor; and by
-masterotaku, who tried the 4.2 builds on a 4K Leia SR display and has since played the 4.3 builds in 3D as far as the last
-scene.
+masterotaku on a 4K Leia SR display, who has played the 4.2 and 4.3 builds extensively, as far as the last scene.
 
 ## Reporting a bug
 
