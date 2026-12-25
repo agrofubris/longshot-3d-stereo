@@ -1,6 +1,7 @@
 """(stereo) Game-free unit and source-wiring checks for RX_VK_STEREO_REPLAY_PLAN (gpu/vk/stereo_replay_plan.h)."""
 import argparse
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -100,8 +101,39 @@ int main() {
 """
 
 
+def check_every_draw_noted(draw):
+    """Every way out of draw() past a recorded draw notes it for the right eye's plan. One that returned without it left the
+    draw out of the segment's list, and the right eye never drew it (the mesh fallback's grass on AMD's RX 6700 to 6900)."""
+    start = draw.index("    StatsQuery stats_query(cmd, p, d);")
+    tail = draw[start:draw.index("\n}\n", start)]
+    ways = re.split(r"\n\s*return;", tail)
+    drawn = [w for w in ways if re.search(r"\bst_draws\+\+|\bvkCmdDraw\w+\(", w)]
+    helper = draw[max(draw.rfind("const auto plan_whole_op = [&] {", 0, start), 0):start]
+    if not helper.startswith("const auto plan_whole_op") or "if (plan_capturing || plan_checking)\n            stereo_plan_after_draw(" not in helper:
+        raise SystemExit("FAIL: plan_whole_op does not note the draw")
+    if len(drawn) < 6:
+        raise SystemExit(f"FAIL: {len(drawn)} ways out of draw() found, 6 expected: read this check again")
+    for w in drawn:
+        if "stereo_plan_after_draw(" not in w and "plan_whole_op();" not in w:
+            last = [k for k in w.splitlines() if k.strip()][-1].strip()
+            raise SystemExit(f"FAIL: draw() returns after {last!r} with no stereo_plan_after_draw: the right eye loses the draw")
+
+
+def check_fallback_saved_first(draw):
+    """What a mesh fallback's compute writes is saved for the right eye before fallback_record runs it, and it isn't left out."""
+    save = draw.find("if (eye_writes && p.fallback && d.mesh && !batched) {")
+    run = draw.find("|| batched || fallback_record(cmd, p, d);")
+    if save < 0 or run < 0 or not save < draw.find("stereo_eyes_save(cmd)", save) < run:
+        raise SystemExit("FAIL: a mesh fallback's storage is not saved before fallback_record")
+    rule = draw[draw.index("const char* other = nullptr;"):]
+    if "cp->fallback" in rule[:rule.index("SKIP_HERE();")]:
+        raise SystemExit("FAIL: the right eye leaves out a mesh fallback's draw that writes memory")
+
+
 def check_wiring():
     draw = (ROOT / "gpu/vk/vk_draw.cpp").read_text(encoding="utf-8")
+    check_every_draw_noted(draw)
+    check_fallback_saved_first(draw)
     for needle in (
         '#include "stereo_replay_plan.h"',
         'host->ab_value("RX_VK_STEREO_REPLAY_PLAN"',

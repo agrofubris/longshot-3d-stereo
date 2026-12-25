@@ -76,7 +76,7 @@ separation, Full view on, convergence Auto and the HUD at the screen.
 
 ## Install
 
-1. Download `LongshotStereo-v4.3.1-stereo-98-gb866408e2.zip` from the [latest release](../../releases/latest) and
+1. Download `LongshotStereo-v4.3.1-stereo-99-g4b64068ad.zip` from the [latest release](../../releases/latest) and
    extract it into a new folder you can write to (not Program Files, and not over an older build).
 2. Run `LongshotStereo\Longshot.exe`. It asks for your dump and builds the game: a few minutes.
 3. It then prepares the shaders once (about 39,000 programs and 39,000 pipelines): about 5 minutes on a fast PC. If it
@@ -180,7 +180,10 @@ share them.
   from Stereo 3D: use one or the other. **Coming in a later version:** our 3D on that big screen, each eye with its own
   picture, like a 3D cinema in the headset. It stays a screen in a room: this is a stereo 3D edition, not a VR port.
 - Over 60 fps is experimental (Longshot's own limit): a few cutscenes and bosses can misbehave.
-- **Not tested yet:** AMD and Intel graphics cards. Reports are very welcome.
+- **AMD graphics cards** are little tested, by players only (I have none). Release 99 fixes leaves, grass and ground plants missing
+  from the right eye on Radeon RX 6600 to 6900 cards; that fix was checked on an NVIDIA card made to draw the way those do.
+- Cards without mesh shaders (GeForce GTX 10, Radeon RX 5000) are untested too. By the code they had the same fault, and the same fix.
+- **Not tested yet:** Intel graphics cards. Reports are very welcome.
 
 Tested on an NVIDIA GeForce RTX 3080 with an AMD Ryzen 9 7950X, on Windows, with a passive interlaced 3D monitor; and by
 masterotaku on a 4K Leia SR display, who has played the 4.2 and 4.3 builds extensively, as far as the last scene.
@@ -203,11 +206,11 @@ Nothing is sent on its own: this edition sends no crash reports or statistics to
 
 ## Building from source
 
-The release's source is this repository at the tag [`v4.3.1-stereo-98`](../../tree/v4.3.1-stereo-98), also in the release
-as `longshot-stereo-b866408e2.tar.gz`. With official Longshot 4.3.1's `Longshot.exe`, or the one in the release:
+The release's source is this repository at the tag [`v4.3.1-stereo-99`](../../tree/v4.3.1-stereo-99), also in the release
+as `longshot-stereo-4b64068ad.tar.gz`. With official Longshot 4.3.1's `Longshot.exe`, or the one in the release:
 
 ```
-Longshot.exe from-source --archive "C:\path\to\longshot-stereo-b866408e2.tar.gz" --out "C:\Games\LongshotStereo" --name v4.3.1-stereo-98-gb866408e2
+Longshot.exe from-source --archive "C:\path\to\longshot-stereo-4b64068ad.tar.gz" --out "C:\Games\LongshotStereo" --name v4.3.1-stereo-99-g4b64068ad
 ```
 
 For development, Longshot's own [developer setup](docs/dev/setup.md) applies; the Leia SR module is built by

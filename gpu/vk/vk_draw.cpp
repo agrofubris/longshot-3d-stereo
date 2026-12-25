@@ -19211,8 +19211,6 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             if (st.info.stores_global_memory && !stereo_eyes_allow_global_draws()) other = "it stores to global memory";
             else if (written(st.info.image_buffer_descriptors) || written(st.info.image_descriptors)) other = "it writes images";
         }
-        // (a mesh fallback runs its task and mesh stages as compute in fallback_record, before the save below)
-        if (!other && cp->fallback && d.mesh) other = "a mesh fallback's compute writes before its storage is saved";
         // (stores through the page table, RX_VK_FOLLOW_STORES' or the narrow ones: nothing puts them back)
         if (!other)
             for (const Stage& st : cp->stages)
@@ -20151,6 +20149,16 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         if (took == kTaken && fallback_role == FallbackRole::Colour) fallback_list_hold(d.indirect, false);
         return;
     }
+    // (stereo: a mesh fallback's task and mesh stages run as compute in fallback_record, before the pass: what they write is
+    // saved before them, not at the binding below. AMD's RX 6700 to 6900 on Windows draw the grass and leaves this way: they
+    // were left out, and the right eye had none)
+    if (eye_writes && p.fallback && d.mesh && !batched) {
+        stereo_eyes_save_op(p.key, false, reads_picture_camera(s, p));
+        if (stereo_eyes_save(cmd) < 0) {
+            stereo_eyes_skipped("a mesh fallback's storage could not be saved", p.key);
+            SKIP_HERE();
+        }
+    }
     const bool joined = !batched && p.fallback && d.mesh && mesh_bp_open() && mesh_batch_join(cmd, p, at, writes_memory(p));
     const bool recorded = !(p.fallback && d.mesh) || batched || fallback_record(cmd, p, d);
     mesh_batch_slot = nullptr;
@@ -20346,6 +20354,12 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
                      d.indirect ? " indirect" : "", d.count);
         }
     }
+    // (stereo: a draw the plan can't replay by itself, a mesh fallback's or one of quads: noted as an op the right eye runs whole)
+    const auto plan_whole_op = [&] {
+        if (plan_capturing || plan_checking)
+            stereo_plan_after_draw(cmd, s, p, at, pl, d, same_desc, ubo_delta, dirty_ubo_writes, writes, samples, depth_fb,
+                                   prev_depth_fb, hud_candidate || menu_copy, PlanDrawPod{});
+    };
     StatsQuery stats_query(cmd, p, d);   // (EvilOOT, RX_VK_DRAW_STATS)
     OccGuard occ(cmd, d);   // (longshot: after stats_query, so it ends first, inside the pass; begun by occ.issue())
     if (stats_frame_now() && stats_prog_wanted(p.key)) {   // (and the wanted programs' buffers: a mesh draw's stages, fragment)
@@ -20380,6 +20394,8 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             st_mesh++, mesh_tally.drawn[1]++;
             st_draws++, ps.draws++, census_draw(s, p.key), provoking_note(s, p, d, game_topo);
             if (perf_lines::lines() || perf_timeline_on()) [[unlikely]] perf_drawn(cmd, p, d, topo, ps.draws);
+            // (stereo: returned without it, the draw was in no list of the segment's: no grass or leaves in the right eye)
+            plan_whole_op();
             return;
         }
         {   // (amd-fix, diagnosis) RX_VK_LOG_MESH_PROGS=1: each mesh program's first draw and every 600th, with what its
@@ -20697,6 +20713,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             census_fan_draw(*pe, pl, topo, d.prim);   // (FanKey's census, MoltenVK: quads are a triangle list)
             if (perf_lines::lines() || perf_timeline_on()) [[unlikely]] perf_drawn(cmd, p, d, topo, ps.draws);
             quad_drawn(p, true);
+            plan_whole_op();
             return;
         }
         if (d.count < 4) SKIP_HERE();
@@ -20729,6 +20746,7 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
         census_fan_draw(*pe, pl, topo, d.prim);   // (FanKey's census, MoltenVK: quads are a triangle list)
         if (perf_lines::lines() || perf_timeline_on()) [[unlikely]] perf_drawn(cmd, p, d, topo, ps.draws);
         quad_drawn(p, false);
+        plan_whole_op();
         return;
     }
     PlanDrawPod plain_pod{};

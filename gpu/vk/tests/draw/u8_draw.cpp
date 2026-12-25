@@ -206,6 +206,7 @@ static struct { int indirect = 0; } quad_tally;
 template <class D> static void quad_lost(const D&, const char*) {}
 static bool quad_rotated() { return false; }
 static void quad_drawn(const Program&, bool) {}
+static void plan_whole_op() {}   // (stereo: the right eye's plan, no part of these)
 struct PipeEntry {};
 template <class... A> static void census_draw(A&&...) {}
 template <class... A> static void census_fan_draw(A&&...) {}

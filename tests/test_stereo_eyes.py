@@ -110,7 +110,12 @@ def source_checks():
     # (a draw whose storage could not be saved is left out, not drawn unprotected)
     assert body.index('stereo_eyes_skipped("its storage could not be saved", p.key);', save) < body.index(
         "if (saved > 0) begin_pass(cmd, at);", save)
-    assert "other = \"a mesh fallback's compute writes before its storage is saved\"" in body
+    # (a mesh fallback's compute runs in fallback_record, before that place: its storage is saved before it, or the draw left out)
+    first = body.index("if (eye_writes && p.fallback && d.mesh && !batched) {")
+    lost = body.index('stereo_eyes_skipped("a mesh fallback\'s storage could not be saved", p.key);', first)
+    run = body.index("|| batched || fallback_record(cmd, p, d);")
+    assert body.index("build_descriptors(s, p);") < first < body.index("if (stereo_eyes_save(cmd) < 0) {", first) < lost
+    assert lost < body.index("SKIP_HERE();", lost) < run and body.count("fallback_record(cmd, p, d)") == 1
     assert "if (stereo_eye_right) {   // (stereo: a history is the left eye's alone)" in body   # (a mod's history blend stays the left eye's)
     # (the storage the right eye's ops wrote is put back once, at its segment's end, after its replay: not at each draw, so a
     # later right-eye op in the segment reads what the earlier ones wrote, and a range is saved once per segment)

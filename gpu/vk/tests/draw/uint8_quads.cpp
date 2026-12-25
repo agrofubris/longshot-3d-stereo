@@ -46,6 +46,7 @@ struct PipeEntry {};
 using VkPipeline = int;
 static bool quad_rotated() { return false; }
 static void quad_drawn(const Program&, bool) {}
+static void plan_whole_op() {}   // (stereo: the right eye's plan, no part of these)
 template <class... A> static bool drawid_indirect(A&&...) { return false; }
 template <class... A> static void census_draw(A&&...) {}
 template <class... A> static void census_fan_draw(A&&...) {}
