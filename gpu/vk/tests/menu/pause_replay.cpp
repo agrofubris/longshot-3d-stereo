@@ -139,14 +139,17 @@ Attachment texture_attachment(Texture* tex, int, const void*) {
     return {view, format, VK_NULL_HANDLE};
 }
 namespace headset {
-struct Source { int image; uint32_t w, h, layers; const int* crop; };
-bool enabled;
+struct Source { int image; uint32_t w, h, layers; const int* crop; bool pair; };
+bool enabled, paired;   // (paired: Stereo 3D at VR Headset, its picture both eyes')
 bool on() { return enabled; }
 void present(VkCommandBuffer c, const Source& src, uint64_t read) {
     CHECK((c == cmd && src.image == 1 && src.w == sw && src.h == sh && src.layers == 1 && src.crop && read == value));
+    CHECK(src.pair == paired);
     commands += "headset ";
 }
 }
+int packed, stereo_mode;   // (present's own: the picture stereo_eyes_pack made, none in the title's first frames)
+int stereo_eyes_mode() { return stereo_mode; }
 bool framegen_overlay;
 void reflex_game_submitted() {}
 void framegen_queue(uint64_t read, uint64_t display) {
@@ -314,6 +317,14 @@ TEST_CASE("clean captures restore the published surface before output grading") 
         const auto expected = (due ? "readback " : "") + body + "headset grade";
         CHECK(commands == expected);
     }
+    for (const int mode : {0, 4, 9})   // (Stereo 3D: a pair for the headset only as that mode's, and only once one is packed)
+        for (const int made : {0, 1}) {
+            stereo_mode = mode, packed = made, headset::paired = mode == 9 && made;
+            commands.clear();
+            insert(true);
+            present();
+        }
+    stereo_mode = packed = 0, headset::paired = false;
     headset::enabled = false;
     commands.clear();
     target.usage = VK_IMAGE_USAGE_SAMPLED_BIT;

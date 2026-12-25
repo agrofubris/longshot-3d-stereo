@@ -279,10 +279,13 @@ const FROZEN: &[(&str, &str)] = &[
     ("stereo", "&opts.stereo"), // ((stereo port) stereo 3D's rows, system/graphics; as the 4.1 port's ini keys)
     ("stereo_conv", "&opts.stereo_conv"),
     ("stereo_conv_trim", "&opts.stereo_conv_trim"), // (the Auto convergence trim, with the stereo hotkeys)
+    ("stereo_wide_shots", "&opts.stereo_wide_shots"), // (the Wide cutscene shots row, oneup03's report, 2026-12-25)
     ("stereo_full_view", "&opts.stereo_full_view"), // (the Full view row, masterotaku's wish, 2026-12-16)
     ("stereo_hud", "&opts.stereo_hud"),
     ("stereo_strength", "&opts.stereo_strength"),
     ("stereo_text_float", "&opts.stereo_text_float"), // (the Dialogue box float row, masterotaku's wish, 2026-12-13)
+    ("stereo_headset_size", "&opts.stereo_headset_size"), // (Stereo 3D in the VR Headset, 2026-12-25)
+    ("stereo_headset_distance", "&opts.stereo_headset_distance"),
     ("stereo_key_conv_nearer", "game:STEREO_KEYS"), // ((stereo port) the stereo 3D hotkeys, system/stereo-keys)
     ("stereo_key_conv_farther", "game:STEREO_KEYS"),
     ("stereo_key_sep_less", "game:STEREO_KEYS"),

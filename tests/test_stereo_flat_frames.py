@@ -40,6 +40,7 @@ HARNESS = r'''
 #include <cstdint>
 #include <cstdio>
 #include "stereo_pack.h"
+#include "headset_rules.h"
 using namespace mkwvk;
 constexpr int32_t W = 1920, H = 1080;
 struct Texture { uint32_t id, width, height; } picture{2, W, H};
@@ -48,7 +49,9 @@ uint32_t hud_picture_id = 0;
 bool hud_late = false, stereo_eye_right = false, last_flat = true, hud_windowed = false;
 uint64_t st_cameras = 0;
 struct { bool frame_on = false; } movie_st;
-int window = 96, pair = 96;
+int window = 96, pair = 96, mode = 4;
+float limit = 0.0129f;
+float headset_limit() { return limit; }   // (the VR Headset's, mode 9: vk_stereo_eyes.cpp)
 float sub_hud_pct = 0.0f;
 float hud_percent() { return 0.0f; }
 bool stereo_eyes_shifting() { return true; }
@@ -92,10 +95,29 @@ void frame(const char* what, int before, int after, bool sidecar, bool upscale, 
     FRAME_END
     hud_picture = nullptr;
 }
+// A 3D movie on the headset's screen: how far apart its farthest (kMovieFar of the width in the file) then stands, of the width
+double movie_far(bool movie, bool mono_pair) {
+    const int32_t sx = 0, sy = 0;
+    PACKING
+    if (l_src1.x - l_src0.x != r_src1.x - r_src0.x || l_src0.x < 0 || r_src1.x > W || l_src0.y != r_src0.y || l_src1.y != r_src1.y)
+        failures++, std::printf("FAIL a movie's two windows differ\n");
+    const double x = 900, far_off = headset_rules::kMovieFar * W, w = l_src1.x - l_src0.x;
+    return (x + far_off - r_src0.x) / w - (x - l_src0.x) / w;
+}
 int main() {
+    window = pair = 0, st_cameras = 0;
+    for (const int m : {2, 4, 7, 8, 9})
+        for (const float l : {0.0129f, 0.0105f, 0.008f, 0.004f, 0.002f}) {
+            mode = m, limit = l;
+            const double far_off = movie_far(true, false), want = m == 9 && l < headset_rules::kMovieFar ? l : headset_rules::kMovieFar;
+            if (std::fabs(far_off - want) > 0.0006) failures++, std::printf("FAIL mode %d, limit %.4f: a movie's farthest %.4f, not %.4f\n", m, l, far_off, want);
+            if (std::fabs(movie_far(false, true) - headset_rules::kMovieFar) > 1e-6) failures++, std::printf("FAIL mode %d: a flat picture cropped\n", m);
+        }
+    limit = 0.0129f;   // (the headset's screen as it comes: nothing cropped, as on a monitor)
+    for (const int m : {4, 9})
     for (int w : {0, 38, 96, 230})
         for (int p : {w, w / 2, 0}) {   // (the pair's own move: less than the window in a cut's ramp)
-            window = w, pair = p, last_flat = true, hud_windowed = false;
+            mode = m, window = w, pair = p, last_flat = true, hud_windowed = false;
             frame("the title before any play", 0, 0, false, false, true);
             for (int i = 0; i < 3; i++) frame("play", 40, 0, false, true, true);
             for (int i = 0; i < 3; i++) frame("the pause menu, its model first", 2, 0, false, false, true);

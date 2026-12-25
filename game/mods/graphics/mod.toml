@@ -1464,10 +1464,10 @@ place = { tab = "ray_tracing_settings", order = 40 }
 [[settings]]
 id = "stereo"
 type = "choice"
-options = ["Off", "Side by side", "Side by side (full)", "Cross-view", "Interlaced", "Interlaced (reversed)", "Top and bottom", "Leia SR (eye tracking)"]
+options = ["Off", "Side by side", "Side by side (full)", "Cross-view", "Interlaced", "Interlaced (reversed)", "Top and bottom", "Leia SR (eye tracking)", "HDMI frame packing", "VR Headset"]
 default = 0
 label = "Stereo 3D"
-help = "Draws a picture for each eye and packs both into the window, for a 3D display or glasses. The Upscaler is the game's own meanwhile (or Off, if you choose it) and frame generation is off. Applies after a restart."
+help = "Draws a picture for each eye and packs both into the window, for a 3D display or glasses. HDMI frame packing needs the display set to 1920x2205 at 24 Hz or 1280x1470 at 60 Hz. VR Headset shows the 3D on a screen in an OpenXR headset. The Upscaler is the game's own meanwhile (or Off, if you choose it) and frame generation is off. Applies after a restart."
 store = "options"
 restart = true
 presetExempt = true
@@ -1540,6 +1540,24 @@ hideWhen = "stereo == 0 || stereo_conv != 0"
 abi = ["renderer"]
 place = { tab = "graphics", section = "stereo", after = "stereo_conv" }
 
+# (stereo) How far a cutscene's wide shots, past 10 m, take Auto's distance, and with it the eyes' distance apart (oneup03,
+# 2026-12-25: "in some cutscenes with wide shots, the auto convergence over cranks the 3D effect"). 100: as releases up to 99
+[[settings]]
+id = "stereo_wide_shots"
+type = "slider"
+min = 0
+max = 100
+step = 10
+default = 50
+unit = "%"
+label = "Wide cutscene shots"
+help = "With Convergence at Auto: how strong the 3D is in a cutscene's wide shots. Lower is gentler, so a far view does not look like a small model. 100 %: at full strength. Closer shots and play do not change."
+store = "options"
+presetExempt = true
+hideWhen = "stereo == 0 || stereo_conv != 0"
+abi = ["renderer"]
+place = { tab = "graphics", section = "stereo", after = "stereo_conv_trim" }
+
 [[settings]]
 id = "stereo_hud"
 type = "slider"
@@ -1556,7 +1574,7 @@ store = "options"
 presetExempt = true
 hideWhen = "stereo == 0"
 abi = ["renderer"]
-place = { tab = "graphics", section = "stereo", after = "stereo_conv_trim" }
+place = { tab = "graphics", section = "stereo", after = "stereo_wide_shots" }
 
 # (stereo) How far the dialogue box, the title cards and the bottom band may float in front of the HUD's depth to clear
 # the scene (masterotaku, 2026-12-13: the dialogue boxes came out too near). 45, the most: no limit (the float's own -4.5 %)
@@ -1577,3 +1595,38 @@ presetExempt = true
 hideWhen = "stereo == 0"
 abi = ["renderer"]
 place = { tab = "graphics", section = "stereo", after = "stereo_hud" }
+
+# (stereo) The screen the 3D is shown on in the VR Headset (gpu/vk/headset_rules.h screen_width, screen_metres): live. The flat
+# screen of the VR Headset row without Stereo 3D keeps its own 70 degrees at 3.5 m
+[[settings]]
+id = "stereo_headset_size"
+type = "slider"
+min = 40
+max = 110
+step = 5
+default = 70
+unit = "°"
+label = "Headset screen size"
+help = "With Stereo 3D at VR Headset: how wide the screen looks, in degrees. The 3D stays as deep as is comfortable at every size: Eye separation is held to the distance between your eyes."
+store = "options"
+presetExempt = true
+hideWhen = "stereo != 9"
+abi = ["renderer"]
+place = { tab = "graphics", section = "stereo", after = "stereo_text_float" }
+
+[[settings]]
+id = "stereo_headset_distance"
+type = "slider"
+min = 15
+max = 60
+step = 5
+default = 35
+unit = "m"
+displayScale = 0.1
+label = "Headset screen distance"
+help = "With Stereo 3D at VR Headset: how far away the screen stands. What is far away in the game always looks far away."
+store = "options"
+presetExempt = true
+hideWhen = "stereo != 9"
+abi = ["renderer"]
+place = { tab = "graphics", section = "stereo", after = "stereo_headset_size" }

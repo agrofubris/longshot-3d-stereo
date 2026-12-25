@@ -8758,6 +8758,7 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
         if (packed) {
             src = packed, sw = packed_w, sh = packed_h;
             packed_crop[0] = packed_crop[1] = 0, packed_crop[2] = (int)packed_w, packed_crop[3] = (int)packed_h;
+            if (stereo_eyes_mode() == 9) packed_crop[2] /= 2;   // (the headset's pair: the window shows the left eye's)
             crop = packed_crop;
         }
         // (the Insert menu's HDR set to Native: the game, told its display is HDR10, presents PQ codes in RGB10A2 (vk
@@ -8927,7 +8928,7 @@ void do_present(const nvn_tex* t, const int crop[4], uint64_t native_generation 
             }
         }
         // The headset takes the live game image too, after the clean copies and before window effects.
-        if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, crop}, value);
+        if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, crop, packed && stereo_eyes_mode() == 9}, value);
         memory_end_submission(r.cmd, r.part);
         full_barrier(r.cmd);
         submit_recording(r);   // (nothing is stopped at a present: drain)
@@ -10317,7 +10318,8 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
     image_barrier(f.cmd, dst, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     // (stereo, Leia SR: the woven picture is the window's size and woven for the panel's pixels under it: shown whole, the game's
     // aspect not applied again (each view of its pair already keeps it, vk_leia_picture.cpp))
-    const PresentAspect aspect{src && !leia::fills_window(src) && host && host->aspect_ratio ? host->aspect_ratio() : 0.0f};
+    // (and HDMI frame packing's picture: two eyes and the gap, of a shape of its own; the window's size when that is the signal's)
+    const PresentAspect aspect{src && !leia::fills_window(src) && stereo_eyes_mode() != 8 && host && host->aspect_ratio ? host->aspect_ratio() : 0.0f};
     const PresentRect rect = present_rect(sw, sh, crop, dev.swap_extent.width, dev.swap_extent.height, aspect);
     // (longshot: where the game's picture is in the image, for DLSS Frame Generation through Streamline, vk_dlssg.cpp)
     if (src) dlssg_backbuffer(rect.x, rect.y, rect.w, rect.h, dev.swap_extent.width, dev.swap_extent.height);
@@ -10431,10 +10433,13 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
         // (with nothing under them, the start-up screen: in full side by side each eye's place as it is, never squeezed
         // (the window's shape is the pair's, not an eye's); in the half modes the game's shape, as its picture will be. The host
         // is asked only then: the fit above asked it once for the picture, and Longshot asks it once a present, none at start-up)
-        const bool split = mode == 1 || mode == 2 || mode == 3 || mode == 6;   // (stereo_overlay_targets' modes)
-        const double game_aspect = split && !src && mode != 2 && host && host->aspect_ratio ? host->aspect_ratio() : 0.0;
-        const double eye_aspect = src && content.h ? (mode == 2 ? content.w / 2.0 : (double)content.w) / content.h
-                                  : mode == 2       ? 0.0
+        const bool split = mode == 1 || mode == 2 || mode == 3 || mode == 6 || mode == 8;   // (stereo_overlay_targets' modes)
+        const bool whole = mode == 2 || mode == 8;   // (each eye at its own shape: the place it has, not half of a picture's)
+        const double game_aspect = split && !src && !whole && host && host->aspect_ratio ? host->aspect_ratio() : 0.0;
+        const double eye_aspect = src && content.h ? (mode == 2   ? content.w / 2.0
+                                                      : mode == 8 ? content.w * 49.0 / 24.0
+                                                                  : (double)content.w) / content.h
+                                  : whole           ? 0.0
                                   : game_aspect > 0 ? game_aspect
                                                     : (double)dev.swap_extent.width / std::max(1u, dev.swap_extent.height);
         const OverlayTargets eyes = src ? stereo_overlay_targets(mode, (int32_t)rect.x, (int32_t)rect.y, rect.w, rect.h,

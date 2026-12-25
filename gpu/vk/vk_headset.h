@@ -31,7 +31,10 @@ struct Source {
     VkImage image;
     uint32_t w, h, layers;
     const int* crop;
+    bool pair = false;   // (stereo: both eyes' whole pictures side by side, the left eye's on the left: crop not read)
 };
+/// The distance between the player's eyes, metres, as the runtime told it; 0 until then
+float eyes_apart();
 /// Copied for the headset, recorded into the frame's own recording, which signals the replay's timeline at value
 void present(VkCommandBuffer cmd, const Source& src, uint64_t value);
 

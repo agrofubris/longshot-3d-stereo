@@ -1,7 +1,7 @@
 # Longshot 3D Stereo
 
 Play **The Legend of Zelda: Ocarina of Time for Nintendo Switch 2** natively on your PC, in **real stereoscopic 3D**:
-on a passive 3D monitor, a 3D TV or projector, XR glasses, or a glasses-free Leia SR display.
+on a passive 3D monitor, a 3D TV or projector, XR glasses, a VR headset, or a glasses-free Leia SR display.
 
 This is the 3D edition of [Longshot](https://git.magicbean.dev/MagicBeanDev/Longshot) 4.3.1, the native PC port by the
 Longshot team. **Every frame is drawn twice, once from each eye's own camera**, so the depth comes from the game's real
@@ -32,8 +32,9 @@ parallel free-viewing method. More [below](#screenshots).*
 Everything from Longshot 4.3.1 is here: the builder that makes the game from your copy, keyboard, mouse and controllers,
 high resolutions and frame rates, saves and settings. On top of it:
 
-- **Native stereoscopic 3D**, seven ways: interlaced and interlaced reversed (passive monitors), side by side, **full side
-  by side** (XR glasses, 32:9 windows), top and bottom, cross-view, and **Leia SR** eye-tracked displays.
+- **Native stereoscopic 3D**, nine ways: interlaced and interlaced reversed (passive monitors), side by side, **full side
+  by side** (XR glasses, 32:9 windows), top and bottom, cross-view, **Leia SR** eye-tracked displays, **HDMI frame packing**
+  (3D projectors and TVs) and a **3D screen in a VR headset**.
 - **A second eye that is really there.** The right eye is the left eye's frame drawn again from its own camera, pass for
   pass: the fog, the smoke of broken pots and crates, the Deku Tree's light shafts, heat haze, the
   haze when Link holds up a big chest's treasure, the grass and foliage the game culls on the GPU. Nothing is copied
@@ -76,7 +77,7 @@ separation, Full view on, convergence Auto and the HUD at the screen.
 
 ## Install
 
-1. Download `LongshotStereo-v4.3.1-stereo-99-g4b64068ad.zip` from the [latest release](../../releases/latest) and
+1. Download `LongshotStereo-v4.3.1-stereo-100-g272a82089.zip` from the [latest release](../../releases/latest) and
    extract it into a new folder you can write to (not Program Files, and not over an older build).
 2. Run `LongshotStereo\Longshot.exe`. It asks for your dump and builds the game: a few minutes.
 3. It then prepares the shaders once (about 39,000 programs and 39,000 pipelines): about 5 minutes on a fast PC. If it
@@ -98,6 +99,8 @@ and copy `profile\saves` over. Saves from the 4.1 and 4.2 test builds work.
 | 3D TV or projector | **Side by side** or **Top and bottom** (half-size eyes, as 3D TVs expect); set the TV's 3D mode to match |
 | XR glasses, 32:9 windows, VR viewers | **Side by side (full)**: each eye at full width |
 | Leia SR display (Acer SpatialLabs, Samsung Odyssey 3D, Lenovo ThinkPad 3D…) | **Leia SR (eye tracking)**: see [Leia SR displays](#leia-sr-displays) |
+| 3D projector or TV, both eyes at full size | **HDMI frame packing**: see [HDMI frame packing](#hdmi-frame-packing) |
+| VR headset (OpenXR: Quest over Link, SteamVR headsets…) | **VR Headset**: see [VR headsets](#vr-headsets) |
 | No 3D display | **Cross-view** for cross-eyed free viewing |
 
 The mode is in the launcher's **Stereo 3D** tab, and in the game at **Graphics > Stereo 3D** (it applies after a
@@ -111,6 +114,7 @@ restart; the menu offers **Restart Now**).
 | **Full view** | Shows as much of the world as 2D, at the same size. Off: a slightly larger picture, its edges cut more as the separation grows | On |
 | **Convergence** | The distance that sits at the screen. **Auto** follows Link, slowly and only when he moves away from the screen's depth; in a cutscene, what is at the centre. Or fixed, 0.5 to 50 m | Auto |
 | **Auto convergence trim** | With Auto: its distance nearer or farther, 50 to 200 % | 100 % |
+| **Wide cutscene shots** | With Auto: how strong the 3D is in a cutscene's wide, far shots, 0 to 100 %. Lower is gentler, so a far view looks less like a small model. Closer shots and play don't change | 50 % |
 | **HUD depth** | Where the hearts, buttons, minimap and text sit, from 5 % in front of the screen to 5 % behind | At the screen |
 | **Dialogue box float** | How far the dialogue box and the text at the bottom may come out of the screen, 0 to 4.5 % | No limit |
 
@@ -139,6 +143,29 @@ the same percentage is a wider physical separation on a big screen.
   from the camera's own jumps, and each shot's depth is chosen anew instead of being carried over.
 - **Anti-aliasing.** DLSS, FSR, XeSS and frame generation are off in 3D: one temporal history can't serve two eyes. Each
   eye keeps the game's own anti-aliasing.
+
+## HDMI frame packing
+
+*New in release 100, not tested on a real projector or TV yet: reports very welcome.*
+
+1. Give the display a custom resolution, in the NVIDIA panel or with CRU: **1920 x 2205 at 24 Hz** (1080p an eye), or
+   **1280 x 1470 at 60 Hz** (720p an eye, smoother to play). Switch Windows to it.
+2. Stereo 3D: **HDMI frame packing**, then restart. Borderless full screen.
+3. The game can't send HDMI's 3D signal itself. Some displays go into 3D on their own at that size; on others, turn 3D on in
+   their menu.
+
+## VR headsets
+
+*New in release 100, tested with a simulated headset only: reports from real ones very welcome.*
+
+1. Start your headset's OpenXR runtime first (Meta Quest Link, SteamVR…).
+2. Stereo 3D: **VR Headset**, then restart. The game appears on a big 3D screen in front of you, each eye with its own picture.
+3. **Headset screen size** (40 to 110°, 70° by default) and **Headset screen distance** (1.5 to 6 m, 3.5 m by default) are on the
+   Stereo 3D page. Change them in the launcher or in the PC's window: the settings menu isn't visible inside the headset.
+
+The depth is held to the distance between your eyes, so they never have to turn outwards, at any screen size. It's a 3D screen
+in a room, like a cinema: this is a stereo 3D edition, not a VR port. With Stereo 3D Off, Longshot's own **VR Headset** switch
+shows the game flat on that screen, as before.
 
 ## Leia SR displays
 
@@ -176,14 +203,11 @@ share them.
 - When something near stands far out of the screen, a few distant things beside it can be missing from the right eye.
   Bringing the convergence nearer (F5) helps.
 - The mods' screen effects and ReShade reach the left eye only: leave them off in 3D. The Sharpness setting reaches both.
-- Longshot's **VR Headset** shows the ordinary 2D game on a flat virtual screen in the headset. It's a separate mode
-  from Stereo 3D: use one or the other. **Coming in a later version:** our 3D on that big screen, each eye with its own
-  picture, like a 3D cinema in the headset. It stays a screen in a room: this is a stereo 3D edition, not a VR port.
 - Over 60 fps is experimental (Longshot's own limit): a few cutscenes and bosses can misbehave.
 - **AMD graphics cards** are little tested, by players only (I have none). Release 99 fixes leaves, grass and ground plants missing
   from the right eye on Radeon RX 6600 to 6900 cards; that fix was checked on an NVIDIA card made to draw the way those do.
 - Cards without mesh shaders (GeForce GTX 10, Radeon RX 5000) are untested too. By the code they had the same fault, and the same fix.
-- **Not tested yet:** Intel graphics cards. Reports are very welcome.
+- **Not tested yet:** Intel graphics cards, a real VR headset, and HDMI frame packing on a real projector or TV. Reports are very welcome.
 
 Tested on an NVIDIA GeForce RTX 3080 with an AMD Ryzen 9 7950X, on Windows, with a passive interlaced 3D monitor; and by
 masterotaku on a 4K Leia SR display, who has played the 4.2 and 4.3 builds extensively, as far as the last scene.
@@ -206,11 +230,11 @@ Nothing is sent on its own: this edition sends no crash reports or statistics to
 
 ## Building from source
 
-The release's source is this repository at the tag [`v4.3.1-stereo-99`](../../tree/v4.3.1-stereo-99), also in the release
-as `longshot-stereo-4b64068ad.tar.gz`. With official Longshot 4.3.1's `Longshot.exe`, or the one in the release:
+The release's source is this repository at the tag [`v4.3.1-stereo-100`](../../tree/v4.3.1-stereo-100), also in the release
+as `longshot-stereo-272a82089.tar.gz`. With official Longshot 4.3.1's `Longshot.exe`, or the one in the release:
 
 ```
-Longshot.exe from-source --archive "C:\path\to\longshot-stereo-4b64068ad.tar.gz" --out "C:\Games\LongshotStereo" --name v4.3.1-stereo-99-g4b64068ad
+Longshot.exe from-source --archive "C:\path\to\longshot-stereo-272a82089.tar.gz" --out "C:\Games\LongshotStereo" --name v4.3.1-stereo-100-g272a82089
 ```
 
 For development, Longshot's own [developer setup](docs/dev/setup.md) applies; the Leia SR module is built by

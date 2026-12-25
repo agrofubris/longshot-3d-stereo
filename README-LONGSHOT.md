@@ -59,12 +59,16 @@ Turn it on in the in-game menu: **Graphics → Stereo 3D**, then restart the gam
 | Interlaced (reversed) | The same, for monitors whose rows run the other way round |
 | Top and bottom | 3D TVs that take each eye in half the height |
 | Leia SR (eye tracking) | Glasses-free, eye-tracked Leia SR displays (Acer SpatialLabs, Samsung Odyssey 3D, Lenovo ThinkPad 3D and others) |
+| HDMI frame packing | 3D projectors and TVs, as a 3D Blu-ray: both eyes at full size, one above the other. Set the display to 1920x2205 at 24 Hz or 1280x1470 at 60 Hz with a custom resolution first; some switch to 3D by themselves, others from their 3D menu |
+| VR Headset | A 3D screen in an OpenXR headset (a Quest over Link or SteamVR, an Index and others); its size and distance are two more rows |
 
 The rows beside it:
 - **Eye separation:** how deep the picture is.
 - **Convergence:** the distance that sits at the screen. **Auto** follows Link, slowly and only when he moves away from
   the screen's depth; in a cutscene it follows what is at the screen's centre.
 - **Auto convergence trim** (with Convergence at Auto): Auto's distance, nearer or farther, 50 to 200 %.
+- **Wide cutscene shots** (with Convergence at Auto): how strong the 3D is in a cutscene's wide shots, 0 to 100 %. Lower is
+  gentler, so a far view does not look like a small model. Closer shots and play do not change.
 - **HUD depth:** where the hearts, buttons, minimap and text sit, from 5 % of the width in front of the screen to 5 %
   behind.
 

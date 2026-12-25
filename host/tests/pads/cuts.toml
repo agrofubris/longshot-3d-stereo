@@ -283,7 +283,15 @@ replace = [["const float dt = have ? (float)((p.time_ns - last_ns) / 1e9) : 0;",
 
 [[headset_pad_glue.mutant]]
 name = "the headset row off not tested"
-replace = [["static int headset_on(void) { return HOS_SETTING_START(headset, 0) != 0; }", "static int headset_on(void) { return 1; }"]]
+replace = [["static int headset_on(void) { return HOS_SETTING_START(headset, 0) != 0 || HOS_SETTING_START(stereo, 0) == 9; }", "static int headset_on(void) { return 1; }"]]
+
+[[headset_pad_glue.mutant]]
+name = "Stereo 3D at VR Headset leaves the controllers out"
+replace = [["HOS_SETTING_START(headset, 0) != 0 || HOS_SETTING_START(stereo, 0) == 9", "HOS_SETTING_START(headset, 0) != 0"]]
+
+[[headset_pad_glue.mutant]]
+name = "any 3D mode asks the headset"
+replace = [["HOS_SETTING_START(stereo, 0) == 9", "HOS_SETTING_START(stereo, 0) != 0"]]
 
 [[headset_pad_glue.mutant]]
 name = "a vibration never asked again"

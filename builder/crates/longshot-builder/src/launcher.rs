@@ -53,8 +53,11 @@ const TABS: [TabSpec; 4] = [
             ("graphics", "stereo_strength"),
             ("graphics", "stereo_full_view"),
             ("graphics", "stereo_conv"),
+            ("graphics", "stereo_wide_shots"),
             ("graphics", "stereo_hud"),
             ("graphics", "stereo_text_float"),
+            ("graphics", "stereo_headset_size"),
+            ("graphics", "stereo_headset_distance"),
         ],
     ),
     (

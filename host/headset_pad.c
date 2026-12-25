@@ -16,7 +16,7 @@ int hos_headset_read(MkwVkHeadsetPad *out);           /* host/rx_backend.c */
 void hos_headset_vibrate(float left, float right);   /* host/rx_backend.c */
 void hos_stick_range(int percent, int32_t v[4]);      /* host/nn_hid.c */
 
-static int headset_on(void) { return HOS_SETTING_START(headset, 0) != 0; }
+static int headset_on(void) { return HOS_SETTING_START(headset, 0) != 0 || HOS_SETTING_START(stereo, 0) == 9; }   /* (9: Stereo 3D at VR Headset) */
 
 static int r2_seen = -1;   /* (the right trigger's pull at the controllers' last read as a pad, -1 none: the Hookshot's) */
 static unsigned hands_seen;   /* (their hands there at that read, bit 0 left, 1 right: what could hold ZR) */

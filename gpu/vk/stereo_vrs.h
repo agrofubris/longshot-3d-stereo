@@ -31,10 +31,14 @@ inline void stereo_vrs_size(int rate, uint32_t* width, uint32_t* height) {
 /// And only while the main view has at least the packed picture's columns (2x1) or rows (1x2) to spare: the packing keeps
 /// half the picture's, so a main view rendered below the picture's size (a lower render resolution, upscaled) would lose
 /// more to the coarse fragments than the packing does. picture: twice what the packing keeps of each eye, the smaller of
-/// the picture's size and the size it is shown at in the window (vk_stereo_eyes.cpp packed_w; 0: not known yet)
+/// the picture's size and the size it is shown at in the window (vk_stereo_eyes.cpp packed_w; 0: not known yet).
+/// see_through: a draw blended over the picture that writes no depth (water, glass, fog, sparks). Not those: a river's water had
+/// rows of lone white dots at the half rate, light where the water is dark, that 1x1 has not (3D_fanatic's report, 2026-12-25,
+/// runs v0, v7, vx). The solid scene, most of the gain, keeps the rate
 inline bool stereo_vrs_draw(int rate, bool eye_target, uint32_t width, uint32_t height, uint32_t main_width,
-                            uint32_t main_height, bool hud_target, uint32_t picture_width, uint32_t picture_height) {
-    if (rate == 0 || !eye_target || hud_target || main_width == 0 || width != main_width || height != main_height) return false;
+                            uint32_t main_height, bool hud_target, uint32_t picture_width, uint32_t picture_height,
+                            bool see_through) {
+    if (rate == 0 || !eye_target || hud_target || see_through || main_width == 0 || width != main_width || height != main_height) return false;
     if (picture_width == 0 || picture_height == 0) return false;
     return rate == 1 ? main_width >= picture_width : main_height >= picture_height;
 }

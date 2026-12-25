@@ -46,7 +46,7 @@ void stereo_eyes_vrs_device(bool on);
 /// The rate the game's pipelines take as dynamic state this run: 0 none (the state is not dynamic, nothing is set)
 int stereo_eyes_vrs_rate();
 /// A draw's rate (stereo_vrs_draw): its first target or depth, its size
-int stereo_eyes_draw_rate(const Texture* color0, const Texture* depth, uint32_t width, uint32_t height);
+int stereo_eyes_draw_rate(const Texture* color0, const Texture* depth, uint32_t width, uint32_t height, bool see_through);
 /// Continuous stereo (RX_VK_STEREO=sbs|sbs_full|xview|interlaced|interlaced_reversed|tab|leia): every frame runs the right eye with
 /// its camera moved, and the presented picture is packed (stereo_eyes_pack). 0: off
 int stereo_eyes_mode();

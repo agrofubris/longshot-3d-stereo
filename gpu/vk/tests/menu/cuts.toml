@@ -485,9 +485,19 @@ replace = [["if (!present_pause_display && tex", "if (false && !present_pause_di
 output = "commands == expected"
 
 [[pause_present.mutant]]
+name = "a monitor's packed picture handed to the headset as a pair"
+replace = [["packed && stereo_eyes_mode() == 9}", "packed != 0}"]]
+output = "src.pair == paired"
+
+[[pause_present.mutant]]
+name = "the headset's pair handed as one flat picture"
+replace = [["packed && stereo_eyes_mode() == 9}", "false}"]]
+output = "src.pair == paired"
+
+[[pause_present.mutant]]
 name = "the headset takes the clean picture before the body is restored"
 replace = [
-  ["if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, crop}, value);", ""],
-  ["if (!present_pause_display && tex", "if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, crop}, value);\n        if (!present_pause_display && tex"],
+  ["if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, crop, packed && stereo_eyes_mode() == 9}, value);", ""],
+  ["if (!present_pause_display && tex", "if (src && headset::on()) headset::present(r.cmd, {src, sw, sh, 1, crop, packed && stereo_eyes_mode() == 9}, value);\n        if (!present_pause_display && tex"],
 ]
 output = "commands == expected"

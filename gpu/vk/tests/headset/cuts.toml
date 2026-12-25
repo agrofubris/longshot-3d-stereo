@@ -134,6 +134,48 @@ replace = [
   ["list[end] != ' ' && list[end]", "list[end] != ' '"],
 ]
 
+[[headset_rules.mutant]]
+name = "the eyes turned outwards"
+replace = [
+  ["std::fmin(k, limit / (1 + limit))", "k"],
+]
+
+[[headset_rules.mutant]]
+name = "the packing's crop left out of the depth"
+replace = [
+  ["limit / (1 + limit)", "limit"],
+]
+
+[[headset_rules.mutant]]
+name = "the player's own eyes not used"
+replace = [
+  ["eyes >= 0.045f && eyes <= 0.08f ? eyes : kEyesMetres", "kEyesMetres"],
+]
+
+[[headset_rules.mutant]]
+name = "the screen moved the other way"
+replace = [
+  ["screen.place.x + ahead.x * (to - from)", "screen.place.x - ahead.x * (to - from)"],
+]
+
+[[headset_rules.mutant]]
+name = "the eyes' halves swapped"
+replace = [
+  ["{x + (eye ? w / 2 : 0), w / 2}", "{x + (eye ? 0 : w / 2), w / 2}"],
+]
+
+[[headset_rules.mutant]]
+name = "the screen's degrees not halved"
+replace = [
+  ["std::tan((float)degrees / 2 / 57.29578f)", "std::tan((float)degrees / 57.29578f)"],
+]
+
+[[headset_rules.mutant]]
+name = "a wide screen's movies past the eyes"
+replace = [
+  ["limit < kMovieFar ? (kMovieFar - limit) / (1 - limit) : 0", "0 * limit"],
+]
+
 [headset_close_gpu]
 source = "gpu/vk/vk_headset.cpp"
 parts = [

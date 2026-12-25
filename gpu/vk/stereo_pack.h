@@ -59,4 +59,22 @@ struct StereoScale {
     int32_t src_at[2], src_size[2], dst_at[2], dst_size[2];
 };
 
+/// (HDMI frame packing, mode 8) HDMI 1.4's 3D signal, as a 3D Blu-ray's: the left eye's whole picture, a gap, the right eye's
+/// under it. 1920x2205 is 1080 rows, 45 and 1080; 1280x1470 is 720, 30 and 720: in both 24, 1 and 24 parts of 49
+struct FramePacking {
+    uint32_t w, eye_h, gap;   // (each eye w x eye_h)
+    uint32_t height() const { return 2 * eye_h + gap; }
+    uint32_t right_y() const { return eye_h + gap; }
+};
+/// Whether a window is that signal's size: 49 parts high, 24 of them a 16:9 eye of its width
+inline bool stereo_frame_packed_window(uint32_t w, uint32_t h) {
+    return w && h && h % 49 == 0 && (uint64_t)w * 9 == (uint64_t)(h / 49 * 24) * 16;
+}
+/// The packed picture's layout for eyes of W x H shown in a window: the window's own rows when it is the signal's size, so
+/// the present copies it 1:1 and the gap falls where the display cuts; else at the picture's size, the gap in proportion
+inline FramePacking stereo_frame_packing(uint32_t W, uint32_t H, uint32_t window_w, uint32_t window_h) {
+    if (stereo_frame_packed_window(window_w, window_h)) return {window_w, window_h / 49 * 24, window_h / 49};
+    return {W, H, (H + 12) / 24};
+}
+
 }  // namespace mkwvk

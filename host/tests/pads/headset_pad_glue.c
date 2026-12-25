@@ -10,8 +10,8 @@
 #include "cut/pad_trigger.inc"   /* (a pad's trigger as a press: the Hookshot's edge cases) */
 #include "stick_filter.h"
 
-static struct { int headset, headset_aim_hand, stick_dead_zone_percent, stick_range, invert_camera_x, invert_camera_y; } set = {
-    1, 2, 20, 100, 0, 0};
+static struct { int headset, headset_aim_hand, stick_dead_zone_percent, stick_range, invert_camera_x, invert_camera_y, stereo; } set = {
+    1, 2, 20, 100, 0, 0, 0};
 #define HOS_SETTING(field, otherwise) (set.field)
 #define HOS_SETTING_START(field, otherwise) (set.field)
 static void hos_log(const char *fmt, ...) { (void)fmt; }
@@ -317,6 +317,8 @@ int main(void) {
         CHECK(hos_headset_gamepad());
         set.headset = 0;
         CHECK(!hos_headset_gamepad());
+        for (set.stereo = 0; set.stereo <= 9; set.stereo++) CHECK(hos_headset_gamepad() == (set.stereo == 9));   /* (Stereo 3D's own mode for it, 9) */
+        set.stereo = 0;
         set.headset = 1, have_pad = 0;
         CHECK(!hos_headset_gamepad());
         pad = keep, have_pad = had, set.headset = was;

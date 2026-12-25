@@ -9,7 +9,11 @@ python -I -B tests/test_stereo_conv.py [--cxx c++]
 import argparse
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from srccut import block
 
 RUN_ALL_ARGS = ["--cxx", "{cxx}"]
 ROOT = Path(__file__).resolve().parents[1]
@@ -464,6 +468,65 @@ int main() {
         p.nobody = false, p.cut(), p.see_subject(4.0f), p.step(kn, dt);
         assert(!p.instant && p.gain > 0.0f && p.gain < 0.1f);
     }
+    // a cutscene's wide shots (the Wide cutscene shots row, 0 to 1 here): past 10 m the screen goes out by the row's power of the
+    // rest (0.5 the square root), at a cut and within a shot; nearer shots, someone close, play (Link followed, or first person)
+    // and the row at 100 % are as before, exactly
+    {
+        const float kw = 0.03f;
+        auto run = [&](float wide, bool nobody, float link, float a, float b, float close, std::vector<float>* all) {
+            StereoConv c;
+            c.wide = wide, c.nobody = nobody;
+            c.see_subject(link), c.step(kw, dt);
+            c.cut(), c.see_subject(link), c.step(kw, dt);
+            for (int i = 0; i < 900; i++) {
+                std::vector<float> d(216, i < 60 ? a : b);
+                if (close > 0.0f) std::fill(d.begin(), d.begin() + 8, close);
+                c.measure(d.data(), 216, n), c.see_subject(link), c.step(kw, dt);
+                all->push_back(c.conv);
+            }
+            return c.conv;
+        };
+        for (const float shot : {12.0f, 17.0f, 45.0f, 60.0f}) {
+            std::vector<float> on, off;
+            run(0.5f, true, 0.0f, shot, shot, 0.0f, &on), run(1.0f, true, 0.0f, shot, shot, 0.0f, &off);
+            assert(near_eq(off[0], shot, 1e-4f) && near_eq(on[0], std::sqrt(10.0f * shot), 1e-4f));   // (at once, at the cut)
+            for (float v : on) assert(near_eq(v, on[0], 2e-3f));   // (and it stays there: no slide after the cut)
+            // (within a shot, from a near one: there in the end, never past it)
+            on.clear();
+            const float end = run(0.5f, true, 0.0f, 5.0f, shot, 0.0f, &on);
+            assert(near_eq(end, std::sqrt(10.0f * shot), 0.06f));
+            for (float v : on) assert(v <= std::sqrt(10.0f * shot) * 1.0001f);
+        }
+        auto same = [&](bool nobody, float link, float a, float b, float close) {
+            std::vector<float> on, off;
+            run(0.5f, nobody, link, a, b, close, &on), run(1.0f, nobody, link, a, b, close, &off);
+            return on == off;
+        };
+        // (the slider's ends and between: 0 % stops at 10 m, each step up goes farther, 100 % is the shot's own distance to the bit,
+        // and so is a controller nobody has given the row to)
+        {
+            StereoConv c;
+            c.nobody = true;
+            assert(c.shot_plane(45.0f) == 45.0f);
+            float was = 0.0f;
+            for (int pct = 0; pct <= 100; pct += 10) {
+                c.wide = (float)pct / 100.0f;
+                const float at = c.shot_plane(45.0f);
+                assert(at > was && at >= 10.0f && at <= 45.0f && c.shot_plane(7.3f) == 7.3f && c.shot_plane(10.0f) == 10.0f);
+                was = at;
+                if (pct == 0) assert(at == 10.0f);
+            }
+            assert(was == 45.0f);
+            for (float d = 10.0f; d < 60.0f; d += 0.137f) assert(c.shot_plane(d) == d);   // (still at 100 %)
+            c.nobody = false, c.wide = 0.0f;
+            assert(c.shot_plane(45.0f) == 45.0f);   // (play)
+        }
+        assert(same(true, 0.0f, 2.3f, 9.9f, 0.0f) && same(true, 0.0f, 10.0f, 1.2f, 0.0f));   // (up to 10 m)
+        assert(same(true, 0.0f, 41.0f, 41.0f, 3.0f));   // (someone close at a cut to a wide shot: still taken, at their own distance)
+        assert(same(false, 4.0f, 45.0f, 45.0f, 0.0f) && same(false, 30.0f, 45.0f, 45.0f, 0.0f));   // (play: Link, far ones too)
+        assert(same(true, 30.0f, 45.0f, 45.0f, 0.0f) && same(false, 0.0f, 45.0f, 20.0f, 0.0f));   // (Link seen; first person)
+        assert(!same(true, 0.0f, 45.0f, 45.0f, 0.0f));
+    }
     // the near-wall clearance. In play: the largest of the last 12 readings and the old steps, exactly (a reading at a time,
     // as it was before 2026-12-21). In a talk: Link close to the camera on the right, coming and going from its samples as he
     // moves (the user's capture at his house: the scene's depth glided out and snapped back 3 times in 75 frames), holds; a
@@ -780,7 +843,9 @@ def source_checks():
     draw = (ROOT / "gpu/vk/vk_draw.cpp").read_text(encoding="utf-8")
     # (the convergence and the separation's gain fixed for a frame: a change mid-frame gave Star Fox's prepass and colour pass
     # different cameras)
-    assert "return pct > 0.0f ? pct / 100.0f : 0.0f;" in eyes and "float eye_k() { return eye_k_base() * gain_frame; }" in eyes
+    k_row = block(eyes, "float eye_k_setting() {")   # (on a monitor the row's own; the headset's limit: test_stereo_pack.py)
+    assert k_row.index("const float k = pct > 0.0f ? pct / 100.0f : 0.0f;") < k_row.index("if (stereo_eyes_mode() != 9) return k;")
+    assert "float eye_k() { return eye_k_base() * gain_frame; }" in eyes
     assert "conv_auto() ? conv_frame :" in eyes
     # (the separation itself fixed for a frame too: read live, the hotkeys' F3 and F4 flashed the right eye at each step.
     # Latched at the frame's end, after its packing, beside the gain)
@@ -815,6 +880,18 @@ def source_checks():
     # (off unless asked for: the background's depth jumped with it at Link's house)
     assert 'getenv("HOS_STEREO_CONV_PASS");\n                    return e && *e && atoi(e) != 0;' in eyes
     assert "SW(HOS_STEREO_CONV_PASS, attempt, bool," in (ROOT / "gpu/vk/switches.def").read_text(encoding="utf-8")
+    # (a cutscene's wide shots: the Wide cutscene shots row, read each frame so that moving the slider shows, the switch over it;
+    # the row in the game's menu and the launcher, half by default, there only while Convergence is Auto)
+    wide = block(eyes, "float conv_wide() {")
+    assert 'getenv("HOS_STEREO_CONV_WIDE")' in wide and "w_env && *w_env ? atoi(w_env) : settings_now().stereo_wide_shots;" in wide
+    assert "return std::clamp((float)pct, 0.0f, 100.0f) / 100.0f;" in wide
+    assert eyes.index("conv_state.wide = conv_wide();") < eyes.index("conv_state.step(eye_k_base(), (float)(ms / 1000.0));")
+    assert "SW(HOS_STEREO_CONV_WIDE, diag, int," in (ROOT / "gpu/vk/switches.def").read_text(encoding="utf-8")
+    rows = (ROOT / "game/mods/graphics/mod.toml").read_text(encoding="utf-8").split("[[settings]]\n")
+    mine = [r for r in rows if 'id = "stereo_wide_shots"\n' in r]
+    assert len(mine) == 1 and 'type = "slider"\nmin = 0\nmax = 100\nstep = 10\ndefault = 50\n' in mine[0]
+    assert 'abi = ["renderer"]' in mine[0] and 'hideWhen = "stereo == 0 || stereo_conv != 0"' in mine[0]
+    assert '("graphics", "stereo_wide_shots"),' in (ROOT / "builder/crates/longshot-builder/src/launcher.rs").read_text(encoding="utf-8")
     # (the near-wall clearance: the 10th percentile (a surface, not a fairy or a post) of the grid's right half and the
     # right-edge strip, held for kNearHeld readings, nothing near before the first, forgotten at a cut; down at most 0.16 in
     # log a frame)

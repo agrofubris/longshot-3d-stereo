@@ -170,7 +170,7 @@ def main():
     eyes = (VK / "vk_stereo_eyes.cpp").read_text(encoding="utf-8")
     pack = block(eyes, "VkImage stereo_eyes_pack(")
     need("vkCmdBlitImage" not in pack, "an eye goes into the packed picture around pack_eye")
-    need(pack.count("pack_eye(") == 5, "both eyes through pack_eye: interlaced (one call for the two), full side by side, the halves")
+    need(pack.count("pack_eye(") == 6, "both eyes through pack_eye: interlaced and HDMI frame packing (one call for the two each), full side by side, the halves")
     need("pack_scale(cmd, tex, right, dst, b)" in block(eyes, "void pack_eye(") and "VK_FILTER_LINEAR" in block(eyes, "void pack_eye("),
          "pack_eye falls back on the linear blit")
     need("stereo_pack_grows(" in block(eyes, "bool pack_scale("), "the filter takes only a side that grows")

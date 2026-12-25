@@ -129,8 +129,8 @@ function wantKeys(page: string): string[] {
     if (typeof e === "string" && (isRecording(e) || isPicked(e) || e === "dlss5" || e === "dlss_fg_through"
       || e === "dlss_pre_bloom" || e === "custom_output_size" || e === "headset_aim_hand"
       || declOf(e)?.hideWhen === "motion_style != 1"
-      || declOf(e)?.hideWhen?.startsWith("stereo == 0"))) {
-      // ((stereo port) the Stereo 3D rows past the mode are hidden while it is Off, the default: their own test)
+      || declOf(e)?.hideWhen?.startsWith("stereo == 0") || declOf(e)?.hideWhen === "stereo != 9")) {
+      // ((stereo port) the Stereo 3D rows past the mode, the headset's screen too, are hidden while it is Off, the default: their own test)
       // (DLSS 5 and DLSS FG through are hidden where they cannot run, as in the fake; Custom output size is drawn by
       //  the Output resolution's row while it is Custom; Aim hand is shown with the VR Headset on, off in the fake;
       //  the Custom gyro rows are hidden with Motion style at its default Original: their own tests)
@@ -461,8 +461,8 @@ const PLACED: Record<string, readonly string[]> = {
     "# benchmark", "benchmark_preset", "run_benchmark", "last_benchmark",
   ],
   // (stereo port: the Stereo 3D page, its rows in the order their places chain them, then system/stereo-keys' hotkeys)
-  graphics_stereo: ["stereo", "stereo_strength", "stereo_full_view", "stereo_conv", "stereo_conv_trim", "stereo_hud",
-    "stereo_text_float", "stereo_key_conv_nearer", "stereo_key_conv_farther", "stereo_key_sep_less", "stereo_key_sep_more",
+  graphics_stereo: ["stereo", "stereo_strength", "stereo_full_view", "stereo_conv", "stereo_conv_trim", "stereo_wide_shots", "stereo_hud",
+    "stereo_text_float", "stereo_headset_size", "stereo_headset_distance", "stereo_key_conv_nearer", "stereo_key_conv_farther", "stereo_key_sep_less", "stereo_key_sep_more",
     "stereo_key_hud_nearer", "stereo_key_hud_farther"],
   audio: [
     "volume", "mute_in_background", "output_device", "audio_output", "> controller_speaker", "microphone",
@@ -1272,14 +1272,21 @@ export default {
     assert.ok(l, "a link opens the Stereo 3D page");
     await showTab(game, TABS.findIndex((t) => t.key === l.from));
     await press(game, l.link);
-    const rows = ["stereo_strength", "stereo_full_view", "stereo_conv", "stereo_conv_trim", "stereo_hud", "stereo_text_float"];
+    const rows = ["stereo_strength", "stereo_full_view", "stereo_conv", "stereo_conv_trim", "stereo_wide_shots", "stereo_hud",
+      "stereo_text_float"];
     assert.deepEqual(rows.filter((k) => drawnKeys(game).includes(k)), [], `Off: the mode alone: ${drawnKeys(game)}`);
     game.menu.setRow("stereo", { value: 5 });   // (Interlaced (reversed))
     await reread(game);
     assert.deepEqual(rows.filter((k) => drawnKeys(game).includes(k)), rows, `on: every row: ${drawnKeys(game)}`);
+    const screen = ["stereo_headset_size", "stereo_headset_distance"];
+    assert.deepEqual(screen.filter((k) => drawnKeys(game).includes(k)), [], `a monitor's mode: no headset screen: ${drawnKeys(game)}`);
+    game.menu.setRow("stereo", { value: 9 });   // (VR Headset)
+    await reread(game);
+    assert.deepEqual([...rows, ...screen].filter((k) => drawnKeys(game).includes(k)), [...rows, ...screen], `VR Headset: its screen too: ${drawnKeys(game)}`);
     game.menu.setRow("stereo_conv", { value: 1 });   // (any distance: Auto is 0)
     await reread(game);
     assert.ok(!drawnKeys(game).includes("stereo_conv_trim"), `Convergence not Auto: no Auto trim: ${drawnKeys(game)}`);
+    assert.ok(!drawnKeys(game).includes("stereo_wide_shots"), `Convergence not Auto: no wide shots: ${drawnKeys(game)}`);
   },
 
   "Aim hand: on the Motion page while the VR Headset is on, gone while it is off": async (game: Game, assert: Assert) => {

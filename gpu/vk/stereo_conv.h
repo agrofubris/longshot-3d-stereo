@@ -29,6 +29,11 @@
 //     rest from 24 m on: the screen went to 35 m, she came out by half the width, and it swung to 8 m in 2 s): the nearest
 //     sample alone, if the grid's distance is kLoneTimes its own, taken the same way while the separation is still small
 //     after the cut (kLoneGain; an instant cut's first kLoneFrames frames), and followed the same way;
+//   - a wide shot of a cutscene (nobody to follow): past kWide the screen goes out by a power of the rest, the Wide cutscene
+//     shots row's share (50 %, the default, the square root: 45 m gives 21; 100 % all the way; 0 % stops at kWide), so the eyes
+//     are not drawn over a metre apart and far scenery keeps its size. The Deku Tree's shots in the intro sat at 14 to 46 m, the
+//     eyes 0.66 to 1.24 m apart at 3 % (oneup03's report, 2026-12-25). What the rules above decide goes by the true distances;
+//     only where the screen goes changes;
 //   - a close pass within a shot (nobody to follow), off unless HOS_STEREO_CONV_PASS=1: the background's depth jumped with it,
 //     6.5 to 1.6 % in 12 frames at Link's house, seen as a switch of the convergence (the user, 2026-12-19), and a share slow
 //     enough not to show comes too late for her. The convergence stays calm, the separation gives way (ease). Navi flying
@@ -71,6 +76,7 @@ inline float stereo_near_distance(float p10, float p11, bool minus_w = false) {
 
 struct StereoConv {
     static constexpr float kDefault = 5.0f, kMax = 60.0f, kPercentile = 0.1f, kBulkPercentile = 0.25f;
+    static constexpr float kWide = 10.0f;       // (metres: a cutscene's shot farther than this is a wide one; the close shots measured sit at 1 to 7.3)
     static constexpr int kMinSamples = 4, kMedian = 5, kRampFrames = 15, kWaitMax = 45;
     static constexpr float kBand = 0.0015f;       // (the dead band: the subject's disparity error, of the width)
     static constexpr float kRelease = 0.3f;       // (moving stops within this share of the band)
@@ -107,6 +113,7 @@ struct StereoConv {
     float sep = 0.04f;          // (the separation k of the last step)
     uint64_t near_cuts = 0;     // (for the log: the cuts that took one)
     bool pass_on = false;       // (HOS_STEREO_CONV_PASS=1: the separation gives way to a close pass)
+    float wide = 1.0f;          // (the Wide cutscene shots row, 0 to 1: how much of the way past kWide a cutscene's screen goes; 1: all of it)
     float plane = 0.0f;         // (the distance this frame's screen sits at, trimmed and capped; 0: conv, until the next frame)
     float ease = 1.0f;          // (times the separation, with gain: a close pass)
     float pass_want = 1.0f, pass_hold = 0.0f, side_for = 0.0f;   // (the share asked for; seconds left before it comes back; seconds the side has asked)
@@ -134,6 +141,10 @@ struct StereoConv {
     }
     void take(float t) {   // (a cut's first sight: at once)
         conv = t, plane = 0.0f, after_cut = false, vel = 0.0f, outside = 0.0f, side = 0, moving = false, opened = 0;
+    }
+    /// Where a cutscene's shot at distance d puts the screen: d itself up to kWide, the row's power of the rest past it
+    float shot_plane(float d) const {
+        return wide < 1.0f && nobody && d > kWide ? kWide * std::pow(d / kWide, wide) : d;
     }
     /// The whole grid, its edges too, before the measurement of its middle: the nearest sample
     void see_lone(const float* dist, int n) {
@@ -176,7 +187,7 @@ struct StereoConv {
         lone = 0.0f;
         tn = std::min(std::clamp(tn * kNearOut, lo, kMax), t);
         if (opening && !(subject > 0.0f)) {
-            take(close ? tn : t), targets.assign(1, t), bulk_targets.assign(1, tb);
+            take(shot_plane(close ? tn : t)), targets.assign(1, t), bulk_targets.assign(1, tb);
             if (scene_cut) instant = true;
             if (close) nears.assign(1, tn), near_gone = 0.0f, near_cuts++;
         } else if (close && !nears.empty()) {
@@ -223,14 +234,14 @@ struct StereoConv {
         if (nears.empty() && targets.empty()) return 0.0f;
         std::vector<float> m = nears.empty() ? targets : nears;
         std::sort(m.begin(), m.end());
-        return m[m.size() / 2];
+        return shot_plane(m[m.size() / 2]);
     }
     /// The grid's bulk-foreground (25th-percentile) median; 0 if none yet
     float bulk_target() const {
         if (bulk_targets.empty()) return 0.0f;
         std::vector<float> m = bulk_targets;
         std::sort(m.begin(), m.end());
-        return m[m.size() / 2];
+        return shot_plane(m[m.size() / 2]);
     }
     /// Once a frame, before the right eye's camera blocks are made: k the separation (of the width at infinity, the
     /// Separation row's, without the gain), dt the frame's seconds

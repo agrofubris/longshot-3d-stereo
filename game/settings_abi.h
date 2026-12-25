@@ -203,8 +203,11 @@ typedef struct LsSettings {
     int32_t stereo_conv;                     /* stereo_conv (graphics: renderer) */
     int32_t stereo_full_view;                /* stereo_full_view (graphics: renderer) */
     int32_t stereo_conv_trim;                /* stereo_conv_trim (graphics: renderer) */
+    int32_t stereo_wide_shots;               /* stereo_wide_shots (graphics: renderer) */
     int32_t stereo_hud;                      /* stereo_hud (graphics: renderer) */
     int32_t stereo_text_float;               /* stereo_text_float (graphics: renderer) */
+    int32_t stereo_headset_size;             /* stereo_headset_size (graphics: renderer) */
+    int32_t stereo_headset_distance;         /* stereo_headset_distance (graphics: renderer) */
     int32_t game_language;                   /* game_language (interface: renderer, host, at the next start) */
     int32_t menu_language;                   /* menu_language (interface: renderer) */
     int32_t menu_size;                       /* menu_size (interface: renderer) */
@@ -551,8 +554,11 @@ typedef struct LsSettings {
     "stereo_conv int32_t 0\n" \
     "stereo_full_view int32_t 0\n" \
     "stereo_conv_trim int32_t 0\n" \
+    "stereo_wide_shots int32_t 0\n" \
     "stereo_hud int32_t 0\n" \
     "stereo_text_float int32_t 0\n" \
+    "stereo_headset_size int32_t 0\n" \
+    "stereo_headset_distance int32_t 0\n" \
     "game_language int32_t 0\n" \
     "menu_language int32_t 0\n" \
     "menu_size int32_t 0\n" \
@@ -890,8 +896,11 @@ extern "C++" { template <uint64_t V> struct LsSettingsLayout { static constexpr 
     X(stereo_conv, "stereo_conv") \
     X(stereo_full_view, "stereo_full_view") \
     X(stereo_conv_trim, "stereo_conv_trim") \
+    X(stereo_wide_shots, "stereo_wide_shots") \
     X(stereo_hud, "stereo_hud") \
     X(stereo_text_float, "stereo_text_float") \
+    X(stereo_headset_size, "stereo_headset_size") \
+    X(stereo_headset_distance, "stereo_headset_distance") \
     X(menu_language, "menu_language") \
     X(menu_size, "menu_size") \
     X(compact_menu, "compact_menu") \

@@ -56,19 +56,20 @@ def section(text, start, end):
 
 def check_mode():
     eyes = read("gpu", "vk", "vk_stereo_eyes.cpp")
-    need('kStereoModeNames[8] = {"off", "sbs", "sbs_full", "xview", "interlaced", "interlaced_reversed", "tab", "leia"};' in eyes,
+    need('kStereoModeNames[10] = {"off", "sbs", "sbs_full", "xview", "interlaced", "interlaced_reversed", "tab", "leia", "frame_packing", "headset"};' in eyes,
          "the modes' names end with leia, number 7")
     parse = flat(section(eyes, "int mode_parse() {", "\n}\n"))
-    need('"tab", "leia"}; for (int i = 0; i < 7; i++)' in parse, "RX_VK_STEREO=leia parses as mode 7")
-    need("return std::clamp(settings_start().stereo, 0, 7); }" in eyes, "the Stereo 3D row reaches 7")
-    need("kStereoModeNames[std::clamp(stereo_eyes_mode(), 0, 7)]" in eyes, "the period line names mode 7")
+    need("for (int i = 1; i < (int)std::size(kStereoModeNames); i++) if (!strcmp(e, kStereoModeNames[i])) return i;" in parse,
+         "RX_VK_STEREO's words parse as their place in the names: leia as mode 7")
+    need("return std::clamp(settings_start().stereo, 0, (int)std::size(kStereoModeNames) - 1); }" in eyes, "the Stereo 3D row reaches every mode, 7 too")
+    need("kStereoModeNames[std::clamp(stereo_eyes_mode(), 0, (int)std::size(kStereoModeNames) - 1)]" in eyes, "the period line names mode 7")
     pack = flat(section(eyes, "VkImage stereo_eyes_pack(", "\n}\n"))
-    need("const bool full_pair = mode == 2 || mode == 7; uint32_t PW = full_pair ? 2 * W : W;" in pack,
+    need("const bool full_pair = mode == 2 || mode == 7 || mode == 9; uint32_t PW = full_pair ? 2 * W : W;" in pack,
          "the Leia SR pair is packed at full width (2W x H), as sbs_full")
-    need("} else if (full_pair) {" in pack and "mode == 2)" not in pack.replace("mode == 2 || mode == 7", ""),
+    need("} else if (full_pair) {" in pack and "mode == 2)" not in pack.replace("mode == 2 || mode == 7 || mode == 9", ""),
          "the Leia SR pair's copy is sbs_full's, not the half-width blit")
     toml = read("game", "mods", "graphics", "mod.toml")
-    need('"Interlaced (reversed)", "Top and bottom", "Leia SR (eye tracking)"]' in toml, "the row's eighth option")
+    need('"Interlaced (reversed)", "Top and bottom", "Leia SR (eye tracking)", "HDMI frame packing", "VR Headset"]' in toml, "the row's eighth option")
     strings = ROOT / "game" / "mods" / "menu" / "strings"
     files = sorted(strings.glob("*.json"))
     need(len(files) == 13, "13 strings files")
@@ -93,7 +94,7 @@ def check_present():
              "do_present (the pair handed over in the Leia SR mode, the woven picture shown, copied as it is)")
     pres = flat(section(replay, "bool source_srgb, bool allow_scale, OutputTrialSource trial, VkFormat framegen_format) {",
                         "\n}\n"))
-    need("const PresentAspect aspect{src && !leia::fills_window(src) && host && host->aspect_ratio ? host->aspect_ratio() : 0.0f};"
+    need("const PresentAspect aspect{src && !leia::fills_window(src) && stereo_eyes_mode() != 8 && host && host->aspect_ratio ? host->aspect_ratio() : 0.0f};"
          in pres, "the woven picture fills the window, the game's aspect not applied to it again")
 
 
@@ -168,7 +169,7 @@ def check_builder_and_switches():
     sw = read("gpu", "vk", "switches.def")
     for name in ("HOS_LEIA_SIMULATE", "HOS_LEIA_SIMULATE_VIEW", "HOS_LEIA_VIEW", "HOS_LEIA_DEBUG"):
         need("SW(%s," % name in sw, "switches.def: " + name)
-    need("interlaced_reversed, tab or leia (Leia SR" in sw, "RX_VK_STEREO's row names leia")
+    need("interlaced_reversed, tab, frame_packing (" in sw and " or leia (Leia SR" in sw, "RX_VK_STEREO's row names leia")
 
 
 def check_view_size():

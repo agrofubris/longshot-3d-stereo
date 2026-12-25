@@ -47,6 +47,7 @@ HARNESS = r'''
 #include <cstring>
 #include "stereo_math.h"
 #include "stereo_pack.h"
+#include "headset_rules.h"
 using namespace mkwvk;
 int failures = 0;
 #define CHECK(x) do { if (!(x)) { if (failures++ < 20) std::printf("FAIL line %d (k %.3f, gain %.2f): %s\n", __LINE__, k_frame, gain_frame, #x); } } while (0)
@@ -67,6 +68,8 @@ struct Windows { VkOffset3D l0, l1, r0, r1; };
 // The packing's two windows of a W x H picture, its own lines
 Windows windows() {
     const bool movie = false, mono_pair = false, hud_windowed = false;
+    const int mode = 9;   // (the headset's, on a screen so wide that a 3D movie is cropped: play is not)
+    const auto headset_limit = [] { return 0.004f; };
     const int32_t sx = 0, sy = 0;
     PACKING
     return {l_src0, l_src1, r_src0, r_src1};

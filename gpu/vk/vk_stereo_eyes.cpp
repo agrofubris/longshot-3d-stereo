@@ -26,6 +26,8 @@
 #include "stereo_vrs.h"    // (the matched shading rate)
 #include "vk_present_rect.h"   // (interlaced at the window's size: the picture's rectangle there)
 #include "stereo_pack.h"       // (interlaced at the window's size: the rows' arithmetic)
+#include "headset_rules.h"     // (the headset's screen: how far apart the eyes may be on it)
+#include "vk_headset.h"
 #include "dlss_math.h"   // (camera_cut)
 #include <chrono>
 #include "vk_draw.h"   // (end_pass: transfers stay outside a pass)
@@ -451,9 +453,24 @@ float conv_trim() {
     const int pct = t_env && *t_env ? atoi(t_env) : settings_now().stereo_conv_trim;
     return pct > 0 ? std::clamp((float)pct, 50.0f, 200.0f) / 100.0f : 1.0f;
 }
+// (Stereo 3D in the VR Headset: the screen's width, metres, and how far apart the eyes' pictures of the infinitely far may be on it, of
+// the width: headset_rules.h depth_limit)
+float headset_width() {
+    const LsSettings& now = settings_now();
+    return headset_rules::screen_width(now.stereo_headset_size, headset_rules::screen_metres(now.stereo_headset_distance));
+}
+float headset_limit() { return headset_rules::depth_limit(headset::eyes_apart(), headset_width()); }
+// (Wide cutscene shots, 0 to 100 %: how much of the way out a cutscene's wide shot takes the screen, StereoConv::shot_plane; 100
+// all of it, as releases up to 99. HOS_STEREO_CONV_WIDE over it)
+float conv_wide() {
+    static const char* const w_env = getenv("HOS_STEREO_CONV_WIDE");
+    const int pct = w_env && *w_env ? atoi(w_env) : settings_now().stereo_wide_shots;
+    return std::clamp((float)pct, 0.0f, 100.0f) / 100.0f;
+}
 float hud_percent() {
     static const char* const h_env = getenv("HOS_STEREO_HUD");
-    return h_env && *h_env ? (float)atof(h_env) : (float)settings_now().stereo_hud / 10.0f;
+    const float pct = h_env && *h_env ? (float)atof(h_env) : (float)settings_now().stereo_hud / 10.0f;
+    return stereo_eyes_mode() == 9 ? std::min(pct, headset_limit() * 100.0f) : pct;   // (behind the screen: no farther than the world)
 }
 // (the Dialogue box float row: how far, % of the width, the dialogue box, title cards and bottom band may come in front of
 // the HUD's depth when the scene in the band pops out (sub_hud_pct); 0 to 4.5, and 4.5, the row's most, no limit beyond the
@@ -496,7 +513,15 @@ bool camera_in_projection() {
 float eye_k_setting() {   // (the Separation row's now, of the width at infinity, without a cut's gain)
     static const char* const s_env = getenv("HOS_STEREO_STRENGTH");
     const float pct = s_env && *s_env ? (float)atof(s_env) : (float)settings_now().stereo_strength / 10.0f;
-    return pct > 0.0f ? pct / 100.0f : 0.0f;
+    const float k = pct > 0.0f ? pct / 100.0f : 0.0f;
+    if (stereo_eyes_mode() != 9) return k;
+    // (on the headset's screen, metres wide: never more than the player's eyes are apart, or they would turn outwards)
+    const float held = headset_rules::depth_held(k, headset_limit());
+    static float told = -1.0f;
+    if (std::fabs(held - told) > 1e-5f)
+        told = held, logf("vk: stereo: the headset's screen %.2f m wide, the eyes %.1f mm apart: the separation %.2f %% of the row's %.2f %%",
+                          headset_width(), headset::eyes_apart() * 1000.0f, held * 100.0f, k * 100.0f);
+    return held;
 }
 // The separation this frame: the row's as the last frame ended (stereo_eyes_frame_end, after that frame's packing), as
 // conv_frame and gain_frame. Read live, a change landing mid-frame (the settings are swapped in from the game's side, the
@@ -1464,15 +1489,14 @@ void finish(Readback& r) {
 
 // ---- continuous mode (RX_VK_STEREO) ----
 /// The modes' names, by stereo_eyes_mode's number (RX_VK_STEREO's words; 0 off)
-const char* const kStereoModeNames[8] = {"off", "sbs", "sbs_full", "xview", "interlaced", "interlaced_reversed", "tab", "leia"};
+const char* const kStereoModeNames[10] = {"off", "sbs", "sbs_full", "xview", "interlaced", "interlaced_reversed", "tab", "leia", "frame_packing", "headset"};
 int mode_parse() {
     const char* e = getenv("RX_VK_STEREO");
     if (!e || !*e) return stereo_eyes_row();   // (the Stereo 3D row, read at the start; the same numbers)
     if (!strcmp(e, "off") || !strcmp(e, "0")) return 0;
-    static const char* const names[] = {"sbs", "sbs_full", "xview", "interlaced", "interlaced_reversed", "tab", "leia"};
-    for (int i = 0; i < 7; i++)
-        if (!strcmp(e, names[i])) return i + 1;
-    logf("vk: stereo: RX_VK_STEREO=%s is none of sbs, sbs_full, xview, interlaced, interlaced_reversed, tab, leia: off", e);
+    for (int i = 1; i < (int)std::size(kStereoModeNames); i++)
+        if (!strcmp(e, kStereoModeNames[i])) return i;
+    logf("vk: stereo: RX_VK_STEREO=%s is none of sbs, sbs_full, xview, interlaced, interlaced_reversed, tab, leia, frame_packing, headset: off", e);
     return 0;
 }
 // (a store to global memory lands in one of the op's own bound storage buffers, or nowhere: the shaders' stores follow
@@ -1505,9 +1529,16 @@ uint32_t pack_tmp_w = 0, pack_tmp_h = 0;
 } // namespace
 
 
-int stereo_eyes_row() { return std::clamp(settings_start().stereo, 0, 7); }
+int stereo_eyes_row() { return std::clamp(settings_start().stereo, 0, (int)std::size(kStereoModeNames) - 1); }
 int stereo_eyes_mode() {
-    static const int m = mode_parse();
+    // (the VR Headset row on beside a monitor's 3D mode: the headset would show the packed picture flat, both eyes in each; the
+    // 3D is the headset's then)
+    static const int m = [] {
+        const int asked = mode_parse();
+        if (!asked || asked == 9 || !settings_start().headset) return asked;
+        logf("vk: stereo: the VR Headset row is on: the 3D (%s) goes to the headset", kStereoModeNames[asked]);
+        return 9;
+    }();
     return m;
 }
 
@@ -2353,12 +2384,12 @@ void stereo_eyes_vrs_device(bool on) {
                                                                        : "the device has no pipeline fragment shading rate: off");
 }
 int stereo_eyes_vrs_rate() { return vrs_device ? stereo_eyes_vrs_wanted() : 0; }
-int stereo_eyes_draw_rate(const Texture* color0, const Texture* depth, uint32_t width, uint32_t height) {
+int stereo_eyes_draw_rate(const Texture* color0, const Texture* depth, uint32_t width, uint32_t height, bool see_through) {
     const int r = stereo_eyes_vrs_rate();
     if (!r || !stereo_eyes_live) return 0;
     const Texture* t = color0 ? color0 : depth;
     if (!stereo_vrs_draw(r, t && twin_of(t), width, height, main_w, main_h, color0 && color0 == hud_picture, packed_w,
-                         packed_h))
+                         packed_h, see_through))
         return 0;
     st_vrs_draws++;
     return r;
@@ -2790,9 +2821,23 @@ VkImage stereo_eyes_pack(VkCommandBuffer cmd, const Texture* tex, const int crop
         sx = crop[0], sy = crop[1], W = (uint32_t)crop[2], H = (uint32_t)crop[3];
     // (sbs_full: both eyes at full width, side by side, for XR glasses; leia, 7: the same pair, which vk_leia.h scales into
     // the views the SR SDK asks for and has woven)
-    const bool full_pair = mode == 2 || mode == 7;
+    // (headset, 9: the same pair, each eye's half on the headset's screen for that eye: vk_headset_picture.cpp; the window shows the left)
+    const bool full_pair = mode == 2 || mode == 7 || mode == 9;
     uint32_t PW = full_pair ? 2 * W : W;
     uint32_t PH = H;
+    // (HDMI frame packing: both eyes at full size with the signal's gap between, row for row when the display runs that signal)
+    const FramePacking fp = stereo_frame_packing(W, H, dev.swap_extent.width, dev.swap_extent.height);
+    if (mode == 8) {
+        PW = fp.w, PH = fp.height();
+        static uint32_t told_w = 0, told_h = 0;
+        if (told_w != dev.swap_extent.width || told_h != dev.swap_extent.height) {
+            told_w = dev.swap_extent.width, told_h = dev.swap_extent.height;
+            const bool exact = stereo_frame_packed_window(told_w, told_h);
+            logf_at(exact ? log_info : log_warn, "vk: stereo: HDMI frame packing: each eye %ux%u, %u rows between, in a %ux%u window: %s", fp.w, fp.eye_h,
+                    fp.gap, told_w, told_h, exact ? "the signal's own size, row for row"
+                    : "not the signal's size, so shown fitted: set the display to 1920x2205 (24 Hz) or 1280x1470 (60 Hz)");
+        }
+    }
     // (the size the picture is shown at in the window (vk_present_rect.h, as the present works it out): what the packing
     // keeps of each eye, which the shading rate's rule compares the main view with. Interlaced is packed at that size, so the
     // present copies it 1:1 and each eye keeps its screen rows; at the picture's size if its format cannot go through a buffer)
@@ -2861,8 +2906,13 @@ VkImage stereo_eyes_pack(VkCommandBuffer cmd, const Texture* tex, const int crop
     const int32_t shift = stereo_pack_whole(movie, mono_pair, hud_windowed) ? 0 : std::clamp(window_shift_pixels(W), 0, (int32_t)W - 1);
     const int32_t r_in = !shift ? 0 : mono_pair ? shift : std::min(window_start_pixels(W), shift);
     const int32_t vcrop = shift ? std::min<int32_t>((int32_t)((uint64_t)shift * H / (2u * W)), (int32_t)(H / 2u) - 1) : 0;
-    const VkOffset3D l_src0{sx + shift, sy + vcrop, 0}, l_src1{sx + (int32_t)W, sy + (int32_t)H - vcrop, 1};
-    const VkOffset3D r_src0{sx + r_in, sy + vcrop, 0}, r_src1{sx + r_in + (int32_t)W - shift, sy + (int32_t)H - vcrop, 1};
+    VkOffset3D l_src0{sx + shift, sy + vcrop, 0}, l_src1{sx + (int32_t)W, sy + (int32_t)H - vcrop, 1};
+    VkOffset3D r_src0{sx + r_in, sy + vcrop, 0}, r_src1{sx + r_in + (int32_t)W - shift, sy + (int32_t)H - vcrop, 1};
+    if (mode == 9 && movie && !mono_pair) {   // (a 3D movie on a very wide headset screen: its farthest brought to the eyes' limit)
+        const int32_t in = (int32_t)std::lround((double)headset_rules::movie_crop(headset_limit()) * W), v = (int32_t)((int64_t)in * H / (2 * W));
+        l_src1.x -= in, r_src0.x += in;
+        l_src0.y += v, r_src0.y += v, l_src1.y -= v, r_src1.y -= v;
+    }
     auto black = [&](VkImage image) {
         const VkClearColorValue zero{{0.0f, 0.0f, 0.0f, 1.0f}};
         const VkImageSubresourceRange all{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
@@ -3033,6 +3083,17 @@ VkImage stereo_eyes_pack(VkCommandBuffer cmd, const Texture* tex, const int crop
             rb.dstOffsets[0] = {(int32_t)W, 0, 0}, rb.dstOffsets[1] = {(int32_t)(2 * W), (int32_t)H, 1};
             pack_eye(cmd, tex, false, left_img, pack_image, lb);
             pack_eye(cmd, tex, w != nullptr, right_img, pack_image, rb);
+        }
+    } else if (mode == 8) {   // (HDMI frame packing: the left eye, the gap, black as the signal's, the right eye)
+        black(pack_image.image);
+        full_barrier(cmd, "barrier (the packed picture cleared for the frame packing's gap)");
+        for (int e = 0; e < 2; e++) {
+            VkImageBlit b{};
+            b.srcSubresource = b.dstSubresource = sub;
+            b.srcOffsets[0] = e ? r_src0 : l_src0, b.srcOffsets[1] = e ? r_src1 : l_src1;
+            const int32_t y = e ? (int32_t)fp.right_y() : 0;
+            b.dstOffsets[0] = {0, y, 0}, b.dstOffsets[1] = {(int32_t)fp.w, y + (int32_t)fp.eye_h, 1};
+            pack_eye(cmd, tex, e && w, e ? right_img : left_img, pack_image, b);
         }
     } else {   // (side by side, cross-view, top and bottom: both pictures scaled into halves)
         const bool tab = mode == 6, swap = mode == 3;
@@ -3988,7 +4049,7 @@ void stereo_eyes_frame_end(VkCommandBuffer cmd, uint64_t frame) {
             stereo_eyes_live = true, shift = true, twins_gen++;
             logf("vk: stereo: %s from frame %llu, the right eye's camera %s; global stores in the right eye: %s",
                  // (the mode's name: from the Stereo 3D row there is no RX_VK_STEREO, and %s of a null pointer is undefined)
-                 kStereoModeNames[std::clamp(stereo_eyes_mode(), 0, 7)], (unsigned long long)(frame + 1), "shifted",
+                 kStereoModeNames[std::clamp(stereo_eyes_mode(), 0, (int)std::size(kStereoModeNames) - 1)], (unsigned long long)(frame + 1), "shifted",
                  global_policy() == 0     ? "left out"
                  : !stores_followed()     ? (global_policy() == 2 ? "run, all the op's storage buffers saved and put back"
                                                                       : "run, the op's storage buffers saved and put back but "
@@ -4091,6 +4152,7 @@ void stereo_eyes_frame_end(VkCommandBuffer cmd, uint64_t frame) {
                 }();
                 conv_state.near_on = near_env, conv_state.nobody = nobody, conv_state.instant_on = instant_env;
                 conv_state.pass_on = pass_env;
+                conv_state.wide = conv_wide();
                 const float subject_was = conv_state.after_cut ? 0.0f : conv_state.subject;   // (this frame's already, if push_look took it)
                 conv_state.see_subject(subject_z);
                 if (clearance_ease_on()) push_follow(subject_was, (float)(ms / 1000.0));

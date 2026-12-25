@@ -29,6 +29,7 @@ VK = ROOT / "gpu" / "vk"
 
 FIXTURE = r"""
 #include "stereo_overlay.h"
+#include <array>
 #include <cstdio>
 using namespace mkwvk;
 static int bad = 0;
@@ -53,7 +54,13 @@ int main() {
     CHECK(t.n == 2 && eq(t.eye[0], 0, 0, 960, 1080), "nothing under them: the window is split");
     t = stereo_overlay_targets(1, 0, 60, 1920, 960, 2.0, 1920, 1080);
     CHECK(t.n == 2 && eq(t.eye[0], 0, 60, 960, 960) && eq(t.eye[1], 960, 60, 960, 960), "a letterboxed picture's place");
-    for (int mode : {0, 4, 5, 7})
+    // HDMI frame packing (8): each eye's own rows of the signal, none in the gap, laid out at the eye's size
+    for (const auto& s : {std::array<uint32_t, 4>{1920, 2205, 1080, 1125}, std::array<uint32_t, 4>{1280, 1470, 720, 750}}) {
+        const OverlayTargets p = stereo_overlay_targets(8, 0, 0, s[0], s[1], s[0] * 49.0 / 24.0 / s[1], s[0], s[1]);
+        CHECK(p.n == 2 && p.eye[0].y == 0 && p.eye[0].h == s[2] && p.eye[1].y == (int32_t)s[3] && p.eye[1].h == s[2], "frame packing: the eyes' rows");
+        CHECK(p.eye[0].w == s[0] && p.eye[1].w == s[0] && p.layout_w == s[0] && p.layout_h == s[2], "frame packing: at the eye's size");
+    }
+    for (int mode : {0, 4, 5, 7, 9})   // (9, the headset: the window shows the left eye alone)
         CHECK(stereo_overlay_targets(mode, 0, 0, 1920, 1080, a, 1920, 1080).n == 0, "interlaced, Leia SR and Off: whole");
     CHECK(stereo_overlay_targets(1, 0, 0, 1920, 1080, a, 0, 0).n == 0, "no window: whole");
 

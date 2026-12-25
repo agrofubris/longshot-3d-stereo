@@ -97,6 +97,34 @@ TEST_CASE("the headset's rules") {
     const Size wide = screen_size(1920, 1080), odd = screen_size(2389, 1000);
     RULE("the picture's shape", near(wide.w / wide.h, 16.0f / 9) && near(odd.w / odd.h, 2.389f) && near(wide.w, odd.w));
     RULE("70 degrees", near(2 * std::atan(wide.w / 2 / kScreenMetres) * 57.29578f, 70));
+    // Stereo 3D's screen: the rows' metres and degrees, the flat screen's own without them; moved, it faces the same way
+    RULE("the rows' distance", near(screen_metres(15), 1.5f) && near(screen_metres(60), 6) && near(screen_metres(0), kScreenMetres) && near(screen_metres(-5), kScreenMetres));
+    RULE("the rows' size", near(screen_width(90, 2), 4) && near(screen_width(70, 3.5f), 4.9015f) && near(screen_width(0, 3.5f), 2 * 3.5f * kScreenHalfWidth));
+    RULE("as wide as asked", near(screen_size(1920, 1080, 4).w, 4) && near(screen_size(1920, 1080, 4).h, 2.25f));
+    for (int yaw = -180; yaw <= 180; yaw += 45) {
+        const Pose head{about(0, 1, 0, (float)yaw), at}, near_by = screen_place(head, 2), far_off = screen_place(head, 5);
+        const Pose moved = screen_moved(near_by, 2, 5);
+        RULE("moved as if set there", near(moved.place.x, far_off.place.x) && near(moved.place.y, far_off.place.y) && near(moved.place.z, far_off.place.z));
+        RULE("facing the same way", near(moved.turn.y, near_by.turn.y) && near(moved.turn.w, near_by.turn.w));
+        RULE("at its distance", near(std::hypot(far_off.place.x - at.x, far_off.place.z - at.z), 5));
+    }
+    // the depth: the infinitely far, as the packed picture shows it (k / (1 - k) of the width), never further apart than the eyes
+    for (const float metres : {1.5f, 3.5f, 6.0f})
+        for (const int degrees : {40, 70, 110})
+            for (const float eyes : {0.0f, 0.055f, 0.063f, 0.072f})
+                for (const float row : {0.005f, 0.03f, 0.1f}) {
+                    const float width = screen_width(degrees, metres), k = depth_held(row, depth_limit(eyes, width));
+                    const float apart = k / (1 - k) * width, own = eyes > 0 ? eyes : kEyesMetres;
+                    RULE("the eyes never turn outwards", apart <= own + 1e-5f);
+                    RULE("and no less than they may", k == row || std::fabs(apart - own) < 1e-5f);
+                    RULE("the row's while it is less", k <= row);
+                }
+    RULE("a distance no head has", near(depth_limit(0.2f, 1), kEyesMetres) && near(depth_limit(0.01f, 1), kEyesMetres) && depth_limit(0.063f, 0) == 0);
+    for (int i = 1; i <= 40; i++) {   // (a movie's farthest: left of the width less the crop, seen over the whole of it again)
+        const float limit = 0.0005f * (float)i, m = movie_crop(limit), far_at = (kMovieFar - m) / (1 - m);
+        RULE("a movie no farther than the eyes", limit >= kMovieFar ? m == 0 : std::fabs(far_at - limit) < 1e-5f);
+    }
+    RULE("the halves of a pair", pair_half(0, 3840, 0).x == 0 && pair_half(0, 3840, 1).x == 1920 && pair_half(0, 3840, 1).w == 1920 && pair_half(0, 3840, 0).w == 1920);
     // an eye of its own turn, either way round, and a straight one
     RULE("canted", eye_turned(about(0, 1, 0, 5)) && eye_turned(about(0, -1, 0, 5)) && eye_turned(about(0, 0, 1, 3)));
     RULE("straight", !eye_turned({}) && !eye_turned({0, 0, 0, -1}) && !eye_turned(about(0, 1, 0, 0.2f)));

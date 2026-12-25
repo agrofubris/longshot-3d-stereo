@@ -20299,7 +20299,8 @@ void draw(VkCommandBuffer cmd, NvnState& s, const DrawArgs& d) {
             dynamic_state(cmd, s, at, topo, d.mesh && !p.fallback, p);
     }
     if (stereo_eyes_vrs_rate()) {   // (stereo: the shading rate matched to the output, stereo_vrs.h; 1x1 elsewhere)
-        const int rate = stereo_eyes_draw_rate(at.n ? at.color[0] : nullptr, at.depth, at.width, at.height);
+        const bool see_through = s.color.blend_en && !depth_writes_enabled(s, at);
+        const int rate = stereo_eyes_draw_rate(at.n ? at.color[0] : nullptr, at.depth, at.width, at.height, see_through);
         if (rate != cb.vrs) {
             uint32_t fw, fh;
             stereo_vrs_size(rate, &fw, &fh);

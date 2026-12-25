@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <future>
@@ -31,6 +32,7 @@
 #include "vk_headset_picture.h"
 #include "vk_internal.h"
 #include "vk_paths.h"
+#include "vk_stereo_eyes.h"   // (stereo_eyes_mode: the Stereo 3D row at VR Headset)
 
 #define XR_NO_PROTOTYPES   // (each function is asked of the runtime: XR_CALLS)
 #define XR_USE_GRAPHICS_API_VULKAN
@@ -75,9 +77,12 @@ constexpr XrViewConfigurationType kViews = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_ST
 constexpr auto kEndWait = std::chrono::seconds(1);     // (how long the runtime has to stop a session the game's close ended)
 constexpr auto kCloseWait = std::chrono::seconds(2);   // (how long the game's close waits for the headset's thread)
 
+/// The eyes' distance the runtime told (say_eyes), read where the separation is worked out (vk_stereo_eyes.cpp eye_k_setting)
+std::atomic<float> eyes_metres{0.0f};
+
 struct Screen {
     XrSwapchain chain = XR_NULL_HANDLE;
-    uint32_t w = 0, h = 0;
+    uint32_t w = 0, h = 0, layers = 1;
     std::vector<VkImage> images;
 };
 
@@ -104,6 +109,7 @@ struct State {
     XrTime place_at = 0;         // (and again from then on: the runtime's recenter; 0 none)
     XrTime aims_jump_at = 0;     // (the same recenter, for the controllers: their poses jump from then on; 0 none)
     rules::Pose place{{}, {0, 0, -rules::kScreenMetres}};
+    float metres = rules::kScreenMetres;   // (how far from the head place is)
 };
 State& st() {
     static State& s = *new State;   // (never destroyed: the thread may outlive a close that gave up)
@@ -175,7 +181,7 @@ void say_no_process() {
 /// The Headset row as the run started (the game's snapshot), before the menu is loaded.
 bool asked() {
     if (env_on("LONGSHOT_PREPARE_ONLY")) return false;   // (the Builder's shader preparation: no game)
-    return settings_start().headset != 0;
+    return settings_start().headset != 0 || stereo_eyes_mode() == 9;   // (or Stereo 3D's own mode for it)
 }
 
 PFN_xrGetInstanceProcAddr open_loader() {
@@ -363,21 +369,22 @@ bool make_commands() {
            ok(vkCreateFence(dev.device, &fi, nullptr, &s.fence), "vkCreateFence");
 }
 
-bool make_screen(Screen& c, uint32_t w, uint32_t h) {
+bool make_screen(Screen& c, uint32_t w, uint32_t h, uint32_t layers) {
     State& s = st();
     XrSwapchainCreateInfo ci{XR_TYPE_SWAPCHAIN_CREATE_INFO};
     ci.usageFlags = XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
     ci.format = s.format;
     ci.sampleCount = 1;
     ci.width = w, ci.height = h;
-    ci.faceCount = ci.arraySize = ci.mipCount = 1;
+    ci.faceCount = ci.mipCount = 1;
+    ci.arraySize = layers;   // (stereo: an eye each)
     if (!ok(HELD(xrCreateSwapchain, s.session, (const XrSwapchainCreateInfo*)&ci, &c.chain), "xrCreateSwapchain")) return false;
     uint32_t n = 0;
     xrEnumerateSwapchainImages(c.chain, 0, &n, nullptr);
     std::vector<XrSwapchainImageVulkanKHR> images(n, {XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR});
     if (!ok(xrEnumerateSwapchainImages(c.chain, n, &n, (XrSwapchainImageBaseHeader*)images.data()), "xrEnumerateSwapchainImages")) return false;
     for (const auto& i : images) c.images.push_back(i.image);
-    c.w = w, c.h = h;
+    c.w = w, c.h = h, c.layers = layers;
     return true;
 }
 
@@ -419,7 +426,7 @@ bool submit_and_wait(const Picture* p) {
     return ok(r, "vkWaitForFences");
 }
 
-/// The next image of the screen's swapchain: the picture (the first layer of it, bit for bit), or black with none
+/// The next image of the screen's swapchain: the picture (each layer of it, bit for bit), or black with none
 bool fill(Screen& c, const Picture* p) {
     State& s = st();
     uint32_t index = 0;
@@ -436,12 +443,12 @@ bool fill(Screen& c, const Picture* p) {
     barrier(s.cmd, dst, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     if (p) {
         VkImageCopy copy{};
-        copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        copy.srcSubresource = copy.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, c.layers};
         copy.extent = {c.w, c.h, 1};
         vkCmdCopyImage(s.cmd, p->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
     } else {
         const VkClearColorValue black{{0, 0, 0, 1}};
-        const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        const VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, VK_REMAINING_ARRAY_LAYERS};
         vkCmdClearColorImage(s.cmd, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &range);
     }
     barrier(s.cmd, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
@@ -453,10 +460,10 @@ bool fill(Screen& c, const Picture* p) {
 /// The screen with another picture in it (black before the first), in a swapchain of that picture's size
 bool show(const Picture* p) {
     State& s = st();
-    const uint32_t w = p ? p->w : 16, h = p ? p->h : 9;
-    if (s.screen.chain && s.screen.w == w && s.screen.h == h) return fill(s.screen, p);
+    const uint32_t w = p ? p->w : 16, h = p ? p->h : 9, layers = p ? p->layers : 1;
+    if (s.screen.chain && s.screen.w == w && s.screen.h == h && s.screen.layers == layers) return fill(s.screen, p);
     Screen c;
-    if (!make_screen(c, w, h) || !fill(c, p)) return false;
+    if (!make_screen(c, w, h, layers) || !fill(c, p)) return false;
     if (s.screen.chain) HELD(xrDestroySwapchain, s.screen.chain);
     s.screen = std::move(c);
     return true;
@@ -482,7 +489,7 @@ void place(XrTime time) {
     rules::Pose head;
     head.turn = {l.pose.orientation.x, l.pose.orientation.y, l.pose.orientation.z, l.pose.orientation.w};
     if (l.locationFlags & XR_SPACE_LOCATION_POSITION_VALID_BIT) head.place = {l.pose.position.x, l.pose.position.y, l.pose.position.z};
-    s.place = rules::screen_place(head);
+    s.place = rules::screen_place(head, s.metres);
     s.placing = false;
 }
 
@@ -498,6 +505,8 @@ void say_eyes(XrTime time) {
     uint32_t n = 0;
     if (s.said_eyes || XR_FAILED(xrLocateViews(s.session, &li, &vs, 2, &n, v)) || !(vs.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT)) return;
     s.said_eyes = true;
+    const XrVector3f &l = v[0].pose.position, &r = v[1].pose.position;
+    eyes_metres.store(std::hypot(r.x - l.x, r.y - l.y, r.z - l.z), std::memory_order_relaxed);
     constexpr float deg = 57.29578f;
     for (int e = 0; e < 2; e++)
         logf("vk: headset: %s eye at %.1f mm, %s, FOV %.1f %.1f %.1f %.1f degrees (left, right, up, down)", e ? "right" : "left",
@@ -513,6 +522,10 @@ bool frame() {
     if (!ok(xrWaitFrame(s.session, &wi, &fs), "xrWaitFrame")) return false;
     const XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};
     if (!ok(HELD(xrBeginFrame, s.session, &bi), "xrBeginFrame")) return false;
+    // (stereo: the screen's distance and size are the player's rows, live; the flat screen's stay as they are)
+    const bool eyes = stereo_eyes_mode() == 9;
+    const float metres = eyes ? rules::screen_metres(settings_now().stereo_headset_distance) : rules::kScreenMetres;
+    if (metres != s.metres) s.place = rules::screen_moved(s.place, s.metres, metres), s.metres = metres;
     if (fs.shouldRender) place(fs.predictedDisplayTime), say_eyes(fs.predictedDisplayTime);
     if (s.aims_jump_at && fs.predictedDisplayTime >= s.aims_jump_at) s.aims_jump_at = 0, controls::recentred();
     controls::frame(s.room, fs.predictedDisplayTime);
@@ -523,13 +536,17 @@ bool frame() {
     q.subImage.swapchain = s.screen.chain;
     q.subImage.imageRect.extent = {(int32_t)s.screen.w, (int32_t)s.screen.h};
     q.pose = {{s.place.turn.x, s.place.turn.y, s.place.turn.z, s.place.turn.w}, {s.place.place.x, s.place.place.y, s.place.place.z}};
-    const rules::Size size = rules::screen_size(s.screen.w, s.screen.h);
+    const rules::Size size = rules::screen_size(s.screen.w, s.screen.h, rules::screen_width(eyes ? settings_now().stereo_headset_size : 0, metres));
     q.size = {size.w, size.h};
-    const XrCompositionLayerBaseHeader* const layers[] = {(const XrCompositionLayerBaseHeader*)&q};
+    // (stereo: the same screen twice, each seen by one eye alone, with that eye's picture on it)
+    XrCompositionLayerQuad right = q;
+    const uint32_t shown = s.screen.layers == 2 ? 2 : 1;
+    if (shown == 2) q.eyeVisibility = XR_EYE_VISIBILITY_LEFT, right.eyeVisibility = XR_EYE_VISIBILITY_RIGHT, right.subImage.imageArrayIndex = 1;
+    const XrCompositionLayerBaseHeader* const layers[] = {(const XrCompositionLayerBaseHeader*)&q, (const XrCompositionLayerBaseHeader*)&right};
     XrFrameEndInfo ei{XR_TYPE_FRAME_END_INFO};
     ei.displayTime = fs.predictedDisplayTime;
     ei.environmentBlendMode = s.blend;
-    ei.layerCount = 1;
+    ei.layerCount = shown;
     ei.layers = layers;
     return ok(HELD(xrEndFrame, s.session, (const XrFrameEndInfo*)&ei), "xrEndFrame");
 }
@@ -615,6 +632,8 @@ void run() {
 }
 
 }  // namespace
+
+float eyes_apart() { return eyes_metres.load(std::memory_order_relaxed); }
 
 // doc: docs/dev/reference/headset.md#off
 void instance_extensions(std::vector<const char*>& want, const std::vector<VkExtensionProperties>& have) {

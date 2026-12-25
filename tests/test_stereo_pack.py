@@ -23,6 +23,7 @@ TEST = r"""
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 #include <vector>
 using namespace mkwvk;
 
@@ -31,6 +32,22 @@ static uint32_t texel(int eye, uint32_t row) { return (uint32_t)(eye + 1) << 24 
 
 int main() {
     const uint32_t bpp = 4;
+    // HDMI 1.4's frame packing: 1080p's 1920x2205 (45 rows between) and 720p's 1280x1470 (30), to the row
+    {
+        const FramePacking a = stereo_frame_packing(1920, 1080, 1920, 2205), b = stereo_frame_packing(1920, 1080, 1280, 1470);
+        assert(a.w == 1920 && a.eye_h == 1080 && a.gap == 45 && a.right_y() == 1125 && a.height() == 2205);
+        assert(b.w == 1280 && b.eye_h == 720 && b.gap == 30 && b.right_y() == 750 && b.height() == 1470);
+        // (a picture of another size still fills the signal's own rows)
+        const FramePacking c = stereo_frame_packing(2560, 1440, 1920, 2205);
+        assert(c.w == 1920 && c.eye_h == 1080 && c.height() == 2205);
+        // (another window: the picture's size, the same proportions)
+        const FramePacking d = stereo_frame_packing(1920, 1080, 1920, 1080), e = stereo_frame_packing(1280, 720, 0, 0);
+        assert(d.w == 1920 && d.eye_h == 1080 && d.gap == 45 && e.eye_h == 720 && e.gap == 30);
+        assert(stereo_frame_packed_window(1920, 2205) && stereo_frame_packed_window(1280, 1470));
+        for (const auto& s : {std::pair<uint32_t, uint32_t>{1920, 1080}, {3840, 2160}, {3840, 1080}, {1920, 2160}, {1920, 2204}, {1920, 2206},
+                              {1919, 2205}, {1280, 2205}, {1920, 1470}, {0, 0}, {0, 2205}, {1920, 0}})
+            assert(!stereo_frame_packed_window(s.first, s.second));
+    }
     for (uint32_t h : {720u, 721u, 1u, 2u, 3u, 1080u})
         for (int mode : {4, 5})
             for (uint32_t window_row : {0u, 1u})
@@ -107,6 +124,43 @@ def source_checks():
     assert "lb.srcOffsets[0] = l_src0, lb.srcOffsets[1] = l_src1;" in pack
     assert "rb.srcOffsets[0] = r_src0, rb.srcOffsets[1] = r_src1;" in pack
     assert "a.srcOffsets[0] = swap ? r_src0 : l_src0;" in pack and "c.srcOffsets[0] = swap ? l_src0 : r_src0;" in pack
+    # (HDMI frame packing, mode 8: the packed picture is the layout's, the gap black, each eye's shared window whole into its own rows,
+    # the left on top; shown at its own shape, never the game's)
+    eyes_src = (ROOT / "gpu/vk/vk_stereo_eyes.cpp").read_text(encoding="utf-8")
+    pack_fn = block(eyes_src, "VkImage stereo_eyes_pack(VkCommandBuffer cmd, const Texture* tex, const int crop[4], uint32_t* width,")
+    assert "stereo_frame_packing(W, H, dev.swap_extent.width, dev.swap_extent.height);" in pack_fn
+    assert "PW = fp.w, PH = fp.height();" in pack_fn
+    fp = pack_fn[pack_fn.index("} else if (mode == 8) {"):]
+    fp = fp[:fp.index("} else {")]
+    assert fp.index("black(pack_image.image);") < fp.index("full_barrier(") < fp.index("pack_eye(")
+    assert "b.srcOffsets[0] = e ? r_src0 : l_src0, b.srcOffsets[1] = e ? r_src1 : l_src1;" in fp
+    assert "const int32_t y = e ? (int32_t)fp.right_y() : 0;" in fp
+    assert "b.dstOffsets[0] = {0, y, 0}, b.dstOffsets[1] = {(int32_t)fp.w, y + (int32_t)fp.eye_h, 1};" in fp
+    assert "pack_eye(cmd, tex, e && w, e ? right_img : left_img, pack_image, b);" in fp
+    replay = (ROOT / "gpu/vk/vk_replay.cpp").read_text(encoding="utf-8")
+    assert "!leia::fills_window(src) && stereo_eyes_mode() != 8 && host" in replay
+    # (the VR Headset, mode 9: the pair at full size; the headset gets all of it as a pair, the window its left half; the VR Headset row
+    # beside a monitor's mode is this mode; the separation held to the eyes' own distance on the screen the rows give, in this mode alone)
+    assert "const bool full_pair = mode == 2 || mode == 7 || mode == 9;" in pack_fn
+    assert "if (stereo_eyes_mode() == 9) packed_crop[2] /= 2;" in replay
+    assert "headset::present(r.cmd, {src, sw, sh, 1, crop, packed && stereo_eyes_mode() == 9}, value);" in replay
+    mode_fn = block(eyes_src, "int stereo_eyes_mode() {")
+    assert "if (!asked || asked == 9 || !settings_start().headset) return asked;" in mode_fn and "return 9;" in mode_fn
+    k_fn = block(eyes_src, "float eye_k_setting() {")
+    assert k_fn.index("if (stereo_eyes_mode() != 9) return k;") < k_fn.index("headset_rules::depth_held(k, headset_limit());")
+    assert "headset_rules::screen_width(now.stereo_headset_size, headset_rules::screen_metres(now.stereo_headset_distance));" in block(eyes_src, "float headset_width() {")
+    assert "float headset_limit() { return headset_rules::depth_limit(headset::eyes_apart(), headset_width()); }" in eyes_src
+    assert "return stereo_eyes_mode() == 9 ? std::min(pct, headset_limit() * 100.0f) : pct;" in eyes_src   # (the HUD behind the screen)
+    assert "if (mode == 9 && movie && !mono_pair) {" in pack_fn and "l_src1.x -= in, r_src0.x += in;" in pack_fn
+    pad = (ROOT / "host/headset_pad.c").read_text(encoding="utf-8")
+    assert "HOS_SETTING_START(headset, 0) != 0 || HOS_SETTING_START(stereo, 0) == 9" in pad
+    xr = (ROOT / "gpu/vk/vk_headset.cpp").read_text(encoding="utf-8")
+    assert "return settings_start().headset != 0 || stereo_eyes_mode() == 9;" in xr
+    frame = block(xr, "bool frame() {")
+    assert "XR_EYE_VISIBILITY_LEFT, right.eyeVisibility = XR_EYE_VISIBILITY_RIGHT, right.subImage.imageArrayIndex = 1;" in frame
+    assert "ei.layerCount = shown;" in frame and "const uint32_t shown = s.screen.layers == 2 ? 2 : 1;" in frame
+    rows = (ROOT / "game/mods/graphics/mod.toml").read_text(encoding="utf-8")
+    assert '"Leia SR (eye tracking)", "HDMI frame packing", "VR Headset"]' in rows
 
 
 def main():

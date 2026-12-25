@@ -64,6 +64,20 @@ What is drawn at the window is not in it: the Insert menu, mod overlays, the Win
 output effects (Colour vision, the CRT filter: they run in the window's scaling pass, at its size; one warn line says so). With
 the headset on there is no HDR surface (`hdr_sdr_headset`), no frame generation, and V-Sync Auto is Off.
 
+## Stereo 3D
+
+(The stereo port.) With Stereo 3D at **VR Headset** (`stereo` 9), or the VR Headset row on beside another 3D mode, each eye sees its own
+picture: the screen in the room is a 3D one. That mode starts the headset by itself. The packing (`vk_stereo_eyes.cpp stereo_eyes_pack`)
+makes both eyes' whole pictures side by side; the copy puts each half in a layer of its image, and the frame ends with two quad layers
+at the same place, the left eye's and the right eye's (`eyeVisibility`, `imageArrayIndex`). The window shows the left eye's picture.
+
+- **The screen's size and distance** are the rows Headset screen size and Headset screen distance, read each frame. Without Stereo 3D it is
+  the flat screen above, 70 degrees wide at 3.5 m.
+- **The depth** is held to the player's eyes: what is infinitely far is never farther apart on the screen than they are
+  (`headset_rules.h depth_limit`: the runtime's distance between the views, 63 mm until it is told, over the screen's width). The Eye
+  separation row counts below that. The HUD's depth behind the screen and the 3D movies' are held to the same.
+- **Not in the headset:** the Insert menu, as above, so these rows are changed at the window or in the launcher.
+
 ## The controllers
 
 The headset's controllers are one more controller, beside the pads SDL and XInput read. `gpu/vk/vk_headset_controls.cpp`

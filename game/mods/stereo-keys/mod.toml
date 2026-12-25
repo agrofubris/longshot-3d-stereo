@@ -27,7 +27,7 @@ help = "A key for playing in 3D: each press, and holding it, changes the setting
 store = "options"
 presetExempt = true
 hideWhen = "stereo == 0"
-place = { tab = "graphics", section = "stereo", after = "stereo_text_float" }
+place = { tab = "graphics", section = "stereo", after = "stereo_headset_distance" }
 
 [[settings]]
 id = "stereo_key_conv_farther"

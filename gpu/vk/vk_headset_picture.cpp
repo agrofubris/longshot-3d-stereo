@@ -75,10 +75,11 @@ void picture_wanted(bool yes) { st().wanted.store(yes, std::memory_order_release
 void present(VkCommandBuffer cmd, const Source& src, uint64_t value) {
     State& s = st();
     if (!s.wanted.load(std::memory_order_acquire)) return;   // (and picture_setup's are there)
-    const PresentSourceRect from = present_source_rect(src.w, src.h, src.crop);
+    const PresentSourceRect from = present_source_rect(src.pair ? src.w / 2 : src.w, src.h, src.pair ? nullptr : src.crop);   // (a pair: an eye's)
     if (!from.w || !from.h) return;
+    const uint32_t layers = src.pair ? 2 : src.layers;
     const PresentAspect aspect{host && host->aspect_ratio ? host->aspect_ratio() : 0.0f};
-    const PresentRect size = present_rect(src.w, src.h, src.crop, std::min(from.w, s.max_w), std::min(from.h, s.max_h), aspect);
+    const PresentRect size = present_rect(from.w, from.h, nullptr, std::min(from.w, s.max_w), std::min(from.h, s.max_h), aspect);
     const uint64_t done = vk_timeline_completed();
     int k;
     {
@@ -89,19 +90,27 @@ void present(VkCommandBuffer cmd, const Source& src, uint64_t value) {
     }
     Slot& sl = s.slots[k];
     const bool same = sl.w == size.w && sl.h == size.h;
-    if (!fit(sl, s.format, size.w, size.h, src.layers)) {
+    if (!fit(sl, s.format, size.w, size.h, layers)) {
         static bool told;
         if (!told) told = true, logf_at(log_warn, "vk: headset: no memory for the game's picture (%ux%u)", size.w, size.h);
         return;
     }
-    if (!same && k == 0) logf("vk: headset: the game's picture %ux%u shown at %ux%u", from.w, from.h, size.w, size.h);
+    if (!same && k == 0)
+        logf("vk: headset: the game's picture %ux%u shown at %ux%u%s", from.w, from.h, size.w, size.h, src.pair ? ", a picture for each eye" : "");
     barrier(cmd, sl.image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkImageBlit b{};
-    b.srcSubresource = b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, src.layers};
+    b.srcSubresource = b.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, src.pair ? 1 : src.layers};
     b.srcOffsets[0] = {(int)from.x, (int)from.y, 0};
     b.srcOffsets[1] = {(int)(from.x + from.w), (int)(from.y + from.h), 1};
     b.dstOffsets[1] = {(int)sl.w, (int)sl.h, 1};
-    vkCmdBlitImage(cmd, src.image, VK_IMAGE_LAYOUT_GENERAL, sl.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_LINEAR);
+    for (int eye = 0; eye < (src.pair ? 2 : 1); eye++) {   // (stereo: each half of the pair into its eye's layer)
+        if (src.pair) {
+            const headset_rules::Half half = headset_rules::pair_half(0, src.w, eye);
+            b.srcOffsets[0].x = (int)half.x, b.srcOffsets[1].x = (int)(half.x + half.w);
+            b.dstSubresource.baseArrayLayer = (uint32_t)eye;
+        }
+        vkCmdBlitImage(cmd, src.image, VK_IMAGE_LAYOUT_GENERAL, sl.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_LINEAR);
+    }
     // (the mods' output effects, Colour vision's and the CRT filter's, run in the window's scaling pass at the window's size:
     // not in this picture, docs/dev/reference/headset.md#the-picture)
     static bool told;
@@ -124,7 +133,7 @@ bool picture_take(uint64_t after, Picture& out) {
     if (k < 0 || s.values[k] <= after) return false;
     s.reading = k;
     const Slot& sl = s.slots[k];
-    out = {sl.image, sl.w, sl.h, s.values[k], vk_timeline()};
+    out = {sl.image, sl.w, sl.h, s.values[k], vk_timeline(), sl.layers};
     return true;
 }
 void picture_give() {

@@ -19,6 +19,7 @@ struct Picture {
     uint32_t w = 0, h = 0;            // (square pixels)
     uint64_t value = 0;               // (the replay's timeline when it was done: one more for each picture)
     VkSemaphore done = VK_NULL_HANDLE;   // (that timeline: a copy on the session's own queue waits for value on it)
+    uint32_t layers = 1;              // (2: an eye each, the left eye's first)
 };
 /// The newest picture the GPU has done, when it is newer than after: not written again until picture_give()
 bool picture_take(uint64_t after, Picture& out);
