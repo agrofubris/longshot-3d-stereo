@@ -228,6 +228,7 @@ std::vector<DiffJob> diff_jobs;
 // a two-row pitch, the eyes' rows alternating, and from it into the packed picture: five transfers, as Star Fox 3D 1.1.2's,
 // where one copy region a screen row cost 2.5 ms of GPU at 1080p)
 Twin il_half[2];
+Twin pack_mid[2];   // (each half's picture between the packing's filter's two steps, pack_scale)
 Scratch il_buf;
 uint32_t il_w = 0, il_h = 0;
 VkFormat il_format = VK_FORMAT_UNDEFINED;
@@ -858,6 +859,8 @@ void release_twins() {
     if (pack_image.image) destroy_twin(pack_image), pack_image = Twin{};
     for (Twin& h : il_half)
         if (h.image) destroy_twin(h), h = Twin{};
+    for (Twin& m : pack_mid)
+        if (m.image) destroy_twin(m), m = Twin{};
     if (il_buf.buffer) destroy_buffer(il_buf.buffer, il_buf.allocation), il_buf = Scratch{};
     il_w = il_h = 0;
     ::mkwvk::movie_stereo_release();
@@ -2737,14 +2740,49 @@ bool pack_scale_format(VkFormat format) {
     return (props.optimalTilingFeatures & need) == need;
 }
 
+/// The picture between the filter's two steps, made again when it is another size; nullptr: no memory for it. The two by turns, as a
+/// packing scales two halves with no barrier between them: with no right eye both are of the left one's picture
+Twin* pack_mid_image(VkCommandBuffer cmd, uint32_t w, uint32_t h, VkFormat format) {
+    static uint32_t turn = 0;
+    Twin& m = pack_mid[turn++ & 1];
+    if (m.image && m.width == w && m.height == h && m.format == format) return &m;
+    if (m.image) {
+        Readback old;   // (the last one freed once the work that used it is done)
+        old.marker = true;
+        old.free_twins.push_back(std::move(m));
+        readbacks.push_back(std::move(old));
+    }
+    m = Twin{};
+    m.format = format, m.aspect = VK_IMAGE_ASPECT_COLOR_BIT, m.width = w, m.height = h, m.storage = true;
+    VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ci.imageType = VK_IMAGE_TYPE_2D, ci.format = format, ci.extent = {w, h, 1};
+    ci.mipLevels = ci.arrayLayers = 1, ci.samples = VK_SAMPLE_COUNT_1_BIT;
+    ci.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
+    if (!create_image(ci, m.image, m.allocation)) {
+        m = Twin{};
+        return nullptr;
+    }
+    VkImageMemoryBarrier2 b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    b.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, b.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.image = m.image, b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    di.imageMemoryBarrierCount = 1, di.pImageMemoryBarriers = &b;
+    vkCmdPipelineBarrier2(cmd, &di);
+    return &m;
+}
+
 /// An eye of the presented picture (tex, right: its twin, or the picture itself when it has none) into dst, as b would blit it,
-/// with the packing's filter when a side of it grows. False: not its case, or not here, and nothing recorded: b's linear blit
+/// with the packing's filter when a side of it grows or shrinks by no whole number. False: not its case, or not here, and nothing
+/// scaled: b's linear blit
 bool pack_scale(VkCommandBuffer cmd, const Texture* tex, bool right, Twin& dst, const VkImageBlit& b) {
     const auto size = [](const VkOffset3D* o, int axis) { return axis ? o[1].y - o[0].y : o[1].x - o[0].x; };
     const StereoScale pc{{b.srcOffsets[0].x, b.srcOffsets[0].y}, {size(b.srcOffsets, 0), size(b.srcOffsets, 1)},
                          {b.dstOffsets[0].x, b.dstOffsets[0].y}, {size(b.dstOffsets, 0), size(b.dstOffsets, 1)}};
     if (pc.src_size[0] <= 0 || pc.src_size[1] <= 0 || pc.dst_size[0] <= 0 || pc.dst_size[1] <= 0 ||
-        !stereo_pack_grows(pc.src_size[0], pc.src_size[1], pc.dst_size[0], pc.dst_size[1]))
+        !(stereo_pack_grows(pc.src_size[0], pc.src_size[1], pc.dst_size[0], pc.dst_size[1]) ||
+          stereo_pack_uneven(pc.src_size[0], pc.dst_size[0]) || stereo_pack_uneven(pc.src_size[1], pc.dst_size[1])))
         return false;
     const int rgb10 = dst.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32;
     if (!dst.storage || !(tex->usage & VK_IMAGE_USAGE_SAMPLED_BIT) || tex->format != dst.format || !pack_scale_init(rgb10)) return false;
@@ -2756,24 +2794,41 @@ bool pack_scale(VkCommandBuffer cmd, const Texture* tex, bool right, Twin& dst, 
                                                            VkComponentMapping{}, VK_IMAGE_USAGE_SAMPLED_BIT)
                                    : texture_view(const_cast<Texture*>(tex), &nt, nullptr, VK_IMAGE_VIEW_TYPE_2D, ViewUse::Sample, nullptr,
                                                   dst.format);
-    const VkImageView to = twin_view_on(dst, VK_IMAGE_VIEW_TYPE_2D, dst.format, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1, VkComponentMapping{},
-                                        VK_IMAGE_USAGE_STORAGE_BIT);
-    if (!from || !to) return false;
-    const VkDescriptorImageInfo ii[2] = {{VK_NULL_HANDLE, from, VK_IMAGE_LAYOUT_GENERAL}, {VK_NULL_HANDLE, to, VK_IMAGE_LAYOUT_GENERAL}};
-    VkWriteDescriptorSet wr[2]{};
-    for (uint32_t i = 0; i < 2; i++) {
-        wr[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
-        wr[i].dstBinding = i, wr[i].descriptorCount = 1, wr[i].pImageInfo = &ii[i];
-        wr[i].descriptorType = i ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
-    }
+    if (!from) return false;
+    const auto view = [](Twin& w, VkImageUsageFlags usage) {
+        return twin_view_on(w, VK_IMAGE_VIEW_TYPE_2D, w.format, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1, VkComponentMapping{}, usage);
+    };
+    StereoScale step[2];
+    const int steps = stereo_pack_steps(pc, step);
+    // (the picture between: as wide or as high as the whole picture along the side its step leaves alone, as the crop moves with the row)
+    Twin* const mid = steps == 2 ? pack_mid_image(cmd, step[0].dst_size[0] == pc.src_size[0] ? tex->width : (uint32_t)step[0].dst_size[0],
+                                                  step[0].dst_size[1] == pc.src_size[1] ? tex->height : (uint32_t)step[0].dst_size[1], dst.format)
+                                 : nullptr;
+    if (steps == 2 && !mid) return false;
+    const VkImageView in[2] = {from, mid ? view(*mid, VK_IMAGE_USAGE_SAMPLED_BIT) : VK_NULL_HANDLE};
+    const VkImageView out[2] = {mid ? view(*mid, VK_IMAGE_USAGE_STORAGE_BIT) : view(dst, VK_IMAGE_USAGE_STORAGE_BIT),
+                                mid ? view(dst, VK_IMAGE_USAGE_STORAGE_BIT) : VK_NULL_HANDLE};
+    for (int s = 0; s < steps; s++)
+        if (!in[s] || !out[s]) return false;
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pack_filter.pipe[rgb10]);
-    vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pack_filter.layout, 0, 2, wr);
-    vkCmdPushConstants(cmd, pack_filter.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
-    vkCmdDispatch(cmd, ((uint32_t)pc.dst_size[0] + 7) / 8, ((uint32_t)pc.dst_size[1] + 7) / 8, 1);
+    for (int s = 0; s < steps; s++) {
+        if (s) full_barrier(cmd, "barrier (between the packing's filter's steps)");
+        const VkDescriptorImageInfo ii[2] = {{VK_NULL_HANDLE, in[s], VK_IMAGE_LAYOUT_GENERAL}, {VK_NULL_HANDLE, out[s], VK_IMAGE_LAYOUT_GENERAL}};
+        VkWriteDescriptorSet wr[2]{};
+        for (uint32_t i = 0; i < 2; i++) {
+            wr[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            wr[i].dstBinding = i, wr[i].descriptorCount = 1, wr[i].pImageInfo = &ii[i];
+            wr[i].descriptorType = i ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+        }
+        vkCmdPushDescriptorSetKHR(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pack_filter.layout, 0, 2, wr);
+        vkCmdPushConstants(cmd, pack_filter.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof step[s], &step[s]);
+        vkCmdDispatch(cmd, ((uint32_t)step[s].dst_size[0] + 7) / 8, ((uint32_t)step[s].dst_size[1] + 7) / 8, 1);
+    }
     draw_state_disturbed();
     if (!pack_filter.told) {
         pack_filter.told = true;
-        logf("vk: stereo: the packing's filter: Catmull-Rom on the sides an eye's picture grows (%dx%d of it shown in %dx%d), %s",
+        logf("vk: stereo: the packing's filter: Catmull-Rom on the sides an eye's picture grows, Lanczos-3 where one shrinks unevenly "
+             "(%dx%d of it shown in %dx%d), %s",
              pc.src_size[0], pc.src_size[1], pc.dst_size[0], pc.dst_size[1], rgb10 ? "RGB10A2" : "RGBA8");
     }
     return true;

@@ -50,14 +50,27 @@ inline bool stereo_pack_whole(bool movie, bool mono, bool windowed) { return mov
 
 /// (the packing's filter, shaders/stereo_scale.comp) Whether an eye's picture, src texels of it shown in dst of the packed one,
 /// grows along either side: the window's crop (pair_shift_pixels) is stretched back to the picture's size, 3 to 6 % each way,
-/// and the linear filter softened every texel of it. Such a side is made with Catmull-Rom; one that shrinks or keeps its
-/// size stays what a linear blit makes
+/// and the linear filter softened every texel of it. Such a side is made with Catmull-Rom
 inline bool stereo_pack_grows(int32_t src_w, int32_t src_h, int32_t dst_w, int32_t dst_h) { return dst_w > src_w || dst_h > src_h; }
 
 /// stereo_scale.comp's push constants: the part of the eye's picture shown, and where it goes in the packed one (texels)
 struct StereoScale {
     int32_t src_at[2], src_size[2], dst_at[2], dst_size[2];
 };
+/// Whether a side shrinks by no whole number: made with Lanczos-3 as wide as the step, as the linear filter's two texels left bands on
+/// the screen (the crop's 1048 rows into 540). A side that keeps its size or shrinks by a whole number (no crop: a movie, a flat frame)
+/// stays what a linear blit makes. The shader's own rule: `uneven`
+inline bool stereo_pack_uneven(int32_t src, int32_t dst) { return dst > 0 && dst < src && src % dst != 0; }
+/// The dispatches an eye's scaling takes: one, or two through a picture between, the uneven side first, when the other side changes too
+inline int stereo_pack_steps(const StereoScale& p, StereoScale step[2]) {
+    const bool x = stereo_pack_uneven(p.src_size[0], p.dst_size[0]), y = stereo_pack_uneven(p.src_size[1], p.dst_size[1]);
+    step[0] = p;
+    if ((!x && !y) || (y ? p.src_size[0] == p.dst_size[0] : p.src_size[1] == p.dst_size[1])) return 1;
+    const int32_t w = y ? p.src_size[0] : p.dst_size[0], h = y ? p.dst_size[1] : p.src_size[1];
+    step[0] = {{p.src_at[0], p.src_at[1]}, {p.src_size[0], p.src_size[1]}, {0, 0}, {w, h}};
+    step[1] = {{0, 0}, {w, h}, {p.dst_at[0], p.dst_at[1]}, {p.dst_size[0], p.dst_size[1]}};
+    return 2;
+}
 
 /// (HDMI frame packing, mode 8) HDMI 1.4's 3D signal, as a 3D Blu-ray's: the left eye's whole picture, a gap, the right eye's
 /// under it. 1920x2205 is 1080 rows, 45 and 1080; 1280x1470 is 720, 30 and 720: in both 24, 1 and 24 parts of 49

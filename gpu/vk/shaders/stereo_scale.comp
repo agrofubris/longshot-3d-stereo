@@ -2,7 +2,10 @@
 #extension GL_EXT_samplerless_texture_functions : require
 // (stereo, vk_stereo_eyes.cpp pack_scale) An eye's picture, the part of it the stereo window shows, scaled into its place in the
 // packed picture. A side that grows (the window's crop stretched back, 3 to 6 %) is made with Catmull-Rom, kept within the
-// four texels around the place so no edge of the HUD's gets a halo; a side that shrinks or keeps its size is made as
+// four texels around the place so no edge of the HUD's gets a halo. A side that shrinks by no whole number (the crop's 1048
+// rows of 1080 into half the picture's 540) is made with Lanczos-3 as wide as its step: the linear filter's two rows made some
+// rows sharp and some soft, bands that stay on the screen as the picture moves, the more so with rows shaded in pairs
+// (stereo_vrs.h; 3D_fanatic's report, 2026-12-26). One that keeps its size or shrinks by a whole number is made as
 // vkCmdBlitImage's linear filter makes it, which this replaces. At the same size each texel is its own, exactly
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 0) uniform texture2D uSrc;
@@ -20,7 +23,20 @@ vec4 catmull(float f) {
     const float f2 = f * f, f3 = f2 * f;
     return vec4(-0.5 * f3 + f2 - 0.5 * f, 1.5 * f3 - 2.5 * f2 + 1.0, -1.5 * f3 + 2.0 * f2 + 0.5 * f, 0.5 * f3 - 0.5 * f2);
 }
+
 vec4 weights(bool grows, float f) { return grows ? catmull(f) : vec4(0.0, 1.0 - f, f, 0.0); }
+
+// a side that shrinks by no whole number, and how wide its filter is, in texels to a step of Lanczos-3's: a tenth over the side's own
+// step, which takes a pair of rows shaded as one down too; at most 2.5 (15 texels). The other side then keeps its size: where it changes
+// too, pack_scale makes it in a second step (stereo_pack.h stereo_pack_steps), a third of the texels read that both at once would
+bool uneven(int src, int dst) { return dst < src && src % dst != 0; }
+float wide(int src, int dst) { return min(float(src) / float(dst) * 1.1, 2.5); }
+float lanczos3(float t) {
+    if (abs(t) < 1e-3) return 1.0;
+    if (abs(t) >= 3.0) return 0.0;
+    const float a = 3.14159265 * t;
+    return 3.0 * sin(a) * sin(a / 3.0) / (a * a);
+}
 
 // (clamped to the part shown: what the window's crop leaves out is never read)
 vec4 texel(ivec2 p) { return texelFetch(uSrc, pc.src_at + clamp(p, ivec2(0), pc.src_size - 1), 0); }
@@ -28,20 +44,34 @@ vec4 texel(ivec2 p) { return texelFetch(uSrc, pc.src_at + clamp(p, ivec2(0), pc.
 void main() {
     const ivec2 g = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(g, pc.dst_size))) return;
-    const bvec2 grows = greaterThan(pc.dst_size, pc.src_size);
     const vec2 s = (vec2(g) + 0.5) * vec2(pc.src_size) / vec2(pc.dst_size) - 0.5;
     const ivec2 i0 = ivec2(floor(s));
     const vec2 f = s - vec2(i0);
-    const vec4 wx = weights(grows.x, f.x), wy = weights(grows.y, f.y);
+    const vec4 wx = weights(pc.dst_size.x > pc.src_size.x, f.x), wy = weights(pc.dst_size.y > pc.src_size.y, f.y);
+    const bool rows = uneven(pc.src_size.y, pc.dst_size.y);
     vec4 sum = vec4(0.0), lo = vec4(1e9), hi = vec4(-1e9);
-    for (int y = 0; y < 4; y++) {
-        if (wy[y] == 0.0) continue;
-        for (int x = 0; x < 4; x++) {
-            if (wx[x] == 0.0) continue;
-            const vec4 c = texel(i0 + ivec2(x - 1, y - 1));
-            sum += wx[x] * wy[y] * c;
-            if (x == 1 || x == 2) if (y == 1 || y == 2) lo = min(lo, c), hi = max(hi, c);
+    if (!rows && !uneven(pc.src_size.x, pc.dst_size.x)) {
+        for (int y = 0; y < 4; y++) {
+            if (wy[y] == 0.0) continue;
+            for (int x = 0; x < 4; x++) {
+                if (wx[x] == 0.0) continue;
+                const vec4 c = texel(i0 + ivec2(x - 1, y - 1));
+                sum += wx[x] * wy[y] * c;
+                if (x == 1 || x == 2) if (y == 1 || y == 2) lo = min(lo, c), hi = max(hi, c);
+            }
         }
+    } else {
+        // (a along the uneven side; across it the place's own texel, that side's size kept. The result is kept within the texels
+        // under the filter's middle: the two around the place alone would bring half the bands back)
+        const float sa = rows ? s.y : s.x, wa = rows ? wide(pc.src_size.y, pc.dst_size.y) : wide(pc.src_size.x, pc.dst_size.x);
+        float total = 0.0;
+        for (int a = int(ceil(sa - 3.0 * wa)); float(a) < sa + 3.0 * wa; a++) {
+            const float ta = (float(a) - sa) / wa, va = lanczos3(ta);
+            const vec4 c = texel(rows ? ivec2(g.x, a) : ivec2(a, g.y));
+            total += va, sum += va * c;
+            if (abs(ta) < 1.0) lo = min(lo, c), hi = max(hi, c);
+        }
+        sum = 1.0 / total * sum;
     }
     imageStore(uDst, pc.dst_at + g, clamp(sum, lo, hi));
 }
