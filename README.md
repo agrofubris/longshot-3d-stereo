@@ -223,8 +223,10 @@ Report bugs of this edition [here](../../issues/new/choose), not to the Longshot
   a `report.txt` whose last line is a link: the link opens the form here with your PC and version filled in, and you
   drag the folder's files into it. After a crash, **Report manually** in the crash window opens the form
   and copies the report for you to paste.
-- By hand: say which CPU, GPU and GPU driver you use, your display and the Stereo 3D mode, and attach `longshot_log.txt`
-  from the game folder's `diagnostics\logs`, taken right after the problem.
+- By hand: say which CPU, GPU and GPU driver you use, your display and the Stereo 3D mode, and attach `longshot_log.txt`,
+  taken right after the problem. It's inside the folder you unzipped, in
+  `LongshotStereo\builds\default\diagnostics\logs` (Windows may show it as just `longshot_log`). `longshot_log.1.txt` to
+  `.4.txt` are the four sessions before.
 - For a picture problem in 3D, say where in the game it happens and, if you can, attach a screenshot in **Side by side
   (full)**.
 
