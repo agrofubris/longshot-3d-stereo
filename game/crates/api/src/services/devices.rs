@@ -345,6 +345,7 @@ fn output_start(at_start: &LsSettings) -> output::Start {
     output::Start {
         handheld: at_start.handheld_profile != 0,
         headset: at_start.headset != 0,
+        full_pair: full_pair(at_start),
         ultrawide: at_start.ultrawide > 0,
         size: (side(at_start.output_res_w), side(at_start.output_res_h)),
         forced_modes: std::env::var("HOS_DISPLAY_MODES").ok(),
@@ -355,8 +356,20 @@ fn output_start(at_start: &LsSettings) -> output::Start {
     }
 }
 
-fn screens() -> output::Screens {
-    let (window, main) = host::screen_sizes_fresh();
+/// Whether both eyes go side by side at full size into the screen, as the host reads it (host/nn_applet.c hos_stereo_full_pair).
+fn full_pair(at_start: &LsSettings) -> bool {
+    let env = host_sys::paths::switch("RX_VK_STEREO").filter(|e| !e.is_empty());
+    at_start.headset == 0 && env.map_or(at_start.stereo == 2, |e| e == "sbs_full")
+}
+
+/// The window's screen and the main one as the picture takes them: with a full pair, one eye's size of a screen that holds both.
+fn eye_sizes((window, main): host::ScreenSizes, pair: bool) -> host::ScreenSizes {
+    let eye = |size: output::Size| if pair { wide_size::eye_of_pair(size) } else { size };
+    (window.map(eye), main.map(eye))
+}
+
+fn screens(pair: bool) -> output::Screens {
+    let (window, main) = eye_sizes(host::screen_sizes_fresh(), pair);
     output::Screens { modes: host::screen_modes(), window, main }
 }
 
@@ -365,9 +378,10 @@ fn screens() -> output::Screens {
 /// modes are read only when a size or the monitor changed. The system is asked under neither lock.
 fn follow_screen(monitor: Option<String>) {
     static FOLLOWED: Mutex<Option<String>> = Mutex::new(None);
-    let Some((windowed, same_sizes)) = with_output(|o| {
-        let (window, main) = host::screen_sizes();
-        o.as_ref().map(|o| (o.windowed(), o.same_sizes(window, main)))
+    let Some((windowed, same_sizes, pair)) = with_output(|o| {
+        let o = o.as_ref()?;
+        let (window, main) = eye_sizes(host::screen_sizes(), o.full_pair());
+        Some((o.windowed(), o.same_sizes(window, main), o.full_pair()))
     }) else {
         return;
     };
@@ -381,7 +395,7 @@ fn follow_screen(monitor: Option<String>) {
     if !first && !moved && same_sizes {
         return;
     }
-    let now = screens();
+    let now = screens(pair);
     with_output(|o| {
         let Some(o) = o else { return };
         if first {
@@ -481,7 +495,7 @@ fn applied_part(now: &LsSettings, at_start: &LsSettings) {
     let side = |v: i32| u32::try_from(v).unwrap_or(0);
     with_output(|o| {
         let o = o.get_or_insert_with(|| {
-            let o = output::Output::new(output_start(at_start), screens());
+            let o = output::Output::new(output_start(at_start), screens(full_pair(at_start)));
             host_sys::log::info(&o.summary());
             o
         });
@@ -540,7 +554,7 @@ fn capabilities_part(c: &mut LsCapabilities) {
     with_output(|o| match o {
         Some(o) => o.capabilities(c),
         // (asked before the first snapshot: the sizes the screen offers, no size of the player's own yet)
-        None => output::Output::new(output::Start::default(), screens()).capabilities(c),
+        None => output::Output::new(output::Start::default(), screens(false)).capabilities(c),
     });
 }
 

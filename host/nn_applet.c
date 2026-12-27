@@ -201,6 +201,15 @@ int hos_output_parse(const char *text, uint32_t *w, uint32_t *h) {   /* (an expl
     *w = old[i][0], *h = old[i][1];
     return 1;
 }
+/* (stereo 3D) Whether both eyes go side by side at full size into the screen (Stereo 3D at Side by side (full), 2; RX_VK_STEREO over
+   it, as gpu/vk/vk_stereo_eyes.cpp reads it; the VR Headset row takes the 3D to the headset): the screen, and an Output
+   resolution of its shape, are then the pair's, and the picture drawn is one eye's (hos_eye_width). Drawn at the 3840 x 1080 of
+   XR glasses, each eye's 32:9 view was squeezed into its 16:9 half (2026-12-27) */
+int hos_stereo_full_pair(void) {
+    if (HOS_SETTING_START(headset, 0) != 0) return 0;
+    const char *e = getenv("RX_VK_STEREO");
+    return e && *e ? !strcmp(e, "sbs_full") : HOS_SETTING_START(stereo, 0) == 2;
+}
 static uint32_t output_w, output_h;   /* (the explicit size; 0: the game's own) */
 static int output_mode(void) {   /* (an explicit size: 1; the game's own: 0) */
     static int read;
@@ -213,9 +222,16 @@ static int output_mode(void) {   /* (an explicit size: 1; the game's own: 0) */
            hos_output_default; the menu's first start saves the same. A 2048 x 1152 screen: the game's own reduced size, as
            hos_output_parse reads what the menu saves for it. The window's thread made the window before the game's thread
            starts: the screen is known) */
-        const int sw = GetSystemMetrics(SM_CXSCREEN), sh = GetSystemMetrics(SM_CYSCREEN);
+        int sw = GetSystemMetrics(SM_CXSCREEN);
+        const int sh = GetSystemMetrics(SM_CYSCREEN), pair = hos_stereo_full_pair();
+        if (pair && sw > 0 && sh > 0) sw = (int)hos_eye_width((uint32_t)sw, (uint32_t)sh);
         const int fresh = !handheld() && !chosen;
         if (fresh) hos_output_default(sw > 0 ? (uint32_t)sw : 0, sh > 0 ? (uint32_t)sh : 0, &output_w, &output_h);
+        else if (pair && output_w && hos_eye_width(output_w, output_h) != output_w) {
+            hos_log("oe: output resolution %ux%u is both eyes', side by side at full size: %ux%u each", output_w, output_h,
+                    hos_eye_width(output_w, output_h), output_h);
+            output_w = hos_eye_width(output_w, output_h);
+        }
         if (output_w == 2048 && output_h == 1152) output_w = output_h = 0;
         if (output_w)
             hos_log("oe: output resolution %ux%u%s", output_w, output_h,

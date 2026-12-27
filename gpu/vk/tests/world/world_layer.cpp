@@ -316,14 +316,14 @@ TEST_CASE("the right eye's camera is the one the game's own draws have in it (st
     REQUIRE(stereo_block_patch(block.data(), STEREO_BLOCK_BYTES, 0.0f, k, conv));
     float game[16], ours[16];
     std::memcpy(game, block.data() + 0x30, sizeof game), std::memcpy(ours, vp, sizeof ours);
-    REQUIRE(stereo_view_projection_patch(ours, p, k, conv, 0));
+    REQUIRE(stereo_view_projection_patch(ours, p, 0.0f, k, conv, 0));
     for (int i = 0; i < 16; i++) CHECK(ours[i] == doctest::Approx(game[i]).epsilon(1e-5));
 
     // (HOS_STEREO_CAMERA=projection's: the pair's turn in the matrix itself)
     REQUIRE(stereo_block_patch_projection(turned.data(), STEREO_BLOCK_BYTES, 0.0f, k, conv));
     float in_p[16];
     std::memcpy(game, turned.data() + 0x30, sizeof game), std::memcpy(in_p, vp, sizeof in_p);
-    REQUIRE(stereo_view_projection_patch(in_p, p, k, conv, 1));
+    REQUIRE(stereo_view_projection_patch(in_p, p, 0.0f, k, conv, 1));
     for (int i = 0; i < 16; i++) CHECK(in_p[i] == doctest::Approx(game[i]).epsilon(1e-5));
 
     // (the parallax: with the pair's turn, 2 k of the half picture's width, a point at the focus is at one place in both eyes, a
@@ -346,6 +346,6 @@ TEST_CASE("the right eye's camera is the one the game's own draws have in it (st
     }
     float flat[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, same[16];
     std::memcpy(same, vp, sizeof same);
-    CHECK_FALSE(stereo_view_projection_patch(same, flat, k, conv, 0));   // (an orthographic one: left as it was)
+    CHECK_FALSE(stereo_view_projection_patch(same, flat, 0.0f, k, conv, 0));   // (an orthographic one: left as it was)
     CHECK(std::memcmp(same, vp, sizeof same) == 0);
 }

@@ -44,6 +44,7 @@ HARNESS = r'''
 #include <map>
 #include <vector>
 #include "stereo_math.h"
+static float stereo_eyes_wide() { return 0.0f; }   // (16:9)
 int failures = 0;
 #define CHECK(x) do { if (!(x)) std::printf("FAIL line %d: %s\n", __LINE__, #x), failures++; } while (0)
 struct VkCommandBuffer {};

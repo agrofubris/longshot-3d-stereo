@@ -22,6 +22,7 @@
 #include "stereo_conv.h"   // (automatic convergence, the HUD's shift, mirrored cameras: milestone 5)
 #include "stereo_menu.h"   // (the pause menu's 3D models in the window its panes are in: HOS_STEREO_MENU_FIT)
 #include "stereo_math.h"   // (stereo_block_patch: the right eye's camera)
+#include "stereo_shape.h"  // (a picture that is not 16:9: whose camera is its own, where the 16:9 frame lies in it)
 #include "stereo_matcap_progs.h"
 #include "stereo_vrs.h"    // (the matched shading rate)
 #include "vk_present_rect.h"   // (interlaced at the window's size: the picture's rectangle there)
@@ -537,6 +538,8 @@ int pair_shift_pixels(uint32_t w) {
     return (int)std::lround((double)stereo_pair_shift(eye_k()) / 2.0 * (double)w);
 }
 
+// The 16:9 frame's share of the picture (stereo_shape.h)
+static StereoShape picture_shape() { return stereo_shape(stereo_eyes_wide()); }
 // The Full view row: the game's main camera opened by what the crop cuts off (stereo_eyes_lens_ppm). HOS_STEREO_LENS over it
 bool lens_setting() {
     static const char* const e = getenv("HOS_STEREO_LENS");
@@ -708,6 +711,7 @@ void conv_read(Readback& r) {
         }
         for (int i = 0; i < kConvText; i++)
             if (!std::isfinite(dist[kConvText0 + i])) dist[kConvText0 + i] = 0.0f;
+        text_depth.su = picture_shape().su;
         stereo_text_note(&text_depth, dist + kConvText0);
     }
     // (aiming reticle depth: nearest valid distance among the 3x3 tap right under the crosshair dot; 0 = sky / infinity)
@@ -748,6 +752,7 @@ void conv_read(Readback& r) {
 // Kept here until the frame's end hands it to that frame's marker, read once its work is done)
 Readback grid_pending;
 void conv_sample(VkCommandBuffer cmd) {
+    const StereoShape shape = picture_shape();
     const Texture* t = conv_depth;
     conv_depth = nullptr;
     if (grid_pending.conv_buf || !t || t->id != conv_depth_id || !t->image || !(t->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) ||
@@ -764,8 +769,8 @@ void conv_sample(VkCommandBuffer cmd) {
     for (int j = 0; j < kConvGY; j++)
         for (int i = 0; i < kConvGX; i++) {
             // (cover 5%..95% of the screen: the near-wall clearance reads its right side; center [6..17]x[3..12] feeds StereoConv)
-            const float fx = 0.05f + 0.90f * ((float)i + 0.5f) / (float)kConvGX;
-            const float fy = 0.05f + 0.90f * ((float)j + 0.5f) / (float)kConvGY;
+            const float fx = stereo_shape_out(shape.su, 0.05f + 0.90f * ((float)i + 0.5f) / (float)kConvGX);
+            const float fy = stereo_shape_out(shape.sv, 0.05f + 0.90f * ((float)j + 0.5f) / (float)kConvGY);
             const uint32_t x = std::min<uint32_t>(t->width ? t->width - 1 : 0, (uint32_t)((float)t->width * fx));
             const uint32_t y = std::min<uint32_t>(t->height ? t->height - 1 : 0, (uint32_t)((float)t->height * fy));
             VkBufferImageCopy& c = regions[j * kConvGX + i];
@@ -792,7 +797,7 @@ void conv_sample(VkCommandBuffer cmd) {
     for (int j = 0; j < 3; j++)
         for (int i = 0; i < 8; i++) {
             const uint32_t idx = (uint32_t)(kConvGX * kConvGY + kConvEdge + j * 8 + i);
-            const float fx = 0.20f + 0.60f * ((float)i + 0.5f) / 8.0f;
+            const float fx = stereo_shape_out(shape.su, 0.20f + 0.60f * ((float)i + 0.5f) / 8.0f);
             const uint32_t x = std::min<uint32_t>(t->width ? t->width - 1 : 0, (uint32_t)((float)t->width * fx));
             const uint32_t y = std::min<uint32_t>(t->height ? t->height - 1 : 0, (uint32_t)((float)t->height * sy_sub[j]));
             VkBufferImageCopy& c = regions[idx];
@@ -826,7 +831,7 @@ void conv_sample(VkCommandBuffer cmd) {
     for (int j = 0; j < STEREO_TEXT_ROWS; j++)
         for (int i = 0; i < STEREO_TEXT_COLS; i++) {
             const uint32_t idx = (uint32_t)(kConvText0 + j * STEREO_TEXT_COLS + i);
-            const uint32_t x = std::min<uint32_t>(t->width ? t->width - 1 : 0, (uint32_t)((float)t->width * stereo_text_u(i)));
+            const uint32_t x = std::min<uint32_t>(t->width ? t->width - 1 : 0, (uint32_t)((float)t->width * stereo_shape_out(shape.su, stereo_text_u(i))));
             const uint32_t y = std::min<uint32_t>(t->height ? t->height - 1 : 0, (uint32_t)((float)t->height * stereo_text_v(j)));
             VkBufferImageCopy& c = regions[idx];
             c = VkBufferImageCopy{};
@@ -1533,6 +1538,8 @@ uint32_t pack_tmp_w = 0, pack_tmp_h = 0;
 
 
 int stereo_eyes_row() { return std::clamp(settings_start().stereo, 0, (int)std::size(kStereoModeNames) - 1); }
+float stereo_eyes_wide() { return host && host->aspect_ratio ? host->aspect_ratio() : 0.0f; }
+
 int stereo_eyes_mode() {
     // (the VR Headset row on beside a monitor's 3D mode: the headset would show the packed picture flat, both eyes in each; the
     // 3D is the headset's then)
@@ -3441,7 +3448,7 @@ bool stereo_eyes_occlusion_left(uint8_t* block, uint64_t n) {
     if (len < STEREO_OCC_AT + 4u * STEREO_OCC_W * STEREO_OCC_H || !(k > 0.0f) || !(conv > 0.0f)) return false;
     float p[16];
     memcpy(p, block + 0x70, sizeof p);
-    if (!dlss_picture_projection(p, 0.0f) || !(p[0] > 0.0f)) return false;
+    if (!dlss_picture_projection(p, stereo_eyes_wide()) || !(p[0] > 0.0f)) return false;
     const bool done = stereo_occlusion_clear(block, len) != 0;
     st_occlusion += done;
     return done;
@@ -3491,7 +3498,7 @@ bool stereo_eyes_view_projection(float vp[16], const float p[16]) {
     const float k = eye_k();
     conv_used = true;
     if (!stereo_eyes_shifting() || !(k > 0.0f)) return true;   // (one camera for both eyes)
-    return stereo_view_projection_patch(vp, p, k, effective_conv(k, pic_p00), camera_in_projection()) != 0;
+    return stereo_view_projection_patch(vp, p, stereo_eyes_wide(), k, effective_conv(k, pic_p00), camera_in_projection()) != 0;
 }
 
 static bool eye_camera_patch(uint8_t* block, uint64_t n, uint64_t size, uint64_t prog, int slot) {
@@ -3500,13 +3507,13 @@ static bool eye_camera_patch(uint8_t* block, uint64_t n, uint64_t size, uint64_t
     if (size != STEREO_BLOCK_BYTES && size != STEREO_FX_BLOCK_BYTES) {   // (a light/shadow box, froxel/SS camera, mist mesh, or particle frag block)
         if (camera_in_projection()) return false;
         if (size == STEREO_FROXEL_BLOCK_BYTES) {
-            const bool fr = stereo_froxel_block_patch_prev(block, (unsigned)std::min<uint64_t>(n, STEREO_FROXEL_BLOCK_BYTES), 0.0f, k, conv,
+            const bool fr = stereo_froxel_block_patch_prev(block, (unsigned)std::min<uint64_t>(n, STEREO_FROXEL_BLOCK_BYTES), stereo_eyes_wide(), k, conv,
                                                            prev_scale(k, conv)) != 0;
             st_fx_cameras += fr;
             return fr;
         }
         if (size == STEREO_SS_BLOCK_BYTES || size == STEREO_SS_BLOCK_SHORT_BYTES) {
-            const bool ss = stereo_ss_block_patch_prev(block, (unsigned)std::min<uint64_t>(n, size), 0.0f, k, conv,
+            const bool ss = stereo_ss_block_patch_prev(block, (unsigned)std::min<uint64_t>(n, size), stereo_eyes_wide(), k, conv,
                                                        prev_scale(k, conv)) != 0;
             if (ss) {
                 st_fx_cameras += 1;
@@ -3556,7 +3563,7 @@ static bool eye_camera_patch(uint8_t* block, uint64_t n, uint64_t size, uint64_t
         if (keep_fresnel && n >= 16) memcpy(saved_eye, block, 16);
         if (keep_fresnel && n >= 0x140) memcpy(saved_vinv, block + 0x100, 64);
         const bool fx = !camera_in_projection() &&
-                        stereo_fx_block_patch(block, (unsigned)std::min<uint64_t>(n, STEREO_FX_BLOCK_BYTES), 0.0f, k, conv) != 0;
+                        stereo_fx_block_patch(block, (unsigned)std::min<uint64_t>(n, STEREO_FX_BLOCK_BYTES), stereo_eyes_wide(), k, conv) != 0;
         // (window light shaft ribbon 5b2f3e8c5fd94e0c: keep eyePos and V^-1 at left eye so Fresnel/facing brightness matches both
         // eyes; and the path leaves' colour pass 4a91d92f1b5a8d3e, which must match that program's depth: stereo_eyes_keeps_left_eye)
         if (fx && keep_fresnel) {
@@ -3597,8 +3604,8 @@ static bool eye_camera_patch(uint8_t* block, uint64_t n, uint64_t size, uint64_t
         if (st_mirror_views++ == 0) logf("vk: stereo: a mirror's picture %ux%u drawn for the right eye too", mirror_right->t->width, mirror_right->t->height);
         return true;
     }
-    const bool done = (camera_in_projection() ? stereo_block_patch_projection(block, len, 0.0f, k, conv)
-                                              : stereo_block_patch_prev(block, len, 0.0f, k, conv, view_lookups, prev_scale(k, conv))) != 0;
+    const bool done = (camera_in_projection() ? stereo_block_patch_projection(block, len, stereo_eyes_wide(), k, conv)
+                                              : stereo_block_patch_prev(block, len, stereo_eyes_wide(), k, conv, view_lookups, prev_scale(k, conv))) != 0;
     if (done) pic_p00 = p[0], pic_two_near = -p[11];   // (P23 = -2n: the boxes' P V M is told by it)
     // (the occlusion grid, the left eye's view: widened to what both eyes have covered, with the culling planes' switch)
     if (done && stereo_eyes_cull_block(STEREO_CULL_BLOCK_BYTES)) {
@@ -3629,7 +3636,7 @@ bool stereo_eyes_camera(uint8_t* block, uint64_t n, uint64_t size, uint64_t prog
     if (!push_looked && size == STEREO_BLOCK_BYTES && n >= 0xb0) {
         float view[12], vp[16], p[16];
         memcpy(view, block, sizeof view), memcpy(vp, block + 0x30, sizeof vp), memcpy(p, block + 0x70, sizeof p);
-        if (dlss_picture_projection(p, 0.0f) && stereo_view_det(view) > 0.0f) push_look(vp);   // (never a mirror's camera)
+        if (dlss_picture_projection(p, stereo_eyes_wide()) && stereo_view_det(view) > 0.0f) push_look(vp);   // (never a mirror's camera)
     }
     const bool patched = eye_camera_patch(block, n, size, prog, slot);
     conv_used |= patched;   // (a block left as it is, a light's view from above that comes first in some frames, has not used the plane)
@@ -3767,7 +3774,8 @@ void stereo_eyes_blit(VkCommandBuffer cmd, const Texture& src, const Texture& ds
         const float u1 = (float)std::max(left_bl.srcOffsets[0].x, left_bl.srcOffsets[1].x) / (float)w;
         const float v0 = (float)std::min(left_bl.srcOffsets[0].y, left_bl.srcOffsets[1].y) / (float)h;
         const float v1 = (float)std::max(left_bl.srcOffsets[0].y, left_bl.srcOffsets[1].y) / (float)h;
-        const StereoBox cap_box{u0, v0, u1, v1};
+        const float su = picture_shape().su;
+        const StereoBox cap_box{stereo_shape_in(su, u0), v0, stereo_shape_in(su, u1), v1};
         const float vc = 0.5f * (v0 + v1);
         float eff_hud = hud_percent();
         if (vc >= STEREO_BAND_TOP && !stereo_minimap_pane(cap_box))
@@ -4487,6 +4495,7 @@ static float bubble_depth(const float* ui_uv, StereoBox* group_out) {
     if (bubbles.anchors_frame != cur_frame) {
         bubbles.anchors_frame = cur_frame;
         bubbles.anchors_n = host && host->stereo_ui_anchors ? std::clamp(host->stereo_ui_anchors(&bubbles.anchors[0][0], 16), 0, 16) : 0;
+        for (int i = 0; i < bubbles.anchors_n; i++) bubbles.anchors[i][0] = stereo_shape_in(picture_shape().su, bubbles.anchors[i][0]);
     }
     const int n = bubbles.frame == cur_frame ? bubbles.n : 0;
     const int a = stereo_bubble_anchor(bubbles.boxes, n, pane, bubbles.anchors, bubbles.anchors_n, &g);
@@ -4517,6 +4526,10 @@ StereoHudXform stereo_eyes_hud_xform(const Texture* color0, uint32_t width, uint
                                      const float* ui_uv, const float* far_uv) {
     StereoHudXform xf{};
     if (!stereo_eyes_hud_candidate(color0) || !width || !height) return xf;
+    // (the boxes in the 16:9 frame's places from here on: every rule below was measured on a 16:9 picture)
+    float ui_frame[4], far_frame[4];
+    if (ui_uv) stereo_shape_box(picture_shape(), ui_uv, ui_frame), ui_uv = ui_frame;
+    if (far_uv) stereo_shape_box(picture_shape(), far_uv, far_frame), far_uv = far_frame;
     const auto& imgs = stereo_eye_right ? right_images : graphics_images;
     HudSample samples[32];
     int n = 0;
@@ -4627,6 +4640,7 @@ StereoHudXform stereo_eyes_hud_xform(const Texture* color0, uint32_t width, uint
     // moved by half of theirs in the left eye, the upper ones by none: the frame broken in two, 38 px of 1920 aside (the
     // user's report, 2026-12-23))
     static StereoCardLock card{};
+    card.shape = picture_shape();
     const auto card_percent = [&](float at) {
         return std::max(stereo_card_percent(&card, std::min(at, sub_hud_pct)), std::min(text_float_floor(), at));
     };

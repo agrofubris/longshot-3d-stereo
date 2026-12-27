@@ -824,7 +824,7 @@ def source_checks():
     # (read back a sample at a time: in memory the CPU caches)
     assert "create_buffer_cached(4u * kConvTotal, VK_BUFFER_USAGE_TRANSFER_DST_BIT, r.conv_buf, r.conv_alloc, &r.conv_map)" in eyes
     # (a subtitle's own samples: read where stereo_text_u and _v put them, noted from there, and its own limit)
-    assert "(uint32_t)((float)t->width * stereo_text_u(i))" in eyes and "(uint32_t)((float)t->height * stereo_text_v(j))" in eyes
+    assert "(uint32_t)((float)t->width * stereo_shape_out(shape.su, stereo_text_u(i)))" in eyes and "(uint32_t)((float)t->height * stereo_text_v(j))" in eyes
     assert "const uint32_t idx = (uint32_t)(kConvText0 + j * STEREO_TEXT_COLS + i);" in eyes and "stereo_text_note(&text_depth, dist + kConvText0);" in eyes
     assert "stereo_text_clear(&text_depth, b, k, stereo_packed_k(eye_k_base(), !camera_in_projection()), conv_frame, hud_percent(), line_float_floor());" in eyes
     # (the band's float from the packed separation, as the speech bubbles': stereo_bubbles.h stereo_packed_k)
@@ -873,7 +873,7 @@ def source_checks():
     # (a close pass: the same samples with their places, conv_sample's; the plane drawn with; the separation's share; its switch)
     assert "conv_state.measure(center_dist, cn, near_plane), conv_state.see_close(center_dist, center_x, cn);" in eyes
     assert "center_x[cn] = 0.05f + 0.90f * ((float)i + 0.5f) / (float)kConvGX" in eyes
-    assert "const float fx = 0.05f + 0.90f * ((float)i + 0.5f) / (float)kConvGX;" in eyes
+    assert "const float fx = stereo_shape_out(shape.su, 0.05f + 0.90f * ((float)i + 0.5f) / (float)kConvGX);" in eyes
     assert "gain_frame = conv_auto() ? conv_state.gain * conv_state.ease : 1.0f;" in eyes
     assert eyes.index("        conv_frame = plane_now();\n        conv_used = push_looked = false;\n") < eyes.index("conv_state.plane = conv_frame;")
     assert "conv_state.pass_on = pass_env;" in eyes and 'getenv("HOS_STEREO_CONV_PASS")' in eyes
@@ -917,7 +917,7 @@ def source_checks():
     note = eyes[eyes.index("void stereo_eyes_conv_note("):]
     assert note.index("memcpy(conv_vp, block + 0x30") < note.index("push_look(conv_vp);") < note.index("\n}\n")
     camera = eyes[eyes.index("\nbool stereo_eyes_camera("):]
-    assert "if (dlss_picture_projection(p, 0.0f) && stereo_view_det(view) > 0.0f) push_look(vp);" in camera
+    assert "if (dlss_picture_projection(p, stereo_eyes_wide()) && stereo_view_det(view) > 0.0f) push_look(vp);" in camera
     assert camera.index("push_look(vp);") < camera.index("= eye_camera_patch(") < camera.index("conv_used |= patched;")
     assert "SW(HOS_STEREO_CLEARANCE_EASE, kill, bool," in (ROOT / "gpu/vk/switches.def").read_text(encoding="utf-8")
     assert "bool in_talk() { return dialogue_seen_frame && cur_frame - dialogue_seen_frame <= 60; }" in eyes
@@ -979,7 +979,7 @@ def source_checks():
     assert "if (okp && !have_uv) far_uv = stereo_ui2d_pane_box(c1, pane, ui_uv, stereo_pane_far);" in draw
     assert "have_uv ? ui_uv : nullptr, far_uv ? ui_uv : nullptr);" in draw
     far = "if (!ui_uv && far_uv && !hud_late && stereo_hud_rooms(samples, n, (uint64_t)color0->width * color0->height)) ui_uv = far_uv;"
-    assert eyes.count("far_uv") == 3 and far in eyes and eyes.index(far) < eyes.index("(uint64_t)color0->width * color0->height, ui_uv, hud_late)) {")
+    assert eyes.count("far_uv") == 6 and "if (far_uv) stereo_shape_box(picture_shape(), far_uv, far_frame), far_uv = far_frame;" in eyes and far in eyes and eyes.index(far) < eyes.index("(uint64_t)color0->width * color0->height, ui_uv, hud_late)) {")
     # (symmetric stereo-window crop + per-eye HUD viewport mapping)
     assert "StereoHudXform stereo_eyes_hud_xform(" in eyes
     assert "if (!dump_on() && !hud_xf.active && " in draw and "if (hud_xf.active || matcap) cb.dyn_fast.on = false;" in draw

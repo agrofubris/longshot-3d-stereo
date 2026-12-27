@@ -42,6 +42,13 @@ pub unsafe extern "C" fn hos_output_default(sw: u32, sh: u32, w: *mut u32, h: *m
     unsafe { put(crate::output_default((sw, sh)), w, h) };
 }
 
+/// [`crate::eye_of_pair`]: the width of one eye where a screen or an Output resolution of `w` x `h` holds both side by side at full
+/// size; `w` itself where it does not. The height is the same.
+#[unsafe(no_mangle)]
+pub extern "C" fn hos_eye_width(w: u32, h: u32) -> u32 {
+    crate::eye_of_pair((w, h)).0
+}
+
 /// The shape `HOS_ASPECT`'s text says ([`Ratio::parse`]: `21:9`, `2.3889`) to `*num` / `*den`, in lowest terms: 1, or 0
 /// for none (null, nothing written, 0, a negative), both then 0.
 ///

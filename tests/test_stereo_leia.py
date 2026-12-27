@@ -94,7 +94,7 @@ def check_present():
              "do_present (the pair handed over in the Leia SR mode, the woven picture shown, copied as it is)")
     pres = flat(section(replay, "bool source_srgb, bool allow_scale, OutputTrialSource trial, VkFormat framegen_format) {",
                         "\n}\n"))
-    need("const PresentAspect aspect{src && !leia::fills_window(src) && stereo_eyes_mode() != 8 && host && host->aspect_ratio ? host->aspect_ratio() : 0.0f};"
+    need("const PresentAspect aspect{src && !leia::fills_window(src) && stereo_eyes_mode() != 8 && host && host->aspect_ratio ? host->aspect_ratio() * (stereo_eyes_mode() == 2 ? 2.0f : 1.0f) : 0.0f};"
          in pres, "the woven picture fills the window, the game's aspect not applied to it again")
 
 

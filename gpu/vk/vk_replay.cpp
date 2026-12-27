@@ -10319,7 +10319,9 @@ void present_image_with_trial(VkImage src, uint32_t sw, uint32_t sh, const int c
     // (stereo, Leia SR: the woven picture is the window's size and woven for the panel's pixels under it: shown whole, the game's
     // aspect not applied again (each view of its pair already keeps it, vk_leia_picture.cpp))
     // (and HDMI frame packing's picture: two eyes and the gap, of a shape of its own; the window's size when that is the signal's)
-    const PresentAspect aspect{src && !leia::fills_window(src) && stereo_eyes_mode() != 8 && host && host->aspect_ratio ? host->aspect_ratio() : 0.0f};
+    // (full side by side: the pair is two eyes' pictures wide, each of the host's shape)
+    const PresentAspect aspect{src && !leia::fills_window(src) && stereo_eyes_mode() != 8 && host && host->aspect_ratio
+                                   ? host->aspect_ratio() * (stereo_eyes_mode() == 2 ? 2.0f : 1.0f) : 0.0f};
     const PresentRect rect = present_rect(sw, sh, crop, dev.swap_extent.width, dev.swap_extent.height, aspect);
     // (longshot: where the game's picture is in the image, for DLSS Frame Generation through Streamline, vk_dlssg.cpp)
     if (src) dlssg_backbuffer(rect.x, rect.y, rect.w, rect.h, dev.swap_extent.width, dev.swap_extent.height);

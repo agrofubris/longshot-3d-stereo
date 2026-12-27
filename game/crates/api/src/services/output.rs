@@ -347,6 +347,9 @@ pub struct Start {
     pub handheld: bool,
     /// The VR Headset row is on: the picture may be narrower than 5:4, an eye's shape (`wide_size::picture`).
     pub headset: bool,
+    /// Stereo 3D side by side at full size: a screen, or a size of its shape, holds both eyes, and the picture is one's
+    /// (`wide_size::eye_of_pair`; host/nn_applet.c hos_stereo_full_pair). The screens given are an eye's already.
+    pub full_pair: bool,
     /// The saved Aspect ratio follows the monitor (`ultrawide` not 0: 1, or a shape's 2 on, the host's same picture).
     pub ultrawide: bool,
     /// The Output resolution it started with (`(0, 0)` the game's own).
@@ -549,6 +552,12 @@ impl Output {
     #[must_use]
     pub fn same_sizes(&self, window: Option<Size>, main: Option<Size>) -> bool {
         (self.screens.window, self.screens.main) == (window, main)
+    }
+
+    /// Whether a screen holds both eyes side by side at full size ([`Start::full_pair`]).
+    #[must_use]
+    pub fn full_pair(&self) -> bool {
+        self.start.full_pair
     }
 
     /// Whether the sizes were read once the game had a window.
@@ -836,6 +845,9 @@ impl Output {
     fn picture(&self, size: Size) -> (Size, bool) {
         let mut out = size;
         if !self.start.handheld {
+            if self.start.full_pair {
+                out = wide_size::eye_of_pair(out);
+            }
             // (a size of a shape of its own draws that shape: `wide_size::picture`, the host's start's. A 16:9 size
             // names itself, for a headset at an eye's shape too: what it draws follows the Aspect ratio, which the
             // closed row shows ([`Output::widened_picture`]), as for a screen's widening)

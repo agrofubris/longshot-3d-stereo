@@ -268,3 +268,30 @@ fn only_a_headsets_picture_is_narrower_than_5_4() {
     assert_eq!(picture(Ratio::new(9, 10), (2560, 1440), WIDE_MAX_PX, false, true), Some((1296, 1440)));
     assert_eq!(picture(Ratio::new(9, 10), (2560, 1440), WIDE_MAX_PX, false, false), None, "a screen: the game's own");
 }
+
+/// One eye's size of a screen that holds both side by side at full size (XR glasses in their 3D mode): only where the
+/// half is a screen's shape still. A 16:9 or a 21:9 monitor keeps its size, as does a super-ultrawide one's 24:10.
+#[test]
+fn an_eye_is_half_a_pair_and_a_monitor_is_none() {
+    for (size, want) in [
+        ((3840, 1080), (1920, 1080)),
+        ((3840, 1200), (1920, 1200)),
+        ((5120, 1440), (2560, 1440)),
+        ((7680, 2160), (3840, 2160)),
+        ((5120, 1080), (2560, 1080)),
+        ((2560, 1024), (1280, 1024)),
+        ((1920, 1080), (1920, 1080)),
+        ((2560, 1080), (2560, 1080)),
+        ((3440, 1440), (3440, 1440)),
+        ((3840, 1600), (3840, 1600)),
+        ((1920, 1200), (1920, 1200)),
+        ((3840, 2160), (3840, 2160)),
+        ((0, 0), (0, 0)),
+        ((3840, 0), (3840, 0)),
+    ] {
+        assert_eq!(eye_of_pair(size), want, "{size:?}");
+        assert_eq!(crate::ffi::hos_eye_width(size.0, size.1), want.0, "from C: {size:?}");
+        // (an eye is no pair again: 7680x2160 is not quartered)
+        assert_eq!(eye_of_pair(want), want, "{want:?}");
+    }
+}

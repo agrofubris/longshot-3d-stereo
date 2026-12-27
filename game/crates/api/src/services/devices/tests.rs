@@ -268,7 +268,7 @@ fn the_screens_modes_are_read_only_when_the_window_comes_or_its_screen_changes()
     let size = Some((1920, 1080));
     fake::with(|f| f.screens = (vec![(1920, 1080)], size, size));
     // (made before there was a window, as at the game's start)
-    with_output(|o| *o = Some(output::Output::new(output::Start::default(), screens())));
+    with_output(|o| *o = Some(output::Output::new(output::Start::default(), screens(false))));
     let reads = || fake::with(|f| f.mode_reads);
     let before = reads();
     follow_screen(None);

@@ -540,7 +540,9 @@ static void host_output_picture(uint32_t *width, uint32_t *height) {
         return;
     }
     int sw = 0, sh = 0;
+    int hos_stereo_full_pair(void);   /* nn_applet.c */
     if (!host_screen_size(&sw, &sh)) sw = sh = 0;
+    if (sw > 0 && sh > 0 && hos_stereo_full_pair()) sw = (int)hos_eye_width((uint32_t)sw, (uint32_t)sh);   /* (an eye's: hos_main.c) */
     unsigned ws = 0, hs = 0;
     uint32_t an = 0, ad = 0;
     const int aspect_set = hos_wide_aspect_env(&an, &ad);

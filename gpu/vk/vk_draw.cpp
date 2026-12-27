@@ -26114,7 +26114,7 @@ static bool picture_camera_block(const NvnState& s, uint8_t out[0xb0]) {
         ub_overlay_onto(u.addr, 0xb0, out);
         float p[16];
         std::memcpy(p, out + 0x70, sizeof p);
-        const bool picture = dlss_picture_projection(p, 0.0f) != 0;
+        const bool picture = dlss_picture_projection(p, stereo_eyes_wide()) != 0;   // (the picture's shape: stereo_shape.h)
         stereo_eyes_view_seen(out, picture);   // (a mirrored camera's, counted: milestone 5)
         if (picture) return true;
     }

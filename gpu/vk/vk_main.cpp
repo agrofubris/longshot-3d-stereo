@@ -2534,7 +2534,7 @@ bool started_up() {
             if (!total) return;
             if (!tried) {
                 tried = true;
-                if (AllocConsole()) {
+                if (!env_on("HOS_WINDOW_NOACTIVATE") && AllocConsole()) {   // (a test run kept off the desktop: the log alone)
 #ifdef _WIN32
                     // This console is ours. Selection must not block preparation's progress writes.
                     const HANDLE input = CreateFileA("CONIN$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,

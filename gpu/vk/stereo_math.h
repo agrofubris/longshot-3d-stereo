@@ -101,9 +101,9 @@ static inline void stereo_block_view_projection(unsigned char *b, unsigned vp, u
    stereo_block_patch: VP gains P's column 0 times dx, dx = -2 k conv / P00. in_p (HOS_STEREO_CAMERA=projection): the turn and
    the move are P's, row 0 gaining d02 times V's row 2, which is VP's row 3 turned round (P's row 3 is 0 0 -1 0). P's own terms
    that such a layer reads (P00, P11, and the depth's) are the same in both. 0: P is not the picture's, nothing changed */
-static inline int stereo_view_projection_patch(float vp[16], const float p[16], float k, float conv, int in_p) {
+static inline int stereo_view_projection_patch(float vp[16], const float p[16], float wide, float k, float conv, int in_p) {
     float d[2];
-    if (!stereo_shift(p, 0.0f, 1, 2.0f * k, conv, d)) return 0;
+    if (!stereo_shift(p, wide, 1, 2.0f * k, conv, d)) return 0;
     if (in_p) {
         for (int i = 0; i < 4; i++) vp[i] -= d[0] * vp[12 + i];
         vp[3] += d[1];

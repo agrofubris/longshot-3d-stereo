@@ -77,7 +77,7 @@ separation, Full view on, convergence Auto and the HUD at the screen.
 
 ## Install
 
-1. Download `LongshotStereo-v4.3.1-stereo-100-g8d66359ed.zip` from the [latest release](../../releases/latest) and
+1. Download `LongshotStereo-v4.3.1-stereo-100-g7164a4215.zip` from the [latest release](../../releases/latest) and
    extract it into a new folder you can write to (not Program Files, and not over an older build).
 2. Run `LongshotStereo\Longshot.exe`. It asks for your dump and builds the game: a few minutes.
 3. It then prepares the shaders once (about 39,000 programs and 39,000 pipelines): about 5 minutes on a fast PC. If it
@@ -97,7 +97,7 @@ and copy `profile\saves` over. Saves from the 4.1 and 4.2 test builds work.
 |---|---|
 | Passive 3D monitor (polarised glasses, row by row) | **Interlaced**, or **Interlaced (reversed)** if the depth looks inside out. Borderless full screen at the monitor's native resolution |
 | 3D TV or projector | **Side by side** or **Top and bottom** (half-size eyes, as 3D TVs expect); set the TV's 3D mode to match |
-| XR glasses, 32:9 windows, VR viewers | **Side by side (full)**: each eye at full width |
+| XR glasses, 32:9 windows, VR viewers | **Side by side (full)**: each eye at full width. Glasses: put them in their 3D mode and the screen at 3840x1080 (or 3840x1200); each eye gets half of it |
 | Leia SR display (Acer SpatialLabs, Samsung Odyssey 3D, Lenovo ThinkPad 3D…) | **Leia SR (eye tracking)**: see [Leia SR displays](#leia-sr-displays) |
 | 3D projector or TV, both eyes at full size | **HDMI frame packing**: see [HDMI frame packing](#hdmi-frame-packing) |
 | VR headset (OpenXR: Quest over Link, SteamVR headsets…) | **VR Headset**: see [VR headsets](#vr-headsets) |
@@ -207,6 +207,8 @@ share them.
 - **AMD graphics cards** are little tested, by players only (I have none). Since release 99, leaves, grass and ground plants no longer go
   missing from the right eye on Radeon RX 6600 to 6900 cards: a player confirmed it on an RX 6900 XT.
 - Cards without mesh shaders (GeForce GTX 10, Radeon RX 5000) are untested too. By the code they had the same fault, and the same fix.
+- **3D on XR glasses at 3840x1080, on ultrawide and on 16:10 screens** works since the update of 27 December (before it, there was 3D at 16:9 only). It was
+  checked on a PC, not on real glasses or a real ultrawide yet.
 - **Not tested yet:** Intel graphics cards, a real VR headset, and HDMI frame packing on a real projector or TV. Reports are very welcome.
 
 Tested on an NVIDIA GeForce RTX 3080 with an AMD Ryzen 9 7950X, on Windows, with a passive interlaced 3D monitor; and by
@@ -231,10 +233,10 @@ Nothing is sent on its own: this edition sends no crash reports or statistics to
 ## Building from source
 
 The release's source is this repository at the tag [`v4.3.1-stereo-100`](../../tree/v4.3.1-stereo-100), also in the release
-as `longshot-stereo-8d66359ed.tar.gz`. With official Longshot 4.3.1's `Longshot.exe`, or the one in the release:
+as `longshot-stereo-7164a4215.tar.gz`. With official Longshot 4.3.1's `Longshot.exe`, or the one in the release:
 
 ```
-Longshot.exe from-source --archive "C:\path\to\longshot-stereo-8d66359ed.tar.gz" --out "C:\Games\LongshotStereo" --name v4.3.1-stereo-100-g8d66359ed
+Longshot.exe from-source --archive "C:\path\to\longshot-stereo-7164a4215.tar.gz" --out "C:\Games\LongshotStereo" --name v4.3.1-stereo-100-g7164a4215
 ```
 
 For development, Longshot's own [developer setup](docs/dev/setup.md) applies; the Leia SR module is built by

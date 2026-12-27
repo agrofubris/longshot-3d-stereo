@@ -61,7 +61,7 @@ def check_layer():
 
     cam = part(read("vk_stereo_eyes.cpp"), "bool stereo_eyes_view_projection(float vp[16], const float p[16]) {")
     in_order(cam, ["if (!stereo_eye_right) return false;", "const float k = eye_k();",
-                   "stereo_view_projection_patch(vp, p, k, effective_conv(k, pic_p00), camera_in_projection())"],
+                   "stereo_view_projection_patch(vp, p, stereo_eyes_wide(), k, effective_conv(k, pic_p00), camera_in_projection())"],
              "stereo_eyes_view_projection (the separation and focus the right eye's own draws have)")
 
 

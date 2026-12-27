@@ -28,6 +28,11 @@ int hos_output_size_valid(uint32_t w, uint32_t h);
    so the run and the menu agree with no restart. */
 void hos_output_default(uint32_t sw, uint32_t sh, uint32_t *w, uint32_t *h);
 
+/* (stereo 3D, side by side at full size) One eye's width where a screen or an Output resolution of w x h holds both eyes side by
+   side: XR glasses in their 3D mode are one 3840 x 1080 screen, 1920 x 1080 to each eye. w itself where its half would be
+   narrower than 5:4 (a 21:9 or 16:9 monitor is no pair). The height is the same. */
+uint32_t hos_eye_width(uint32_t w, uint32_t h);
+
 /* HOS_ASPECT's text as a shape of two whole numbers in lowest terms (*num / *den): "a:b" or "a/b" (21:9, 3440:1440),
    or a number (2.3889: its digits over their power of ten, as many as 32 bits hold). 1, or 0 for none (null, nothing written, 0, a negative),
    both then 0. */

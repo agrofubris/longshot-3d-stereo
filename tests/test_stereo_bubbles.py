@@ -242,7 +242,7 @@ int main() {
     const StereoBox quarter = {0.0f, 0.5f, 0.5f, 1.0f}, title = {0.17f, 0.80f, 0.30f, 0.87f};
     CHECK(stereo_card_pane(quarter) && !stereo_card_pane(title) && !stereo_card_pane(card[2]) && !stereo_card_pane(panes[0]),
           "a card's frame pane told apart from its name, a name card and a bubble");
-    StereoCardLock lock = {0, 0, 0.0f};
+    StereoCardLock lock = {0, 0, 0.0f, {}};
     CHECK(!stereo_card_note(&lock, 100, &title), "a name in the bottom band alone is no card");
     CHECK(stereo_card_note(&lock, 101, &quarter), "a frame pane shows a card");
     const float held = stereo_card_percent(&lock, -1.25f);
@@ -254,11 +254,29 @@ int main() {
     CHECK(stereo_card_note(&lock, 161, &title), "held on a frame after its frame's last pane (a pane drawn before it)");
     CHECK(!stereo_card_note(&lock, 170, &title), "gone once its frame is no longer drawn");
     CHECK(stereo_card_note(&lock, 171, &quarter) && stereo_card_percent(&lock, -0.5f) == -0.5f, "the next card chooses again");
+    // (on a wider picture the frame reaches the picture's sides: each quarter in three strips, 0.1 of the frame, the line between,
+    // 0.04375 (game/mods/widescreen title.rs CUTS); the line is the card's pane, past the 16:9 frame's side. On a narrower one a quarter is
+    // 0.5 of the 16:9 frame's height. The whole picture stays no card)
+    const float wider[3] = {21.0f / 9, 32.0f / 9, 48.0f / 9};
+    for (const float r : wider) {
+        const float past = 0.5f * (r / (16.0f / 9) - 1);
+        const StereoBox left = {0.1f - past, 0.5f, 0.45625f, 1.0f}, right = {0.54375f, 0.5f, 0.9f + past, 1.0f}, all = {-past, 0, 1 + past, 1};
+        StereoCardLock wide = {0, 0, 0.0f, stereo_shape(r)}, old = {0, 0, 0.0f, stereo_shape(0)};
+        CHECK(!stereo_card_note(&wide, 10, &all) && !stereo_card_note(&wide, 11, &title), "%g: a menu's pane, or a name, taken for a card's frame", r);
+        CHECK(stereo_card_note(&wide, 12, &left), "%g: the card's frame not known by its left line", r);
+        CHECK(stereo_card_note(&wide, 20, &right), "%g: the card's frame not known by its right line", r);
+        CHECK(!stereo_card_note(&old, 12, &left), "%g: the test's strip is inside the 16:9 frame", r);
+    }
+    {
+        const StereoBox low = {0.0f, 0.5f, 0.5f, 0.875f};   /* (4:3) */
+        StereoCardLock narrow = {0, 0, 0.0f, stereo_shape(4.0f / 3)}, old = {0, 0, 0.0f, stereo_shape(0)};
+        CHECK(stereo_card_note(&narrow, 12, &low) && !stereo_card_note(&old, 12, &low), "4:3: the card's frame not known");
+    }
     // (the pause menu's pane over the whole picture as it opens, run menu-conv-1 frames 1123-1125: no card's frame, so the
     // menu's panes there keep their own rules; a card still shows by its quarters, a whole-picture pane drawn with it or not)
     const StereoBox whole = {0.0f, 0.0f, 1.0f, 1.0f}, whole_edge = {-0.01f, -0.01f, 1.01f, 1.01f};
     CHECK(!stereo_card_pane(whole) && !stereo_card_pane(whole_edge), "a pane over the whole picture taken for a card's frame");
-    StereoCardLock menu_lock = {0, 0, 0.0f};
+    StereoCardLock menu_lock = {0, 0, 0.0f, {}};
     CHECK(!stereo_card_note(&menu_lock, 300, &whole) && !stereo_card_note(&menu_lock, 301, &whole), "the menu's whole pane showed a card");
     CHECK(stereo_card_note(&menu_lock, 302, &quarter) && stereo_card_note(&menu_lock, 302, &whole), "a card with a whole pane drawn too");
     // (a dialogue panel, capture dialog_conv: Saria's "Aha! I knew it!", the panel, its name tab on its top edge, the
@@ -676,6 +694,31 @@ int main() {
         CHECK(ask(two) < -7.5f, "what stays there does not: %f", ask(two));
         fill(0.0f), read(STEREO_TEXT_KEPT);
         CHECK(ask(two) == -1.0f, "the sky has a depth: %f", ask(two));
+        // (a 21:9 picture, the 16:9 frame its middle three quarters: the text's box and the samples are both of the frame, what covers
+        // the text and what comes back of the picture. Under its right end; at its left, where the box would be of the whole picture)
+        {
+            t.su = 0.75f;
+            auto put_wide = [&](float u0, float u1, float o) {
+                for (int i = 0; i < STEREO_TEXT_ROWS * STEREO_TEXT_COLS; i++) {
+                    const float u = (0.5f + (stereo_text_u(i % STEREO_TEXT_COLS) - 0.5f) * 0.75f - crop) / (1.0f - crop);
+                    if (u >= u0 && u <= u1) g[i] = near_at(o);
+                }
+            };
+            fill(50.0f), put_wide(0.6425f, 1.0f, -7.9f), read(STEREO_TEXT_KEPT);
+            CHECK(in(ask(two), -8.5f, -8.0f), "21:9, the leaves on its end: %f", ask(two));
+            fill(50.0f), put_wide(0.0f, 0.27f, -7.0f), read(STEREO_TEXT_KEPT);
+            CHECK(ask(two) == -1.0f, "21:9, what is at its left moved it: %f", ask(two));
+            // (32:9, on its left end, just inside: a sample taken where a 16:9 picture has it would be beside the text)
+            t.su = 0.5f;
+            fill(50.0f);
+            for (int i = 0; i < STEREO_TEXT_ROWS * STEREO_TEXT_COLS; i++) {
+                const float u = (0.5f + (stereo_text_u(i % STEREO_TEXT_COLS) - 0.5f) * 0.5f - crop) / (1.0f - crop);
+                if (u >= 0.375f && u <= 0.42f) g[i] = near_at(-5.0f);
+            }
+            read(STEREO_TEXT_KEPT);
+            CHECK(ask(two) < -3.0f, "32:9, what is on its left end: %f", ask(two));
+            t.su = 0.0f;
+        }
         // (a dialogue box, as the Deku Tree's: [0.24..0.80, 0.70..0.92] with its name tab. 2026-12-21, the user's capture: ferns on
         // its bottom edge stood in front of it. What a box clears: the subtitle's rule, one stray sample whatever its size)
         {

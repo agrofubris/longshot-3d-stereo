@@ -62,7 +62,7 @@ parts = [{between = ["    const PresentAspect aspect{src && ", "    if (src && f
 
 [[present_geometry.mutant]]
 name = "the whole window, not the host's aspect"
-replace = [["const PresentAspect aspect{src && !leia::fills_window(src) && host && host->aspect_ratio ? host->aspect_ratio() : 0.0f};", "const PresentAspect aspect{0.0f};"]]
+replace = [["? host->aspect_ratio() * (stereo_eyes_mode() == 2 ? 2.0f : 1.0f) : 0.0f};", "? 0.0f : 0.0f};"]]
 
 [[present_geometry.mutant]]
 name = "Native's picture blitted in its image's format"

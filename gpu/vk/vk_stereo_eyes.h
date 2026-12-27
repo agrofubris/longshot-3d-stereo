@@ -304,6 +304,8 @@ void stereo_eye_compare_targets(VkCommandBuffer cmd, NvnState& s, const char* wh
 /// binds the picture's camera block (block: its bytes, n of them) and writes depth names the frame's main depth (the largest)
 /// and its projection; its grid is read at the frame's end (stereo_conv.h)
 void stereo_eyes_conv_note(const Texture* depth, const uint8_t* block, uint64_t n);
+/// The picture's width over its height, which its cameras are told by (dlss_picture_projection's wide; 0: 16:9): stereo_shape.h
+float stereo_eyes_wide();
 /// The picture the gameplay upscale just wrote: the draws on it after this, in the frame, are the HUD's. The automatic
 /// convergence's depth grid is copied here (the world's depth whole, before the game clears it)
 void stereo_eyes_hud_mark(VkCommandBuffer cmd, const Texture* picture);

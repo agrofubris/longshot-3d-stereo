@@ -859,3 +859,28 @@ fn a_headsets_closed_row_is_the_picture_the_start_makes() {
     assert_eq!(at((1584, 1440), true).aspect_output((2560, 1440), 1), None);
     assert_eq!(at((1584, 1440), false).aspect_output((2560, 1440), 1), Some((1800, 1440)));
 }
+
+/// Stereo 3D side by side at full size on a screen that holds both eyes (XR glasses, 3840x1080): the start takes one
+/// eye's 1920x1080 for the screen (`devices::eye_sizes`) and halves a size chosen of the pair's shape, so the list
+/// says the picture each size draws; a new install starts at the eye's size, 16:9, not at the pair's 32:9.
+#[test]
+fn a_full_pairs_sizes_draw_one_eye() {
+    let at = |full_pair: bool, screen: Size, size: Size| {
+        let start = Start { full_pair, ultrawide: true, size, ..Start::default() };
+        Output::new(start, Screens { modes: vec![(3840, 1080), (1920, 1080)], window: Some(screen), main: Some(screen) })
+    };
+    let drawn = |o: &Output, size: (u16, u16)| pictures(o).iter().find(|z| z.0 == size).map(|z| z.1);
+    let glasses = at(true, wide_size::eye_of_pair((3840, 1080)), (3840, 1080));
+    assert!(glasses.full_pair());
+    assert_eq!(drawn(&glasses, (3840, 1080)), Some((1920, 1080)), "both eyes' size: one eye's picture");
+    assert_eq!(drawn(&glasses, (1920, 1080)), Some((1920, 1080)));
+    assert_eq!(glasses.widened_picture((1920, 1080)), None, "an eye is 16:9: nothing widens it");
+    let mut c = LsCapabilities::default();
+    glasses.capabilities(&mut c);
+    assert_eq!((c.boot_output_w, c.boot_output_h), (1920, 1080), "a new install, as the host starts it");
+    // (the same screen without the pair: a 32:9 monitor, as before)
+    let monitor = at(false, (3840, 1080), (3840, 1080));
+    assert_eq!(drawn(&monitor, (3840, 1080)), Some((3840, 1080)));
+    monitor.capabilities(&mut c);
+    assert_eq!((c.boot_output_w, c.boot_output_h), (5120, 1440));   // (2560x1440, widened)
+}

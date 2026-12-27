@@ -413,6 +413,17 @@ pub fn picture(want: Ratio, output: Size, max_px: u64, max_set: bool, headset: b
     want.shaped_for(headset).then(|| wide_picture(output, want.clamp_for(headset), max_px, max_set))
 }
 
+/// (stereo 3D, side by side at full size) One eye's size where `size`, a screen's or an Output resolution, is the pair's: half its
+/// width, a whole multiple of 8. XR glasses in their 3D mode are one 3840 x 1080 screen, 1920 x 1080 to each eye, and 3840 x 1200
+/// is two of 1920 x 1200. Only a size whose half is a screen's shape still, 5:4 ([`Ratio::NARROWEST`]) or wider: a 21:9 or a 16:9
+/// monitor is no pair, and keeps its size.
+#[must_use]
+pub fn eye_of_pair(size: Size) -> Size {
+    let half = (size.0 / 2) & !7;
+    let narrowest = u64::from(half) * u64::from(Ratio::NARROWEST.den) >= u64::from(size.1) * u64::from(Ratio::NARROWEST.num);
+    if size.1 != 0 && narrowest { (half, size.1) } else { size }
+}
+
 /// The scene the game's upscaler takes in for a picture of `out`: 3/4 of it, as shipped (1920 x 1080 of 2560 x 1440),
 /// the width a whole multiple of 8, the nearest.
 #[must_use]

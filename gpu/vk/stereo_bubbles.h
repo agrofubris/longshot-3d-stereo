@@ -14,9 +14,10 @@
 #define STEREO_BUBBLES_H
 
 #include <math.h>
+#include "stereo_shape.h"
 
 typedef struct StereoBox {
-    float u0, v0, u1, v1;   /* (fractions of the picture: u right, v down) */
+    float u0, v0, u1, v1;   /* (fractions of the picture: u right, v down; across, of the 16:9 frame in it: stereo_shape.h) */
 } StereoBox;
 
 /* Boxes this close (a fraction of the picture) are one bubble's, from a frame to the next (its held depth) */
@@ -170,21 +171,27 @@ static inline float stereo_bubble_percent(float k, float conv, float z) {
    as it opened, run menu-conv-1 frames 1123-1125, 2026-12-13) */
 #define STEREO_CARD_WHOLE 0.95f
 
-static inline int stereo_card_pane(StereoBox b) {
-    return b.u1 - b.u0 >= STEREO_CARD_SIDE && b.v1 - b.v0 >= STEREO_CARD_SIDE &&
+/* (s: the picture's shape. On a wider picture the frame reaches the picture's sides, past the 16:9 frame b is placed in, each
+   quarter in three strips (game/mods/widescreen title.rs), the long one between the ornaments still over the side a card's has; on a
+   narrower one a quarter is as much less of the height) */
+static inline int stereo_card_pane_in(StereoBox b, StereoShape s) {
+    const float past = 0.05f + 0.5f * (1.0f / s.su - 1.0f);
+    return b.u1 - b.u0 >= STEREO_CARD_SIDE && b.v1 - b.v0 >= STEREO_CARD_SIDE * s.sv &&
            !(b.u1 - b.u0 >= STEREO_CARD_WHOLE && b.v1 - b.v0 >= STEREO_CARD_WHOLE) &&
-           b.u0 >= -0.05f && b.u1 <= 1.05f && b.v0 >= -0.05f && b.v1 <= 1.05f;
+           b.u0 >= -past && b.u1 <= 1.0f + past && b.v0 >= -0.05f && b.v1 <= 1.05f;
 }
+static inline int stereo_card_pane(StereoBox b) { return stereo_card_pane_in(b, stereo_shape(0.0f)); }
 
 typedef struct StereoCardLock {
     unsigned long long seen;   /* (the last frame a card's frame pane was drawn; 0: never) */
     int held;
     float pct;
+    StereoShape shape;   /* (the picture's, stereo_shape.h; zeros: 16:9) */
 } StereoCardLock;
 
 /* A pane of frame `frame` (box `b`, or none) noted; whether a card shows now */
 static inline int stereo_card_note(StereoCardLock *c, unsigned long long frame, const StereoBox *b) {
-    if (b && stereo_card_pane(*b)) c->seen = frame;
+    if (b && stereo_card_pane_in(*b, c->shape.su > 0.0f ? c->shape : stereo_shape(0.0f))) c->seen = frame;
     const int on = c->seen != 0 && frame >= c->seen && frame - c->seen <= STEREO_CARD_HOLD;
     if (!on) c->held = 0;
     return on;
@@ -499,6 +506,7 @@ static inline float stereo_text_v(int j) {
 }
 typedef struct StereoTextDepth {
     int n, at;
+    float su;   /* (the share of the picture's width the 16:9 frame takes, stereo_shape.h; 0: all of it) */
     float d[STEREO_TEXT_KEPT][STEREO_TEXT_ROWS * STEREO_TEXT_COLS];   /* (metres; 0: the sky) */
 } StereoTextDepth;
 
@@ -520,13 +528,12 @@ static inline float stereo_nth(float *v, int n, int k) {   /* (the k-th smallest
 
 /* How many of the n samples (at: across the left eye's picture; out: how far out, %) cover the text between u0 and u1, the text
    at p: half of p in each eye, to the right in the left one and to the left in the right one, so that it stays centred */
-static inline int stereo_text_cover(const float *at, const float *out, int n, float u0, float u1, float p) {
+static inline int stereo_text_cover(const float *at, const float *out, int n, float u0, float u1, float edge, float p) {
     int cover = 0;
     for (int i = 0; i < n; i++) {
         if (out[i] >= p + STEREO_TEXT_GAP) continue;
         const float half = 0.005f * p, left = at[i] + half, right = at[i] + 0.01f * out[i] - half;   /* (beside the text at its place) */
-        cover += (left >= u0 - STEREO_TEXT_EDGE && left <= u1 + STEREO_TEXT_EDGE) ||
-                 (right >= u0 - STEREO_TEXT_EDGE && right <= u1 + STEREO_TEXT_EDGE);
+        cover += (left >= u0 - edge && left <= u1 + edge) || (right >= u0 - edge && right <= u1 + edge);
     }
     return cover;
 }
@@ -536,10 +543,13 @@ static inline int stereo_text_cover(const float *at, const float *out, int n, fl
    shows it; conv: the screen plane, metres. Something near stands further left in the right eye, by more than the text does:
    it may cover the text there and stand beside it in the left eye, and no longer once the text has come out too. For each
    reading, then the middle one of them: a fairy or a leaf flying by does not move the text. most: how many samples may cover
-   it, -1: STEREO_TEXT_SHARE of those under it, or one (a line's) */
+   it, -1: STEREO_TEXT_SHARE of those under it, or one (a line's). b and the samples are placed in the 16:9 frame; crop, k and what
+   comes back are of the picture's width, so on a wider picture they are met there (StereoTextDepth su) */
 static inline float stereo_text_clear_most(const StereoTextDepth *t, StereoBox b, float crop, float k, float conv, float hud, float floor,
                                            int most_of) {
     if (!t->n || !(k > 0.0f) || !(conv > 0.0f) || !(floor < hud)) return hud;
+    const float su = t->su > 0.0f ? t->su : 1.0f, edge = STEREO_TEXT_EDGE * su;
+    b.u0 = stereo_shape_out(su, b.u0), b.u1 = stereo_shape_out(su, b.u1);
     float one[STEREO_TEXT_KEPT];
     for (int r = 0; r < t->n; r++) {
         float at[STEREO_TEXT_ROWS * STEREO_TEXT_COLS], out[STEREO_TEXT_ROWS * STEREO_TEXT_COLS];   /* (those in front of hud) */
@@ -548,7 +558,7 @@ static inline float stereo_text_clear_most(const StereoTextDepth *t, StereoBox b
             const float v = (stereo_text_v(j) - 0.5f * crop) / (1.0f - crop);
             if (v < b.v0 - 0.5f * STEREO_TEXT_EDGE || v > b.v1 + 0.5f * STEREO_TEXT_EDGE) continue;
             for (int i = 0; i < STEREO_TEXT_COLS; i++) {
-                const float u = (stereo_text_u(i) - crop) / (1.0f - crop), z = t->d[r][j * STEREO_TEXT_COLS + i];
+                const float u = (stereo_shape_out(su, stereo_text_u(i)) - crop) / (1.0f - crop), z = t->d[r][j * STEREO_TEXT_COLS + i];
                 all += u >= b.u0 && u <= b.u1;
                 if (!(z > 0.0f)) continue;
                 const float o = 100.0f * k * (1.0f - conv / z);
@@ -560,12 +570,12 @@ static inline float stereo_text_clear_most(const StereoTextDepth *t, StereoBox b
         int clear = 0;
         for (;; p -= STEREO_TEXT_STEP) {
             if (p < floor) p = floor;
-            clear = stereo_text_cover(at, out, n, b.u0, b.u1, p) <= most;
+            clear = stereo_text_cover(at, out, n, b.u0, b.u1, edge, p) <= most;
             if (clear || p <= floor) break;
         }
         for (int i = STEREO_TEXT_FINE - 1; clear && i > 0; i--) {   /* (and back as far as it stays clear, within that step) */
             const float q = p + STEREO_TEXT_STEP * (float)i / (float)STEREO_TEXT_FINE;
-            if (q < hud && stereo_text_cover(at, out, n, b.u0, b.u1, q) <= most) {
+            if (q < hud && stereo_text_cover(at, out, n, b.u0, b.u1, edge, q) <= most) {
                 p = q;
                 break;
             }

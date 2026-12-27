@@ -964,6 +964,9 @@ static int game_main(int argc, char **argv) {
                 sw=GetSystemMetrics(SM_CXSCREEN); sh=GetSystemMetrics(SM_CYSCREEN);
             }
             /* (the Aspect ratio as the run started with it: the monitor's shape unless it says the game's 16:9) */
+            /* (stereo 3D, side by side at full size: the screen holds both eyes, the picture has one's shape) */
+            int hos_stereo_full_pair(void);
+            if (sw > 0 && sh > 0 && hos_stereo_full_pair()) sw = (int)hos_eye_width((uint32_t)sw, (uint32_t)sh);
             const int on = HOS_SETTING_START(ultrawide, 1) != 0;
             if (on && sw > 0 && sh > 0) want_w = (uint32_t)sw, want_h = (uint32_t)sh;
         }

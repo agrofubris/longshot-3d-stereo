@@ -33,7 +33,11 @@ static int start_int(const char* key, int otherwise) {
 #define HOS_SETTING_START(field, otherwise) start_int(#field, otherwise)
 void hos_log(const char*, ...) {}
 constexpr int SM_CXSCREEN = 0, SM_CYSCREEN = 1;
-int GetSystemMetrics(int) { return 0; }   // (no screen known: the game's 2560x1440)
+int GetSystemMetrics(int at) {   // (TEST_SCREEN, "3840x1080"; none: no screen known, the game's 2560x1440)
+    int w = 0, h = 0;
+    if (const char* s = getenv("TEST_SCREEN")) sscanf(s, "%dx%d", &w, &h);
+    return at == SM_CXSCREEN ? w : h;
+}
 volatile uint64_t hos_wide_out = 0;
 #include "host/hos_wide_size.h"
 #include "host/shadow_res.h"
@@ -47,7 +51,13 @@ uint32_t game_shadow_res_wide(uint32_t w, uint32_t h) {   // (the Shadows mod's 
 }
 #include "cut/output_resolution.inc"
 
-static int run_case(const std::string& name) {   // "mode w h pool saves"
+static int run_case(const std::string& name) {   // "mode w h pool saves", or "eye w h"
+    unsigned ew, eh;
+    if (sscanf(name.c_str(), "eye %u %u", &ew, &eh) == 2) {
+        if (hos_output_size(0) == ew && hos_output_size(1) == eh) return 0;
+        printf("%ux%u\n", hos_output_size(0), hos_output_size(1));
+        return 1;
+    }
     int mode;
     unsigned w, h;
     int pool;
@@ -124,6 +134,41 @@ TEST_CASE("the output size from the options file and the run") {
         ScopedEnv run("TEST_RUN_OUTPUT_RES", c.run);
         char args[96];
         snprintf(args, sizeof args, "%d %u %u %d %s", c.mode, c.w, c.h, c.pool, c.saves);
+        const SelfRun r = run_self(args);
+        CHECK(r.status == 0);
+        CHECK(r.out == "");
+    }
+}
+
+// (stereo 3D, 2026-12-27: XR glasses at 3840x1080 got a 32:9 view squeezed into each eye's 16:9 half)
+TEST_CASE("side by side at full size, a screen or a size of a pair's shape is two eyes: one eye's is drawn") {
+    const struct { const char *saved, *screen; int stereo, headset; const char* env; unsigned w, h; } cases[] = {
+        {"3840x1080", "3840x1080", 2, 0, nullptr, 1920, 1080},    // (the glasses' own size chosen)
+        {nullptr, "3840x1080", 2, 0, nullptr, 1920, 1080},        // (none chosen)
+        {nullptr, "3840x1200", 2, 0, nullptr, 1920, 1200},
+        {"1920x1080", "3840x1080", 2, 0, nullptr, 1920, 1080},    // (an eye's size chosen: itself)
+        {"5120x1440", "3840x1080", 2, 0, nullptr, 2560, 1440},
+        {"2560x1440", "1920x1080", 2, 0, nullptr, 2560, 1440},    // (a 16:9 or a 21:9 monitor is no pair)
+        {nullptr, "1920x1080", 2, 0, nullptr, 1920, 1080},
+        {"3440x1440", "3440x1440", 2, 0, nullptr, 3440, 1440},
+        {"3840x1080", "3840x1080", 0, 0, nullptr, 3840, 1080},    // (no 3D, half side by side: a 32:9 monitor's own picture)
+        {"3840x1080", "3840x1080", 1, 0, nullptr, 3840, 1080},
+        {nullptr, "3840x1080", 1, 0, nullptr, 2560, 1440},        // (4147200 pixels, more than the game's 2560x1440)
+        {"3840x1080", "3840x1080", 2, 1, nullptr, 3840, 1080},    // (the VR Headset row: the pair is the headset's)
+        {"3840x1080", "3840x1080", 0, 0, "sbs_full", 1920, 1080}, // (a run's own mode, over the row)
+        {"3840x1080", "3840x1080", 2, 0, "interlaced", 3840, 1080},
+        {"3840x1080", "3840x1080", 2, 0, "", 1920, 1080}};
+    TempDir t;
+    const std::string ini = t / "longshot_options.ini";
+    ScopedEnv opts("LS_OPTIONS", ini.c_str()), handheld("HOS_HANDHELD", nullptr), run("TEST_RUN_OUTPUT_RES", nullptr);
+    for (const auto& c : cases) {
+        const std::string text = (c.saved ? std::string("output_res=") + c.saved + "\n" : "") + "stereo=" + std::to_string(c.stereo) + "\nheadset=" + std::to_string(c.headset) + "\n";
+        CAPTURE(text);
+        CAPTURE(c.screen);
+        write_file(ini, text.data(), text.size());
+        ScopedEnv screen("TEST_SCREEN", c.screen), mode("RX_VK_STEREO", c.env);
+        char args[32];
+        snprintf(args, sizeof args, "eye %u %u", c.w, c.h);
         const SelfRun r = run_self(args);
         CHECK(r.status == 0);
         CHECK(r.out == "");

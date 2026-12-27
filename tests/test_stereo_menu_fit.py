@@ -52,6 +52,7 @@ HARNESS = r'''
 #include "stereo_conv.h"
 #include "stereo_bubbles.h"
 #include "stereo_pack.h"
+static StereoShape picture_shape() { return stereo_shape(0.0f); }   // (16:9)
 MENU_INCLUDE
 using namespace mkwvk;
 int failures = 0;
