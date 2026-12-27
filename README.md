@@ -184,14 +184,19 @@ report it. If you see double edges when you move your head, or the picture tremb
 or `=3` (1 is the default, 4 the most): how many frames ahead your eyes' place is predicted. I have no results
 from a real SR display yet, so tell me which one looks best.
 
-**Side by side instead of 3D, and Windows 11 says it blocked a file?** The files of this edition aren't digitally signed, and
-Windows 11's Smart App Control can block `longshot_leia_sr.dll`. Building the game again doesn't help. Look in **Windows
-Security > Virus & threat protection > Protection history** right after starting the game:
+**Side by side instead of 3D, and Windows says it blocked a file?** The files of this edition aren't digitally signed, so your
+antivirus or Windows 11's Smart App Control can block `longshot_leia_sr.dll`. Building the game again doesn't help while it's
+blocked. Look in **Windows Security > Virus & threat protection > Protection history** (or in your own antivirus) right after
+starting the game, to see which one it was:
 
-- **Smart App Control:** it has no exception for a single file, so the only way for now is to turn it off (**App & browser
-  control > Smart App Control settings**). That's your decision: it protects your whole PC, and only recent versions of
-  Windows 11 (25H2, up to date) can turn it back on without reinstalling Windows.
-- **Your antivirus:** restore or allow the file there. It's in `LongshotStereo\builds\default`.
+- **Your antivirus:** restore or allow the file there. It's in `LongshotStereo\builds\default`. If that isn't enough, add the
+  game's folder, and only that one, to the antivirus's exceptions (it won't check anything in there any more), then install
+  the game again in it. A player with a Samsung Odyssey 3D got Leia SR working this way, after also reinstalling the display's
+  drivers.
+- **Smart App Control:** antivirus exceptions don't count for it, and it has none of its own for a single file, so the only
+  way for now is to turn it off (**App & browser control > Smart App Control settings**). Do this only if Protection history
+  names it. That's your decision: it protects your whole PC, and only recent versions of Windows 11 (25H2, up to date) can
+  turn it back on without reinstalling Windows.
 
 ## 3D cutscene movies
 
