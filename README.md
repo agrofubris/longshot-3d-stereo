@@ -101,6 +101,7 @@ and copy `profile\saves` over. Saves from the 4.1 and 4.2 test builds work.
 | Leia SR display (Acer SpatialLabs, Samsung Odyssey 3D, Lenovo ThinkPad 3D…) | **Leia SR (eye tracking)**: see [Leia SR displays](#leia-sr-displays) |
 | 3D projector or TV, both eyes at full size | **HDMI frame packing**: see [HDMI frame packing](#hdmi-frame-packing) |
 | VR headset (OpenXR: Quest over Link, SteamVR headsets…) | **VR Headset**: see [VR headsets](#vr-headsets) |
+| Shutter glasses (NVIDIA 3D Vision), through VRto3D | **VR Headset**: see [VR headsets](#vr-headsets) |
 | No 3D display | **Cross-view** for cross-eyed free viewing |
 
 The mode is in the launcher's **Stereo 3D** tab, and in the game at **Graphics > Stereo 3D** (it applies after a
@@ -156,7 +157,7 @@ the same percentage is a wider physical separation on a big screen.
 
 ## VR headsets
 
-*New in release 100, tested with a simulated headset only: reports from real ones very welcome.*
+*New in release 100. Confirmed by a player through SteamVR with VRto3D, but not on a real headset yet: reports very welcome.*
 
 1. Start your headset's OpenXR runtime first (Meta Quest Link, SteamVR…).
 2. Stereo 3D: **VR Headset**, then restart. The game appears on a big 3D screen in front of you, each eye with its own picture.
@@ -166,6 +167,11 @@ the same percentage is a wider physical separation on a big screen.
 The depth is held to the distance between your eyes, so they never have to turn outwards, at any screen size. It's a 3D screen
 in a room, like a cinema: this is a stereo 3D edition, not a VR port. With Stereo 3D Off, Longshot's own **VR Headset** switch
 shows the game flat on that screen, as before.
+
+**With [VRto3D](https://github.com/oneup03/VRto3D)** (a SteamVR driver that shows VR on 3D displays, shutter glasses included):
+set **Headset screen size** to 90°, the same as VRto3D's default field of view, or you'll see black borders around the picture.
+For a sharp picture in 4K, raise VRto3D's render resolution too (1920x1080 per eye by default), then restart SteamVR. A player
+uses it with an OLED monitor and NVIDIA shutter glasses.
 
 ## Leia SR displays
 
@@ -226,7 +232,8 @@ share them.
 - **Not tested yet:** Intel graphics cards, a real VR headset, and HDMI frame packing on a real projector or TV. Reports are very welcome.
 
 Tested on an NVIDIA GeForce RTX 3080 with an AMD Ryzen 9 7950X, on Windows, with a passive interlaced 3D monitor; and by
-masterotaku on a 4K Leia SR display, who has played the 4.2 and 4.3 builds extensively, as far as the last scene.
+masterotaku on a 4K Leia SR display, who has played the 4.2 and 4.3 builds extensively, as far as the last scene. A player
+has confirmed half side by side on a 3D projector.
 
 ## Reporting a bug
 
