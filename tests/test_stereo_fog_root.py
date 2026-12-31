@@ -60,7 +60,7 @@ bool take_scratch(VkDeviceSize, Scratch& s) { static int b; s.buffer = &b; retur
 void stereo_eyes_skipped(const char*, uint64_t) {}
 
 struct Texture { uint32_t id = 0; char fog = '.'; bool twinnable = true; };   // (fog: whose it holds, L or R)
-struct Twin { uint32_t id = 0; uint64_t used = 0; char fog = '.'; };
+struct Twin { uint32_t id = 0; uint64_t used = 0; char fog = '.'; bool menu = false; };   // (menu: a copy an open menu took of the picture)
 struct FogTable { int range = 0; } fog_table;
 struct NotedImage { const Texture* t; bool written; };
 struct Readback { std::vector<Twin> free_twins; };
@@ -68,7 +68,7 @@ std::unordered_map<const Texture*, Twin> twins;
 std::vector<NotedImage> noted_images;
 std::vector<Range> noted, pre_left;
 VkBuffer pre_in = nullptr;
-bool stereo_eyes_live = true, stereo_eye_right = false, writes_open = false, dispatch_pending = false;
+bool stereo_eyes_live = true, stereo_eye_right = false, writes_open = false, dispatch_pending = false, hud_late = false;   // (hud_late: a menu's frame)
 uint64_t twins_gen = 1, cur_frame = 1000, left_dispatch = 0, st_dispatches = 0;
 int seeded = 0;
 Twin* twin_of_map(const Texture* t);
@@ -128,7 +128,7 @@ char play(bool with_mist) {
     frame_end();
     return shown;
 }
-void menu(int frames) { for (int i = 0; i < frames; i++) frame_end(); }   // (it draws no fog)
+void menu(int frames) { for (int i = 0; i < frames; i++) hud_late = true, frame_end(), hud_late = false; }   // (it draws no fog)
 
 int main(int argc, char** argv) {
     const bool on = !(argc > 1 && !std::strcmp(argv[1], "off"));
@@ -151,6 +151,14 @@ int main(int argc, char** argv) {
     // a long menu where the mist is in view
     menu(150);
     CHECK(play(true) == 'R' && ran == 4);
+    // the copy a menu takes of the picture as it opens stays as long as it is open, whatever page shows; closed, it goes as any other
+    Texture behind{50}, other{51};
+    stereo_eyes_twin(VkCommandBuffer{}, &behind), stereo_eyes_twin(VkCommandBuffer{}, &other);
+    twin_of(&behind)->menu = true, twin_of(&other)->used = cur_frame;
+    menu(400);
+    CHECK(twins.size() == 1 && twins.count(&behind) == 1);
+    for (int i = 0; i < 2; i++) frame_end();
+    CHECK(twins.empty());
     // any other program with no eye image stays the left eye's, its images without twins
     menu(150);
     Texture a{40}, b{41};

@@ -229,8 +229,10 @@ int main(int argc, char** argv) {
                 const double ws = (double)(W - c) / W;
                 for (int i = 0; i < N; i++) {
                     const double l = (le[i].ox - c) / ws, r = (ri[i].ox - from) / ws;
-                    CHECK(std::fabs((r - l) - stereo_hud_pixels(i == 0 ? -1.0f : depth, W)) < 0.01);   // (apart by the depth alone, every one)
-                    if (i < 2) CHECK(le[i].ox == (float)c);
+                    // (the hints' row at the bottom right is the button guide: the HUD's depth, not the box's, and the left eye's own place)
+                    const bool guide = i >= 2 && stereo_guide_pane(panes[i]);
+                    CHECK(std::fabs((r - l) - stereo_hud_pixels(i == 0 || guide ? -1.0f : depth, W)) < 0.01);   // (apart by the depth alone, every one)
+                    if (i < 2 || guide) CHECK(le[i].ox == (float)c);
                     else if (f || i >= N - 2 || (first && i < 4)) CHECK(std::fabs(l + r) <= 1.01);   // (one drawn before it, from its second frame on)
                 }
             }

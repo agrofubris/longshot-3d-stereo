@@ -71,7 +71,9 @@ def check_source():
                  "const bool of_line = !of_card && line_on && stereo_line_pane(box) && !stereo_prompt_member(&prompts, box);",
                  # (a title card's every pane moved by half in the left eye, by the right eye's own rule and depth: its frame whole)
                  "const bool of_card = !bubble && stereo_card_note(&card, cur_frame, &box) &&\n                                 !(0.5f * (box.v0 + box.v1) < 0.72f && hud_pane_compact(ui_uv));",
-                 "const bool of_panel = !of_card && !of_line && shown() && (on_it || on(panel.cluster));",
+                 "const bool of_panel = !of_card && !of_line && !stereo_guide_pane(box) && shown() && (on_it || on(panel.cluster));",
+                 # (the talk's button guide, bottom right: the HUD's depth, before the panel's branch, in the left eye no half either)
+                 "} else if (panel_on && ui_uv && stereo_guide_pane(pane_box)) {\n            bubble_kind = 'G';",
                  "if ((of_card || of_line || of_panel) && halves.n < 64) {",
                  "-stereo_hud_pixels(of_card ? card_percent(hud_percent()) : of_line ?",
                  "            eff_hud = card_percent(eff_hud);\n            bubble_kind = 'C';",
@@ -86,6 +88,8 @@ def check_source():
             raise SystemExit("stereo_eyes_hud_xform lacks: " + need)
     if xform.index("} else if (line_on && ui_uv") > xform.index("} else if (panel_on && (!ui_uv"):
         raise SystemExit("stereo_eyes_hud_xform: a subtitle of two lines is the panel's before it is a line's")
+    if xform.index("stereo_guide_pane(pane_box)) {") > xform.index("} else if (panel_on && (!ui_uv"):
+        raise SystemExit("stereo_eyes_hud_xform: the talk's button guide must be told before the panel's branch takes the band")
     # (the minimap's corner at the HUD's depth, not the band's float; after the panel's branch, so a showing dialogue
     # panel's hints in that corner keep the panel's depth)
     minimap = "if (vc >= 0.72f && stereo_minimap_pane(pane_box)) {"
@@ -301,6 +305,22 @@ int main() {
     CHECK(stereo_panel_member(&dlg, tab) && stereo_panel_member(&dlg, hints) && stereo_panel_member(&dlg, panel),
           "the tab, the hints or the panel not one of the panel's");
     CHECK(!stereo_panel_member(&dlg, panes[0]) && !stereo_panel_member(&dlg, card[0]), "a bubble above taken as the panel's");
+    // (the talk's button guide, bottom right: "Hide", "Conversation Log". It is the HUD's depth, not the panel's float, which put its
+    // small letters far apart between the eyes: the hints' row, the minimap's corner; never the panel, its tab, a subtitle or a choice)
+    const StereoBox guide_word = {0.80f, 0.945f, 0.86f, 0.985f}, guide_icon = {0.89f, 0.940f, 0.915f, 0.985f},
+                    choice = {0.52f, 0.62f, 0.76f, 0.68f};
+    CHECK(stereo_guide_pane(hints) && stereo_guide_pane(guide_word) && stereo_guide_pane(guide_icon),
+          "the talk's button guide not told");
+    CHECK(!stereo_guide_pane(panel) && !stereo_guide_pane(panel_mid) && !stereo_guide_pane(tab) && !stereo_guide_pane({0.30f, 0.80f, 0.70f, 0.86f}) &&
+          !stereo_guide_pane(choice) && !stereo_guide_pane(panes[0]) && !stereo_guide_pane(card[0]),
+          "the panel, its tab, a subtitle, a choice, a bubble or a card taken as the button guide");
+    CHECK(!stereo_guide_pane({0.80f, 0.20f, 0.95f, 0.30f}), "the top right's HUD taken as the button guide");
+    // (the minimap's own panes, as traced: its frame, a label and a mark, the parchment papers: none is the guide, so they keep the
+    // depth they had while a talk shows; the dungeon maps' papers 0.8 to 1.3 tall)
+    CHECK(!stereo_guide_pane({0.76f, 0.59f, 1.01f, 1.04f}) && !stereo_guide_pane({0.87f, 0.71f, 0.89f, 0.74f}) &&
+          !stereo_guide_pane({0.85f, 0.85f, 0.92f, 0.96f}) && !stereo_guide_pane({0.585f, 0.506f, 1.030f, 1.298f}) &&
+          !stereo_guide_pane({0.560f, 0.480f, 1.030f, 1.320f}) && !stereo_guide_pane({0.522f, 0.007f, 1.272f, 1.341f}),
+          "a pane of the minimap or a dungeon map's paper taken as the button guide");
     CHECK(stereo_panel_note(&dlg, 521, &tab), "held on a frame after the panel's last pane (a pane drawn before it)");
     CHECK(!stereo_panel_note(&dlg, 530, &hints), "gone once the panel is no longer drawn");
     CHECK(stereo_panel_note(&dlg, 531, &panel) && stereo_panel_percent(&dlg, -2.0f) == -2.0f, "the next panel chooses again");

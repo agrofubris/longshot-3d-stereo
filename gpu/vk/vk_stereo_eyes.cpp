@@ -86,6 +86,7 @@ struct Twin {
     uint64_t used = 0;   // (the frame it was last asked for: one no longer used goes, continuous mode)
     uint64_t right_frame = 0;   // (the frame the right eye last wrote it: a movie frame's presented twin must be one this frame)
     uint32_t upload_gen = 0;   // (the texture's upload it was seeded after)
+    bool menu = false;   // (a copy the open menu took out of the picture, once: kept while it is open, used or not)
 };
 Twin pack_image;   // (the packed picture the window shows, continuous mode: never the game's own picture)
 const Texture* packed_from = nullptr;
@@ -581,6 +582,16 @@ static bool menu_fit_on() {
         return !(e && *e && !strcmp(e, "0"));
     }();
     return on;
+}
+
+static StereoMenuBackdrop menu_backdrop;   // (the picture behind an open menu: stereo_menu.h)
+// A copy out of the picture that is a menu's: the one its blurred picture is made from, which opens it, or one taken while it is open
+static bool menu_copy_of_picture(const Texture& src, const Texture& dst, const VkImageBlit& bl) {
+    if (!menu_fit_on() || !hud_picture || src.id != hud_picture_id) return false;
+    if (stereo_menu_capture((uint32_t)std::abs(bl.srcOffsets[1].x - bl.srcOffsets[0].x), (uint32_t)std::abs(bl.srcOffsets[1].y - bl.srcOffsets[0].y),
+                            dst.width, dst.height, src.width, src.height))
+        menu_backdrop.frame = cur_frame;
+    return hud_late || stereo_menu_opened(menu_backdrop, cur_frame);
 }
 
 // (HOS_STEREO_TEXT_HOLD=0: a subtitle follows the bottom band's float every frame, as before)
@@ -3760,6 +3771,7 @@ void stereo_eyes_blit(VkCommandBuffer cmd, const Texture& src, const Texture& ds
     Twin* from = twin_of(&src);
     if (!from && !twin_of(&dst)) return;   // (no eye image in it: once, for both eyes)
     VkImageBlit right_bl = left_bl;
+    const bool of_menu = menu_copy_of_picture(src, dst, left_bl);
     // (a HUD background capture from hud_picture, e.g. the Deku Tree minimap's #956 torn-edge mask: both eyes' HUD draws
     // are mapped through stereo_eyes_hud_xform, so each eye's capture must sample its own eye's hud_picture at that eye's
     // transformed rect; otherwise pasting it back leaves a shifted 2D halo in both eyes)
@@ -3780,6 +3792,7 @@ void stereo_eyes_blit(VkCommandBuffer cmd, const Texture& src, const Texture& ds
         float eff_hud = hud_percent();
         if (vc >= STEREO_BAND_TOP && !stereo_minimap_pane(cap_box))
             eff_hud = std::min(eff_hud, sub_hud_pct);
+        if (of_menu) eff_hud = 0.0f;   // (laid back among the menu's panes, which are at the screen: stereo_eyes_hud_xform)
         const float ox_left = (float)shift;
         const float ox_right = (float)window_start_pixels(src.width) + (float)stereo_hud_pixels(eff_hud, src.width) * sx;
         stereo_hud_blit_src(w, h, ox_left, oy, sx, sy,
@@ -3789,7 +3802,7 @@ void stereo_eyes_blit(VkCommandBuffer cmd, const Texture& src, const Texture& ds
     }
     if (!stereo_eyes_twin(cmd, &dst)) return;
     Twin* to = twin_of(&dst);
-    to->right_frame = cur_frame;
+    to->right_frame = cur_frame, to->menu = of_menu;
     from = twin_of(&src);
     GprofSpan span(cmd, "stereo right texture blit");
     full_barrier(cmd, "barrier (before the right eye's texture blit)");
@@ -4128,7 +4141,9 @@ void stereo_eyes_frame_end(VkCommandBuffer cmd, uint64_t frame) {
             r.packs = std::move(pack_checks);
             pack_checks.clear();
             for (auto it = twins.begin(); it != twins.end();) {
-                if (it->second.used + 120 < frame) {
+                // (the menu's copies of the picture are made once, as it opens: gone after two seconds on another page, the right eye
+                // showed the left's, and what is behind an empty slot lay flat at the screen: run pm-all, 2026-12-30)
+                if (it->second.used + 120 < frame && !(it->second.menu && hud_late)) {
                     r.free_twins.push_back(std::move(it->second));
                     it = twins.erase(it), twins_gen++;
                 } else {
@@ -4682,6 +4697,8 @@ StereoHudXform stereo_eyes_hud_xform(const Texture* color0, uint32_t width, uint
         } else if (line_on && ui_uv && stereo_line_pane(pane_box) && !stereo_prompt_member(&prompts, pane_box)) {
             eff_hud = line_percent(eff_hud);
             bubble_kind = 'S', bubble_z = line_live;   // (the trace: S, and what the scene asks, %)
+        } else if (panel_on && ui_uv && stereo_guide_pane(pane_box)) {
+            bubble_kind = 'G';   // (the talk's button guide: the HUD's depth, not the box's float: stereo_bubbles.h)
         } else if (panel_on && (!ui_uv || stereo_panel_member(&panel, pane_box))) {
             eff_hud = panel_percent(eff_hud);
             bubble_kind = 'D', bubble_z = panel_live;   // (the trace: D, and what the scene under the box asks, %)
@@ -4749,7 +4766,7 @@ StereoHudXform stereo_eyes_hud_xform(const Texture* color0, uint32_t width, uint
             if (!bubble && (of_card || on_it || stereo_panel_pane(box) || stereo_line_pane(box))) {
                 seed();
                 const bool of_line = !of_card && line_on && stereo_line_pane(box) && !stereo_prompt_member(&prompts, box);
-                const bool of_panel = !of_card && !of_line && shown() && (on_it || on(panel.cluster));
+                const bool of_panel = !of_card && !of_line && !stereo_guide_pane(box) && shown() && (on_it || on(panel.cluster));
                 if (halves.frame != cur_frame) halves.frame = cur_frame, halves.n = 0;
                 if ((of_card || of_line || of_panel) && halves.n < 64) {
                     const int px = -stereo_hud_pixels(of_card ? card_percent(hud_percent()) : of_line ? line_percent(hud_percent()) : panel_percent(hud_percent()), width) / 2;
@@ -4781,7 +4798,8 @@ bool stereo_eyes_menu_candidate(const Texture* color0) {
 bool stereo_eyes_menu_xform(const Texture* color0, const float* ui_uv, StereoHudXform* out) {
     *out = StereoHudXform{};
     const bool other = stereo_eyes_menu_candidate(color0);
-    if (!other && !(hud_late && menu_fit_on() && stereo_eyes_hud_candidate(color0))) return false;
+    const bool opening = !hud_late && menu_fit_on() && stereo_menu_opened(menu_backdrop, cur_frame);   // (play still drawn under it)
+    if (!other && !((hud_late || opening) && menu_fit_on() && stereo_eyes_hud_candidate(color0))) return false;
     const uint32_t W = hud_picture->width, H = hud_picture->height;
     int sampled = 0, pictures = 0;
     bool of_picture = false;
@@ -4791,9 +4809,15 @@ bool stereo_eyes_menu_xform(const Texture* color0, const float* ui_uv, StereoHud
         of_picture |= m.t->id == hud_picture_id;
         pictures += twin_of(m.t) && stereo_menu_picture_shape(m.t->width, m.t->height, W, H);
     }
+    if (opening) {
+        if (color0->id != hud_picture_id || !stereo_menu_behind_play(menu_backdrop, cur_frame, pictures, ui_uv)) return false;
+        menu_backdrop.frame = cur_frame;
+        return true;   // (left as it is)
+    }
     const StereoMenuDraw what = stereo_menu_step(menu_eyes[stereo_eye_right], cur_frame, !other, of_picture && sampled == 1, pictures, ui_uv);
     if (what == STEREO_MENU_NONE) return false;
     const int32_t shift = std::clamp(window_shift_pixels(W), 0, (int32_t)W - 1);
+    if (what == STEREO_MENU_BEHIND && ui_uv) menu_backdrop.frame = cur_frame;
     if (!shift || what == STEREO_MENU_BEHIND) return true;   // (left as it is)
     const int32_t vcrop = std::min<int32_t>((int32_t)((uint64_t)shift * H / (2u * W)), (int32_t)(H / 2u) - 1);
     StereoMenuMap m = stereo_menu_in(W, H, shift, vcrop, stereo_eye_right);

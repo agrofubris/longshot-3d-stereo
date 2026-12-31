@@ -77,7 +77,7 @@ separation, Full view on, convergence Auto and the HUD at the screen.
 
 ## Install
 
-1. Download `LongshotStereo-v4.3.1-stereo-100-g7164a4215.zip` from the [latest release](../../releases/latest) and
+1. Download `LongshotStereo-v4.3.1-stereo-100-gc5163d978.zip` from the [latest release](../../releases/latest) and
    extract it into a new folder you can write to (not Program Files, and not over an older build).
 2. Run `LongshotStereo\Longshot.exe`. It asks for your dump and builds the game: a few minutes.
 3. It then prepares the shaders once (about 39,000 programs and 39,000 pipelines): about 5 minutes on a fast PC. If it
@@ -256,10 +256,10 @@ Nothing is sent on its own: this edition sends no crash reports or statistics to
 ## Building from source
 
 The release's source is this repository at the tag [`v4.3.1-stereo-100`](../../tree/v4.3.1-stereo-100), also in the release
-as `longshot-stereo-7164a4215.tar.gz`. With official Longshot 4.3.1's `Longshot.exe`, or the one in the release:
+as `longshot-stereo-c5163d978.tar.gz`. With official Longshot 4.3.1's `Longshot.exe`, or the one in the release:
 
 ```
-Longshot.exe from-source --archive "C:\path\to\longshot-stereo-7164a4215.tar.gz" --out "C:\Games\LongshotStereo" --name v4.3.1-stereo-100-g7164a4215
+Longshot.exe from-source --archive "C:\path\to\longshot-stereo-c5163d978.tar.gz" --out "C:\Games\LongshotStereo" --name v4.3.1-stereo-100-gc5163d978
 ```
 
 For development, Longshot's own [developer setup](docs/dev/setup.md) applies; the Leia SR module is built by

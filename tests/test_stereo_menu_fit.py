@@ -7,6 +7,9 @@ that window. The model (Link, an item), drawn on a copy of the menu's picture th
 place and larger, in both eyes (Link 5.7 % of the width at 10 %, 2026-12-17), and its camera took play's convergence. The blurred
 picture behind the menu was fitted, as a pane, and lost the pair's turn.
 
+The frames a menu opens in are play's by their mark, and the copy of the picture taken in the third of them is what lies behind an
+empty slot (2026-12-30): the picture behind is left alone in them too, and the copy, laid back, shows each eye its own picture.
+
 The real functions are cut out and compiled, and a frame of the menu is drawn with them in both eyes, in the order the game draws it
 (run s2-b-10-c15's trace): where a point of the model, of a title and of the picture behind lands in each eye's window, what covers
 the window, and which draws are left alone. On a tree without the fix the draws take the old path, and the same checks fail.
@@ -58,7 +61,8 @@ using namespace mkwvk;
 int failures = 0;
 #define CHECK(x) do { if (!(x)) { if (failures++ < 25) std::printf("FAIL line %d (crop %d, %s eye, model %ux%u): %s\n", __LINE__, crop, stereo_eye_right ? "right" : "left", model.width, model.height, #x); } } while (0)
 enum { VK_FORMAT_B10G11R11_UFLOAT_PACK32 = 122, VK_FORMAT_R16G16B16A16_SFLOAT = 97, VK_FORMAT_R8G8B8A8_UNORM = 37 };
-struct Texture { uint32_t id, width, height; int format; bool eye; };
+struct Twin { int image = 1; uint64_t right_frame = 0; bool menu = false; };
+struct Texture { uint32_t id, width, height; int format; bool eye; mutable Twin twin{}; };
 struct NotedImage { const Texture* t; bool written; };
 std::vector<NotedImage> right_images, graphics_images;
 bool stereo_eye_right = false, hud_late = false, last_flat = false, hud_windowed = false;   // (the menu's frames have cameras)
@@ -73,7 +77,17 @@ uint32_t hud_picture_id = 0;
 constexpr uint32_t W = 1920, H = 1080;
 Texture picture{2, W, H, VK_FORMAT_B10G11R11_UFLOAT_PACK32, true}, model{801, W, H, VK_FORMAT_B10G11R11_UFLOAT_PACK32, true};
 bool stereo_eyes_shifting() { return true; }
-const Texture* twin_of(const Texture* t) { return t->eye ? t : nullptr; }
+Twin* twin_of(const Texture* t) { return t->eye ? &t->twin : nullptr; }
+// (what a copy between images asks of Vulkan and of the file around it: only the right eye's rectangle is kept)
+using VkCommandBuffer = int; using VkFilter = int;
+struct VkImageBlit { struct { int32_t x, y, z; } srcOffsets[2], dstOffsets[2]; } right_eye_blit;
+enum { VK_IMAGE_LAYOUT_GENERAL };
+bool stereo_eyes_live = true;
+struct GprofSpan { GprofSpan(VkCommandBuffer, const char*) {} ~GprofSpan() {} };
+void full_barrier(VkCommandBuffer, const char*) {}
+int left_general(VkCommandBuffer, const Texture*) { return 0; }
+bool stereo_eyes_twin(VkCommandBuffer, const Texture*) { return true; }
+void vkCmdBlitImage(VkCommandBuffer, int, int, int, int, int, const VkImageBlit* b, VkFilter) { right_eye_blit = *b; }
 int window_shift_pixels(uint32_t w) { return (int)std::lround((double)crop * w / W); }
 int window_start_pixels(uint32_t w) { return (int)std::lround((double)start * w / W); }
 float hud_percent() { return -1.0f; }
@@ -142,6 +156,18 @@ Menu page(bool right, bool with_model) {
     m.icon = draw(picture, {&icon}, title);
     CHECK(!draw(screen, {&picture}, nullptr).moved);                        // (the finished menu, to the screen: the same program as the copy)
     return m;
+}
+// A copy of a part of the picture into `to`, asked once for both eyes: where each eye's comes from
+struct Taken { VkImageBlit eye[2]; };
+Taken copy_out(const Texture& to, const float* part) {
+    VkImageBlit b{};
+    b.srcOffsets[0] = {(int)std::lround(part[0] * W), (int)std::lround(part[1] * H), 0};
+    b.srcOffsets[1] = {(int)std::lround(part[2] * W), (int)std::lround(part[3] * H), 1};
+    b.dstOffsets[1] = {(int)to.width, (int)to.height, 1};
+    Taken t;
+    stereo_eyes_blit(0, picture, to, b, 0);
+    t.eye[0] = b, t.eye[1] = right_eye_blit;
+    return t;
 }
 // What the window shows at window fraction w: its place in the eye's picture, pixels
 double seen(double w) { return w * (W - crop) + (stereo_eye_right ? start : crop); }
@@ -224,6 +250,67 @@ int main(int argc, char** argv) {
             for (const bool right : {false, true}) CHECK(page(right, false).title.moved);
         }
     }
+    // the menu as it opens (runs pm-t2 and pm-t3): three of play's frames by their mark. The picture is copied whole in the first and drawn behind
+    // the menu at once; in the third the page's place is copied out of it, and laid back there for as long as the page shows
+    const Texture small{1009, 640, 360, 122, true}, snap{1075, 1120, 1333, 122, true}, map{1008, 400, 400, 122, true};
+    model.width = W, model.height = H;
+    for (const int c : {19, 58, 96, 192})
+    for (const int from : {0, c / 2}) {
+        crop = c, start = from, k_now = (float)(c - from) / W;
+        const float place[4] = {0.55f, 0.08f, 0.99f, 0.95f}, corner[4] = {0.75f, 0.7f, 0.95f, 0.98f};
+        // (play before it: the minimap's copy opens nothing, and a full pane with a small eye image is a pane)
+        cur_frame += 10, hud_late = false, hud_picture = &picture;
+        copy_out(map, corner);
+        CHECK(!map.twin.menu);
+        for (const bool right : {false, true}) {
+            stereo_eye_right = right;
+            CHECK(draw(picture, {&blur}, whole).moved);
+        }
+        stereo_eye_right = false;
+        Taken taken{};
+        const int opening = from ? 6 : 3;   // (a slower one too: each frame that draws it holds it open)
+        for (int f = 0; f < opening; f++) {
+            cur_frame++, stereo_eye_right = false;
+            if (!f) {
+                const Taken all = copy_out(small, whole);
+                for (const VkImageBlit& b : all.eye) CHECK(b.srcOffsets[0].x == 0 && b.srcOffsets[1].x == (int)W && b.srcOffsets[1].y == (int)H);
+                CHECK(small.twin.menu);
+            }
+            for (const bool right : {false, true}) {
+                stereo_eye_right = right;
+                CHECK(!draw(picture, {&blur}, whole).moved);
+                CHECK(draw(picture, {&paper}, over).moved && draw(picture, {&grid}, items).moved && draw(picture, {&text}, title).moved);
+                CHECK(draw(picture, {&blur}, title).moved);               // (a small pane of such an image is a pane)
+            }
+            stereo_eye_right = false;
+            if (f == opening - 1) taken = copy_out(snap, place);
+        }
+        CHECK(snap.twin.menu);
+        hud_late = true;
+        for (int f = 0; f < 5; f++) {
+            cur_frame++;
+            for (const bool right : {false, true}) {
+                stereo_eye_right = right;
+                CHECK(!draw(picture, {&blur}, whole).moved);
+                const Map m = draw(picture, {&snap}, place);
+                const VkImageBlit& b = taken.eye[right];
+                for (const double t : {0.0, 0.3, 0.7, 1.0}) {   // (each of its points back where the eye's picture had it)
+                    const double x0 = std::lround(place[0] * W), x1 = std::lround(place[2] * W), y0 = std::lround(place[1] * H), y1 = std::lround(place[3] * H);
+                    CHECK(std::fabs(m.ox + (x0 + t * (x1 - x0)) * m.sx - (b.srcOffsets[0].x + t * (b.srcOffsets[1].x - b.srcOffsets[0].x))) < 1.01);
+                    CHECK(std::fabs(m.oy + (y0 + t * (y1 - y0)) * m.sy - (b.srcOffsets[0].y + t * (b.srcOffsets[1].y - b.srcOffsets[0].y))) < 1.01);
+                }
+            }
+        }
+        // closed: play's own rules again, two frames later
+        cur_frame += 3, hud_late = false;
+        for (const bool right : {false, true}) {
+            stereo_eye_right = right;
+            CHECK(draw(picture, {&blur}, whole).moved);
+        }
+        stereo_eye_right = false;
+        copy_out(map, corner);
+        CHECK(!map.twin.menu);
+    }
     // the map screen: the copy before the mark, so what is put back is left as it is
     cur_frame++, crop = 192, start = 0, model.width = W, model.height = H;
     for (const bool right : {false, true}) {
@@ -264,7 +351,8 @@ def production(eyes):
     fixed = "bool stereo_eyes_menu_xform(const Texture* color0" in eyes
     parts = []
     if fixed:
-        parts += [block(eyes, "static bool menu_fit_on() {"), "static StereoMenuEye menu_eyes[2];"]
+        parts += [block(eyes, "static bool menu_fit_on() {"), "static StereoMenuEye menu_eyes[2];", "static StereoMenuBackdrop menu_backdrop;",
+                  block(eyes, "static bool menu_copy_of_picture(const Texture& src, const Texture& dst, const VkImageBlit& bl) {")]
     parts += [block(eyes, "static float effective_conv(float k, float p00) {"),
               block(eyes, "bool stereo_eyes_hud_candidate(const Texture* color0) {"),
               block(eyes, "static bool hud_pane_compact(const float* ui_uv) {"),
@@ -274,6 +362,10 @@ def production(eyes):
                   block(eyes, "bool stereo_eyes_menu_xform(const Texture* color0, const float* ui_uv, StereoHudXform* out) {")]
     else:
         parts.append(BEFORE)
+    if fixed:
+        parts.append(block(eyes, "void stereo_eyes_blit(VkCommandBuffer cmd, const Texture& src, const Texture& dst, VkImageBlit& left_bl, VkFilter filter) {"))
+    else:
+        parts.append("void stereo_eyes_blit(VkCommandBuffer, const Texture&, const Texture&, VkImageBlit&, VkFilter) {}")
     parts.append("double again_of(const StereoHudXform& xf) { return %s; }" % ("xf.again" if fixed else "(void)xf, 0.0"))
     parts.append("double from_of(const StereoHudXform& xf) { return %s; }" % ("xf.again_from" if fixed else "(void)xf, 0.0"))
     return fixed, "\n".join(parts)
@@ -314,6 +406,10 @@ def source_checks(eyes, draw):
               "vkCmdDraw(cmd, plain_pod.u0, plain_pod.u1, plain_pod.u2, plain_pod.u3);"):
         need(m in again, "the right eye's strip: not found: " + m)
     need("if (hud_late && menu_fit_on()) kc_prev = eye_k() * kStereoMenuConv;" in eyes, "the next frame's previous offset is not the menu's")
+    # (the copies are made once: the right eye's kept while the menu is open, whatever page shows; the frame's mark goes after)
+    end = block(eyes, "void stereo_eyes_frame_end(VkCommandBuffer cmd, uint64_t frame) {")
+    keep = end.find("if (it->second.used + 120 < frame && !(it->second.menu && hud_late)) {")
+    need(0 <= keep < end.index("hud_late = false;"), "the open menu's copies of the picture may go while another page shows")
     need("SW(HOS_STEREO_MENU_FIT, diag, bool," in (ROOT / "gpu/vk/switches.def").read_text(encoding="utf-8"), "switches.def has no row for HOS_STEREO_MENU_FIT")
 
 

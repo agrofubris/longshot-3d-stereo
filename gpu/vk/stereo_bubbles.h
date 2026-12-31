@@ -245,6 +245,20 @@ static inline int stereo_panel_pane(StereoBox b) {
            !stereo_card_pane(b);
 }
 
+/* The button guide at the bottom right while a talk shows ("Hide", "Conversation Log" on the text box; the hints' row under a
+   guard's choices, run box-1): small text and icons in the picture's bottom corner, on the last tenth of its height, under the
+   panel's own panes and the choices' column. It keeps the HUD's depth, as that corner does with no talk: taking the panel's float
+   (up to 15 % in front of the HUD) put its small letters far enough apart between the eyes to read as doubled (the user's
+   report, 2026-12-30) */
+/* Small panes only (the hints' are 0.03 to 0.07 tall): the minimap's own, its parchment 0.8 tall and its marks 0.11 (run diag3-trace,
+   neon-deku-stats-1), keep what they had while a talk shows */
+#define STEREO_GUIDE_TOP 0.90f
+#define STEREO_GUIDE_H 0.10f
+static inline int stereo_guide_pane(StereoBox b) {
+    return 0.5f * (b.v0 + b.v1) >= STEREO_GUIDE_TOP && 0.5f * (b.u0 + b.u1) > 0.70f && b.v1 - b.v0 <= STEREO_GUIDE_H &&
+           !stereo_panel_pane(b);
+}
+
 typedef struct StereoPanelLock {
     unsigned long long seen;   /* (the last frame a panel pane was drawn; 0: never) */
     int held;

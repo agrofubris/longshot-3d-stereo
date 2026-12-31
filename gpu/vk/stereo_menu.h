@@ -90,4 +90,28 @@ inline StereoMenuDraw stereo_menu_step(StereoMenuEye& e, uint64_t frame, bool in
     return STEREO_MENU_BACK;
 }
 
+// The menu as it opens. The game copies the whole picture into one of 640 x 360, blurs that, and draws it behind the menu from that
+// very frame on; for the first three (runs pm-t2 and pm-t3, 2026-12-30) it still renders play under it, with its upscale and
+// its mark, so they are no menu's frames by their mark. In the third it takes copies of the page's place out of the picture
+// (1120 x 1333), and lays one beside a page with no model to show (an empty slot of Items) for as long as the menu is open.
+// Taken for a pane in those frames, the blurred picture lost the pair's turn, as in 1 above, and so did the copy of it: on an empty
+// slot what is behind the menu stood in front of the screen (the user's report: 95 px of 1920 nearer than in play, at 5 %).
+// So from the first copy on the picture behind is known as that, the frame's mark or not
+struct StereoMenuBackdrop {
+    uint64_t frame = UINT64_MAX;   // (the last it was made or drawn in; every frame of an open menu draws it)
+};
+inline bool stereo_menu_opened(const StereoMenuBackdrop& b, uint64_t frame) {
+    return b.frame != UINT64_MAX && frame >= b.frame && frame - b.frame <= 2;
+}
+/// Whether a copy out of the picture, src_w x src_h of its W x H into dst_w x dst_h, is the one the blurred picture is made from:
+/// all of it, into a smaller one of its shape. (The minimap's, each frame of play, is a square)
+inline bool stereo_menu_capture(uint32_t src_w, uint32_t src_h, uint32_t dst_w, uint32_t dst_h, uint32_t W, uint32_t H) {
+    return src_w >= W && src_h >= H && dst_w < W && stereo_menu_picture_shape(dst_w, dst_h, W, H);
+}
+/// A draw on the picture in a frame of play: whether it is the picture behind a menu that opens or closes. pictures and box: as
+/// stereo_menu_step's
+inline bool stereo_menu_behind_play(const StereoMenuBackdrop& b, uint64_t frame, int pictures, const float* box) {
+    return stereo_menu_opened(b, frame) && pictures > 0 && box && box[2] - box[0] >= 0.95f && box[3] - box[1] >= 0.95f;
+}
+
 }  // namespace mkwvk
